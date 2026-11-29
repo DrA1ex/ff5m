@@ -81,10 +81,13 @@ If you run into problems:
 ## Features
 
 <p align="center">
+<img width="400" src="https://github.com/user-attachments/assets/7767b54c-1438-4029-a345-9b46563e4bb5" />
+<img width="400" src="https://github.com/user-attachments/assets/216f003c-6223-4812-b2f0-bd419211c46e" />
+<img width="400" src="https://github.com/user-attachments/assets/7580aa3a-01e6-4758-98e1-c2263d18c808" />
+<img width="400" src="https://github.com/user-attachments/assets/8dbce423-3991-43d6-a6dd-4907ce692b4c" />
+<img width="400" src="https://github.com/user-attachments/assets/18db119a-917a-4557-a859-74209ad9f77d" />
 <img width="400" src="https://github.com/user-attachments/assets/7837ec81-6a88-4a1b-81d1-2266a87025bf" />
-<img width="400" src="https://github.com/user-attachments/assets/48b40175-1928-439c-baa6-78ae157efaf3" />
 <img width="400" src="https://github.com/user-attachments/assets/51d381fd-e98c-44c4-9518-c4a64c88bcf4" />
-<img width="400" src="https://github.com/user-attachments/assets/2e0fafd5-15b3-4e7e-ad26-6cf7c67613fe" />
 <img width="400" src="https://github.com/user-attachments/assets/28a0ef3f-e7cf-4648-aff8-7f273d2b055b" />
 </p>
 
