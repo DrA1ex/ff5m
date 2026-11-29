@@ -5,7 +5,7 @@ from ui import FLEX, Button, Column, Flex, Frame, Grid, ListView, PageTree, Spac
 from ui.bindings import bind, derived, item, state
 from ui.identity import StateKey
 
-from ..calibration_layout import CONTENT, SIDE_INSET, VERTICAL_INSET
+from ..page_layout import CONTENT, SIDE_INSET, VERTICAL_INSET
 from ..keys import AppPage
 from ..styles import UI_STYLES, UiStyle
 from .actions import CANCEL

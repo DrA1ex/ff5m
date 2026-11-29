@@ -7,31 +7,22 @@
 from dataclasses import dataclass
 
 from ui import (
-    Button, ButtonSurface, Column, Fill, Hitbox, Image, Overlay, PageTree, Panel, Rect, StateCase, StateKey, Stroke,
-    Text, ThemeColor, ThemeRole, bind, state,
+    Button, ButtonSurface, Column, Fill, Frame, Hitbox, Image, Overlay, PageTree, Panel, Rect, Row, Spacer, StateCase,
+    StateKey, Text, ThemeColor, ThemeRole, bind, state,
 )
 from ui.actions import Action
-from ui.header import WireAction
-from ui.renderer import SCREEN_HEIGHT, SCREEN_WIDTH
+from ui.header import BACK_BUTTON, WireAction
+from ui.layout_helpers import CONTENT_BOTTOM, SCREEN_WIDTH
 
 from .keys import AppPage
+from .page_layout import CONTENT_TOP, SIDE_INSET
+from .styles import UI_STYLES, UiStyle
 
 
-LIST_BOUNDS = (30, 62, 740, 316)
-LIST_FONT = "JetBrainsMono 12pt"
 LIST_ROWS = 5
-TILE_X = (22, 280, 538)
-TILE_Y = 68
-TILE_WIDTH = 240
-TILE_HEIGHT = 306
-TILE_IMAGE_Y = 78 - TILE_Y
-TILE_TEXT_X = 14
-TILE_TEXT_WIDTH = TILE_WIDTH - 2 * TILE_TEXT_X
-TILE_LABEL_Y = 266 - TILE_Y
-TILE_DETAIL_Y = 352 - TILE_Y
-FOLDER_WIDTH = 112
-FOLDER_HEIGHT = 72
-HEADER_FONT = "Roboto Bold 8pt"
+GRID_COLUMNS = 3
+TILE_GAP = 16
+TILE_INSET = 14
 SMALL_FONT = "JetBrainsMono 8pt"
 
 
@@ -83,7 +74,7 @@ def _tile_state(index):
 
 
 ROWS = tuple(_row_state(index) for index in range(LIST_ROWS))
-TILES = tuple(_tile_state(index) for index in range(len(TILE_X)))
+TILES = tuple(_tile_state(index) for index in range(GRID_COLUMNS))
 
 
 @dataclass(frozen=True)
@@ -95,83 +86,104 @@ class TileView:
     detail: str
 
 
-def _placed(node, x, y, width, height):
-    return node.offset(x, y).size(width, height)
-
-
 def _case(keys, content, *nodes):
     return StateCase(*nodes, selector=bind(keys.CONTENT), expected=content)
 
 
-def _tile_note(text, image_height):
-    return _placed(Text(text, ThemeColor.DIM, SMALL_FONT), 0, TILE_IMAGE_Y, TILE_WIDTH, image_height)
-
-
-def _folder(image_height):
-    x = (TILE_WIDTH - FOLDER_WIDTH) // 2
-    y = TILE_IMAGE_Y + (image_height - FOLDER_HEIGHT) // 2 + 6
-    body = (x, y + 12, FOLDER_WIDTH, FOLDER_HEIGHT - 12)
-    return (_placed(Fill(ThemeColor.PRIMARY), x, y, 48, 14),
-            _placed(Fill(ThemeColor.PANEL), *body),
-            _placed(Stroke(ThemeColor.PRIMARY, 2), *body))
+def _folder():
+    return Column(
+        Fill(ThemeColor.PRIMARY).size(48, 12),
+        Panel(ThemeColor.PRIMARY, ThemeColor.PANEL).height(60),
+    ).size(112, 72).align(horizontal="center", vertical="center")
 
 
 def _tile_face(keys, preview_size, pressed):
-    image_width, image_height = preview_size
-    image_x = (TILE_WIDTH - image_width) // 2
-    image_box = (image_x, TILE_IMAGE_Y, image_width, image_height)
-    return Overlay(
-        Panel(ThemeColor.BRIGHT if pressed else ThemeRole.BUTTON_BORDER,
-              ThemeColor.PRESSED_BACKGROUND if pressed else ThemeRole.BUTTON_BACKGROUND, 3 if pressed else 2),
-        _case(keys, "image", _placed(Image(bind(keys.IMAGE)), *image_box)),
-        _case(keys, "loading", _placed(Panel(ThemeColor.BORDER, ThemeColor.PANEL, 1), *image_box),
-              _tile_note("LOADING...", image_height)),
-        _case(keys, "folder", *_folder(image_height)),
-        _case(keys, "none", _tile_note("NO PREVIEW", image_height)),
-        _placed(Text(bind(keys.LABEL), ThemeColor.BRIGHT, "Roboto Bold 12pt", horizontal="left", vertical="top",
-                     max_height=68, wrap=True, truncate=True), TILE_TEXT_X, TILE_LABEL_Y, TILE_TEXT_WIDTH, 68),
-        _placed(Text(bind(keys.DETAIL), ThemeColor.DIM, SMALL_FONT, horizontal="left", truncate=True),
-                TILE_TEXT_X, TILE_DETAIL_Y - 12, TILE_TEXT_WIDTH, 24),
+    preview = Overlay(
+        _case(keys, "image", Image(bind(keys.IMAGE))),
+        _case(keys, "loading", Panel(ThemeColor.BORDER, ThemeColor.PANEL, 1),
+              Text("LOADING...", ThemeColor.DIM, SMALL_FONT)),
+        _case(keys, "folder", _folder()),
+        _case(keys, "none", Text("NO PREVIEW", ThemeColor.DIM, SMALL_FONT)),
+    ).size(*preview_size).align(horizontal="center")
+    return Frame(
+        Column(
+            preview,
+            Text(bind(keys.LABEL), ThemeColor.BRIGHT, "Roboto 12pt", horizontal="left", vertical="top",
+                 wrap=True, truncate=True),
+            Text(bind(keys.DETAIL), truncate=True).style(UiStyle.DIM_LEFT).height("content"),
+            gap=6,
+        ).padding(left=TILE_INSET, right=TILE_INSET, top=10, bottom=6),
+        border=ThemeColor.BRIGHT if pressed else ThemeRole.BUTTON_BORDER,
+        background=ThemeColor.PRESSED_BACKGROUND if pressed else ThemeRole.BUTTON_BACKGROUND,
+        line_width=3 if pressed else 2,
     )
 
 
 def _tile(index, keys, preview_size):
     surface = ButtonSurface(FileRowAction(index), _tile_face(keys, preview_size, False),
                             _tile_face(keys, preview_size, True))
-    # Placed itself, so that a tile's change repaints this tile alone.
-    return _placed(StateCase(surface, selector=bind(keys.SHOWN), expected=True),
-                   TILE_X[index], TILE_Y, TILE_WIDTH, TILE_HEIGHT)
+    return StateCase(surface, selector=bind(keys.SHOWN), expected=True).grow()
 
 
 def _row(index, keys):
-    # A hidden slot keeps its place: page positions, not file identities.
-    return StateCase(Button(FileRowAction(index), bind(keys.LABEL), font=LIST_FONT),
+    # Hidden slots preserve the positions on the last page.
+    return StateCase(Button(FileRowAction(index), bind(keys.LABEL), font="JetBrainsMono 12pt"),
                      selector=bind(keys.SHOWN), expected=True).grow()
 
 
-def _page(*content):
-    return PageTree(Overlay(
-        _placed(Hitbox(WireAction("file.model_preview.tap")), 170, 7, 370, 46),
-        _placed(Button(WireAction("file.view.list"), "LIST", state=bind(FileState.LIST_BUTTON), font=HEADER_FONT),
-                548, 7, 70, 46),
-        _placed(Button(WireAction("file.view.tiles"), "GRID", state=bind(FileState.GRID_BUTTON), font=HEADER_FONT),
-                622, 7, 74, 46),
-        _placed(Button(WireAction("file.refresh"), "SCAN", font=HEADER_FONT), 700, 7, 86, 46),
-        StateCase(_placed(Text("No G-code files", ThemeColor.DIM, "Roboto 16pt"), 30, 82, 740, 296),
-                  selector=bind(FileState.EMPTY), expected=True),
-        *content,
-        _placed(Button(WireAction("file.prev"), "< PAGE", active=bind(FileState.HAS_PREVIOUS)), 210, 384, 150, 50),
-        _placed(Text(bind(FileState.PAGE), ThemeColor.BRIGHT, "Roboto 8pt"), 360, 384, 80, 50),
-        _placed(Button(WireAction("file.next"), "PAGE >", active=bind(FileState.HAS_NEXT)), 440, 384, 150, 50),
-    ), Rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT), page_id=AppPage.FILE_BROWSER)
+def _toolbar():
+    return Row(
+        Hitbox(WireAction("file.model_preview.tap")),
+        Button(WireAction("file.view.list"), "LIST", state=bind(FileState.LIST_BUTTON))
+        .style(UiStyle.BUTTON_BOLD_8).width(76),
+        Button(WireAction("file.view.tiles"), "GRID", state=bind(FileState.GRID_BUTTON))
+        .style(UiStyle.BUTTON_BOLD_8).width(76),
+        Button(WireAction("file.refresh"), "SCAN").style(UiStyle.BUTTON_BOLD_8).width(86),
+        gap=4,
+    ).height(BACK_BUTTON.height).margin(left=BACK_BUTTON.right + 10, top=BACK_BUTTON.y, right=BACK_BUTTON.x)
 
 
-def create_list_page():
-    return _page(_placed(Column(*(_row(index, keys) for index, keys in enumerate(ROWS)), gap=9), *LIST_BOUNDS))
+def _pager(height):
+    return Row(
+        Button(WireAction("file.prev"), "< PAGE", active=bind(FileState.HAS_PREVIOUS)).style(UiStyle.BUTTON),
+        Text(bind(FileState.PAGE)).style(UiStyle.TEXT).width("content"),
+        Button(WireAction("file.next"), "PAGE >", active=bind(FileState.HAS_NEXT)).style(UiStyle.BUTTON),
+        gap=12,
+    ).size(380, height).align(horizontal="center")
 
 
-def create_tile_page(preview_size):
-    return _page(*(_tile(index, keys, preview_size) for index, keys in enumerate(TILES)))
+def _page(content, *, width, top, bottom, gap, pager_height):
+    return PageTree(
+        Column(
+            Overlay(_toolbar()).height(CONTENT_TOP),
+            Column(
+                Overlay(
+                    content,
+                    StateCase(Text("No G-code files", ThemeColor.DIM, "JetBrainsMono 12pt"),
+                              selector=bind(FileState.EMPTY), expected=True),
+                ),
+                _pager(pager_height),
+                gap=gap,
+            ).padding(left=SIDE_INSET, right=SIDE_INSET, top=top, bottom=bottom),
+        ), Rect(0, 0, width, CONTENT_BOTTOM), page_id=AppPage.FILE_BROWSER, styles=UI_STYLES,
+    )
+
+
+def create_list_page(width=SCREEN_WIDTH):
+    rows = Column(*(_row(index, keys) for index, keys in enumerate(ROWS)), gap=9)
+    return _page(rows, width=width, top=6, bottom=8, gap=6, pager_height=50)
+
+
+def tile_count(width, preview_width):
+    available = width - 2 * SIDE_INSET
+    tile_width = preview_width + 2 * TILE_INSET
+    return max(1, min(GRID_COLUMNS, (available + TILE_GAP) // (tile_width + TILE_GAP)))
+
+
+def create_tile_page(preview_size, width=SCREEN_WIDTH):
+    visible = TILES[:tile_count(width, preview_size[0])]
+    cards = Row(*(_tile(index, keys, preview_size) for index, keys in enumerate(visible)), gap=TILE_GAP)
+    return _page(cards, width=width, top=18, bottom=18, gap=12, pager_height=48)
 
 
 def _page_values(view, pagination):
@@ -199,7 +211,7 @@ def list_values(pagination):
 def tile_values(pagination, tiles):
     """The state of a page of files as tiles showing these TileViews."""
     values = _page_values("tiles", pagination)
-    for index, keys in enumerate(TILES):
+    for index, keys in enumerate(TILES[:pagination.page_size]):
         tile = tiles[index] if index < len(tiles) else TileView("none", None, "", "")
         values.update({keys.SHOWN: index < len(tiles), keys.CONTENT: tile.content,
                        keys.IMAGE: ((0, 0, tile.image),) if tile.image else (),

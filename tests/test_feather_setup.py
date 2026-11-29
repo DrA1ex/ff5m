@@ -18,7 +18,7 @@ from unittest import mock
 from tests.test_mod_params import MOD_PARAMS, ROOT
 from tests.test_feather_workflows import base_controller, StatusObject
 from tests.test_feather_preview_settings import EditorReactor
-from tests.feather_render_test_helper import RenderCapture, shown_actions
+from tests.feather_render_test_helper import RenderCapture, RenderFrame, shown_actions
 from tests.feather_typer_loop import TyperLoop, wait_for
 from feather.features.manager import LazyFeatureManager
 from feather.setup import SetupProgress
@@ -26,8 +26,9 @@ from ff5m_ui.parameter_controls import ParameterCommand
 from ff5m_ui.network import NetworkCommand
 from ff5m_ui.screen import ScreenPage
 from ff5m_ui.setup import SetupCommand
+from ff5m_ui.setup.timezone import PAGE as TIMEZONE_PAGE
 from ff5m_ui.z_offset.actions import SAFE_CALIBRATE, SAFE_PROBE, SAFE_SAVE, SAFE_SKIP
-from ui import Command, FeatherRenderer, ThemeColor
+from ui import Command, FeatherRenderer, Rect, ThemeColor
 import feather_screen as FEATHER
 
 
@@ -549,40 +550,34 @@ class SetupTest(unittest.TestCase):
                 self.assertEqual(sum(offset in label for label in labels), 1)
             self.dispatch("nav.back")
 
-    def test_fixed_offsets_fit_one_ordered_grid_with_utc_in_the_middle(self):
-        from system_time import canonical_timezone
-        from ui.font_metrics import get_font_metrics
+    def test_fixed_offsets_are_selectable_and_persist_during_setup(self):
+        self.feature.open()
+        for zone in ("UTC-2:30", "UTC", "UTC+13:45"):
+            with self.subTest(zone=zone):
+                self.tap(SetupCommand.OPEN, "timezone")
+                self.tap(SetupCommand.ZONE, "fixed")
+                self.tap(SetupCommand.ZONE, zone)
+                self.assertEqual(self.events[-1][0], "SET_TIMEZONE ZONE=" + zone)
+                self.assertEqual(self.host.page, ScreenPage.SETUP)
+                self.assertEqual(self.fresh_feature().progress.data["time_zone"], zone)
 
+    def test_fixed_offset_labels_fit_at_each_preview_width(self):
         self.feature.open()
         self.tap(SetupCommand.OPEN, "timezone")
         self.tap(SetupCommand.ZONE, "fixed")
-        frame = self.capture.latest
-        actions = shown_actions(self.host._screen_root)
-        self.assertNotIn(Command(SetupCommand.PREVIOUS).wire_id, actions)
-        self.assertNotIn(Command(SetupCommand.NEXT).wire_id, actions)
-        regions = {hit.action: hit for hit in frame.hitboxes}
-        utc_action = Command(SetupCommand.ZONE, "UTC").wire_id
-        utc = regions[utc_action]
-        self.assertAlmostEqual(utc.x + utc.width / 2, 400, delta=1)
-        self.assertGreaterEqual(utc.height, 44)
-        buttons = [button for button in frame.buttons.values()
-                   if button.label.strip()[:1] in ("+", "-") and ":" in button.label]
-        self.assertEqual(len(buttons), 39)
-        ordered = []
-        for button in sorted(buttons, key=lambda item: (item.bounds.y, item.bounds.x)):
-            value = button.label.strip()
-            self.assertRegex(value, r"^[+-][0-9]{2}:[0-9]{2}$")
-            hours, minutes = map(int, value[1:].split(":"))
-            ordered.append((-1 if value.startswith("-") else 1) * (60 * hours + minutes))
-            action = Command(SetupCommand.ZONE, canonical_timezone("UTC" + value)).wire_id
-            self.assertEqual(button.action, action)
-            available = button.bounds.width - 2 * self.host.renderer.BUTTON_TEXT_PADDING
-            self.assertLessEqual(get_font_metrics().text_width(value, button.font), available)
-            self.assertGreaterEqual(regions[action].height, 44)
-        self.assertEqual(ordered, sorted(set(ordered)))
-        self.assertEqual(frame.button(Command(SetupCommand.ZONE, "UTC+13:45").wire_id).label, "+13:45")
-        self.tap(SetupCommand.ZONE, "UTC+13:45")
-        self.assertEqual(self.events[-1][0], "SET_TIMEZONE ZONE=UTC+13:45")
+        for width in (800, 720, 640):
+            with self.subTest(width=width):
+                page = copy.deepcopy(TIMEZONE_PAGE)
+                page.bounds = Rect(0, page.bounds.y, width, page.bounds.height)
+                renderer = FeatherRenderer()
+                renderer.begin_page("Time zone")
+                frame = RenderFrame(page.draw(renderer, state=TIMEZONE_PAGE.state), renderer)
+                labels = [button for button in frame.buttons.values() if button.label.startswith(("+", "-", "‐"))]
+                self.assertEqual(len(labels), 39)
+                for button in labels:
+                    self.assertGreaterEqual(button.bounds.height, 44)
+                    self.assertLessEqual(renderer.text_width(button.label, button.font),
+                                         button.bounds.width - 2 * renderer.BUTTON_TEXT_PADDING, button.label)
 
     def test_timezone_button_feedback_draws_labels_on_press_and_cancel(self):
         self.host.renderer = FeatherRenderer()

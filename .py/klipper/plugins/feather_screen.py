@@ -54,9 +54,7 @@ from feather.previews import (
         DEFAULT_PREVIEW_CACHE_KB, MIN_PREVIEW_CACHE_KB, PreviewCache)
 from feather.screen.controls import (
         FeatherControlsMixin,
-        joystick_ui, keyboard_ui, move_ui, preview_actions,
-        JOYSTICK_XY_CENTER, JOYSTICK_XY_RADIUS,
-        JOYSTICK_Z_CENTER, JOYSTICK_Z_RADIUS)
+        joystick_ui, keyboard_ui, move_ui, preview_actions)
 from feather.materials import load_material_catalog
 from feather.features.manager import (
         FeatureLoadError, FeatureSpec, LazyFeatureManager)
@@ -312,7 +310,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.operation_cancel_request_id = None
         self.operation_cancel_target_name = None
         self.operation_cancel_target_mode = None
-        self._last_cancel_label = None
         self.operation_context = None
         self._last_operation_revision = -1
         self._observed_external_frame_id = None
@@ -972,6 +969,11 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 self.joystick_suppressed = raw_action
                 self._toast("HOME %s BEFORE MOVING" % required.upper())
                 return
+            region = self.renderer._shown_region(action)
+            if region is None:
+                self.joystick_suppressed = raw_action
+                return
+            self._joystick_geometry = move_ui.joystick_touch_geometry(self._move_page(), joystick_axis, region)
             self.joystick_action = action
         elif action is None or action != self.joystick_action:
             return
@@ -980,16 +982,16 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             logging.info("[feather_screen] continuous end action=%s", action)
             self.joystick.release()
             self.joystick_action = None
+            self._joystick_geometry = None
             self.joystick_cursor = None
-        elif joystick_axis == "xy":
-            self.joystick.set_xy(
-                x, y, now, JOYSTICK_XY_CENTER[0], JOYSTICK_XY_CENTER[1],
-                JOYSTICK_XY_RADIUS)
-            self.joystick_cursor = (action, x, y)
         else:
-            self.joystick.set_z(
-                y, now, JOYSTICK_Z_CENTER[1], JOYSTICK_Z_RADIUS)
-            self.joystick_cursor = (action, JOYSTICK_Z_CENTER[0], y)
+            (center_x, center_y), radius = self._joystick_geometry
+            if joystick_axis == "xy":
+                self.joystick.set_xy(x, y, now, center_x, center_y, radius)
+                self.joystick_cursor = (action, x, y)
+            else:
+                self.joystick.set_z(y, now, center_y, radius)
+                self.joystick_cursor = (action, center_x, y)
         self._start_joystick_timer()
         self._update_joystick_feedback(now, force=phase in ("begin", "end"))
 
@@ -1331,6 +1333,10 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             return self._print_content()
         elif self._model_preview_shown():
             return self._model_preview_content()
+        elif self.page == ScreenPage.OPERATION_CANCEL:
+            return self._cancel_content()
+        elif self.page in (ScreenPage.RECOVERY_PROMPT, ScreenPage.RECOVERY_CONFIRM):
+            return self._recovery_content()
         elif self.page == ScreenPage.FILE_CONFIRM:
             return self._file_confirm_content()
         elif self.page == ScreenPage.FILE_BROWSER:
@@ -1377,6 +1383,10 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 self._write_dashboard(self.reactor.monotonic())
         elif self.page == ScreenPage.CONTROL_HEAT:
             self._write_heat_values(self.reactor.monotonic())
+        elif self.page == ScreenPage.OPERATION_CANCEL:
+            self._write_cancel_values()
+        elif self.page == ScreenPage.RECOVERY_PROMPT:
+            self._write_recovery_values()
         elif self.page == ScreenPage.FILE_CONFIRM:
             self._write_file_confirm_values()
         elif self.page == ScreenPage.FILE_BROWSER:
@@ -1589,12 +1599,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             self._render_keyboard()
         elif page == ScreenPage.NETWORK_PROGRESS:
             self.renderer.send(self.renderer.begin_page("Network"))
-        elif page == ScreenPage.RECOVERY_PROMPT:
-            self._render_recovery_prompt()
-        elif page == ScreenPage.RECOVERY_CONFIRM:
-            self._render_recovery_confirm()
-        elif page == ScreenPage.OPERATION_CANCEL:
-            self._render_cancel_confirm()
         elif page == ScreenPage.UPDATE_NOTIFICATION:
             self.update_notification.render()
 

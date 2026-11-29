@@ -6,46 +6,32 @@
 
 import logging
 
-from ui import ThemeColor
+from ui.lazy import LazyModule
 from ff5m_ui.screen import ScreenPage
 from ff5m_ui.print_state import PrintState
 
 
-class RecoveryPagesMixin:
-    def _render_recovery_prompt(self):
-        status = self.recovery_status or {}
-        commands = self.renderer.begin_page("Power loss recovery")
-        commands.append(self.renderer.text(
-            400, 90, status.get("filename", "Unknown"), ThemeColor.BRIGHT,
-            "Roboto Bold 14pt", "center", max_width=720, truncate=True))
-        commands.append(self.renderer.text(400, 140, "Saved progress: %.1f%%" %
-                                           (float(status.get("progress", 0.0)) * 100),
-                                           ThemeColor.PRIMARY, "Roboto 12pt", "center"))
-        commands.append(self.renderer.text(
-            400, 185, "Nozzle %.0fC   Bed %.0fC   Mesh %s" %
-            (status.get("extruder_target", 0), status.get("bed_target", 0),
-             status.get("mesh", "?")), ThemeColor.BRIGHT, "Roboto 10pt", "center"))
-        commands += self.renderer.button("recovery.restore", 35, 285, 220, 100,
-                                         "RESTORE", font="Roboto Bold 14pt")
-        commands += self.renderer.button("recovery.later", 290, 285, 220, 100,
-                                         "LATER", font="Roboto Bold 14pt")
-        commands += self.renderer.button("recovery.cleanup", 545, 285, 220, 100,
-                                         "CLEANUP", state="danger",
-                                         font="Roboto Bold 14pt")
-        self.renderer.send(commands)
+recovery_ui = LazyModule("ff5m_ui.recovery")
 
-    def _render_recovery_confirm(self):
-        commands = self.renderer.begin_page("Confirm recovery", back=True)
-        text = "Cleanup will heat and home, then permanently remove recovery data."
-        commands.append(self.renderer.text(
-            400, 150, text, ThemeColor.BRIGHT, "JetBrainsMono 12pt", "center",
-            "middle", max_width=640, max_height=100, wrap=True,
-            truncate=True))
-        commands += self.renderer.button("recovery.confirm", 220, 300, 360, 100,
-                                         "CLEANUP",
-                                         state="danger",
-                                         font="Roboto Bold 16pt")
-        self.renderer.send(commands)
+
+class RecoveryPagesMixin:
+    def _recovery_content(self):
+        cleanup = self.page == ScreenPage.RECOVERY_CONFIRM
+        pages = self.__dict__.setdefault("_recovery_pages", {})
+        if cleanup not in pages:
+            pages[cleanup] = recovery_ui.cleanup_page() if cleanup else recovery_ui.prompt_page()
+        title = "Confirm recovery" if cleanup else "Power loss recovery"
+        return pages[cleanup], title, cleanup
+
+    def _write_recovery_values(self):
+        status = self.recovery_status or {}
+        page, _, _ = self._recovery_content()
+        page.state.update({
+            recovery_ui.RecoveryState.FILE: str(status.get("filename", "Unknown")),
+            recovery_ui.RecoveryState.PROGRESS: "Saved progress: %.1f%%" % (float(status.get("progress", 0.0)) * 100),
+            recovery_ui.RecoveryState.SETTINGS: "Nozzle %.0fC   Bed %.0fC   Mesh %s" % (
+                status.get("extruder_target", 0), status.get("bed_target", 0), status.get("mesh", "?")),
+        })
 
     def _handle_recovery_action(self, action):
         logging.info("[resurrection-ui] action=%s page=%s", action, self.page)

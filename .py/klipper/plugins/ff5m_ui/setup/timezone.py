@@ -31,16 +31,15 @@ def _cell(column, city, font):
     return When(zone, tile).grow()
 
 
-def _grid(kind, columns, height, font=TITLE_FONT):
+def _grid(kind, columns, height, font=TITLE_FONT, gap=ROW_GAP):
     return Template(kind, Row(*(_cell(i, kind == "cities", font) for i in range(columns)),
-                              gap=ROW_GAP).height(height))
+                              gap=gap).height(height))
 
 
 def _fixed_grid():
     rows = derived(lambda fixed, rows: rows if fixed else [], bind(TimezoneState.FIXED), bind(TimezoneState.ROWS))
-    # The compact numerals leave room for the button's text padding at narrower widths.
     return ListView(rows, item("id"), item("kind"),
-                    (_grid("grid7", FIXED_UTC_COLUMNS, 44, "Roboto Bold 8pt"),),
+                    (_grid("grid7", FIXED_UTC_COLUMNS, 44, "Roboto 8pt", gap=2),),
                     reuse_items=True, gap=6).height("content").align(vertical="top")
 
 
@@ -67,9 +66,10 @@ PAGE = PageTree(
                      (_grid("grid3", 3, ROW_HEIGHT), _grid("cities", 3, ROW_HEIGHT)),
                      reuse_items=True, gap=ROW_GAP).height("content").align(vertical="top"),
             _footer())),
-        When(bind(TimezoneState.FIXED), Grid(matrix=((_fixed_grid(),), (_footer(),)), columns=(FLEX,),
+        When(bind(TimezoneState.FIXED), Grid(matrix=((_fixed_grid(),), (_footer().padding(left=13, right=13),)),
+                                           columns=(FLEX,),
                                            rows=(FLEX, ACTION_HEIGHT), gap=8)
-             .padding(left=25, right=25, top=12, bottom=12)),
+             .padding(left=12, right=12, top=12, bottom=12)),
     ),
     CONTENT, page_id=AppPage.SETUP_TIMEZONE, styles=UI_STYLES,
     state_schema=tuple(TimezoneState),

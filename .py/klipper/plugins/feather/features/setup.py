@@ -344,7 +344,8 @@ class SetupFeature(FeatureHostProxy):
             offsets = fixed_offsets()
             # Place UTC in the middle column of the upper middle row.
             center = ((FIXED_UTC_ROWS - 1) // 2) * FIXED_UTC_COLUMNS + FIXED_UTC_COLUMNS // 2
-            cells = [(canonical_timezone(name), name[3:] if name != "UTC" else "UTC", None)
+            # A visible hyphen keeps Typer from adding its option-escaping space.
+            cells = [(canonical_timezone(name), name[3:].replace("-", "\u2010") or "UTC", None)
                      for name in offsets]
             padding = center - offsets.index("UTC")
             left, right = (padding + 1) // 2, padding // 2

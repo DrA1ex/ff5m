@@ -10,7 +10,7 @@ from ui import (
 )
 from ui.bindings import bind, derived
 
-from ..calibration_layout import CONTENT, SIDE_INSET
+from ..page_layout import CONTENT, SIDE_INSET
 from ..keys import AppPage
 from .actions import ShaperAction
 from .page import FONT, apply_button, axes, save_button

@@ -334,8 +334,6 @@ class ControllerSafetyTest(unittest.TestCase):
             FEATHER.ScreenPage.MOD_VALUE: "_render_mod_value",
             FEATHER.ScreenPage.WIFI_PASSWORD: "_render_keyboard",
             FEATHER.ScreenPage.NETWORK_PROGRESS: "_render_network_progress",
-            FEATHER.ScreenPage.RECOVERY_PROMPT: "_render_recovery_prompt",
-            FEATHER.ScreenPage.RECOVERY_CONFIRM: "_render_recovery_confirm",
         }
         feature_pages = {
             page for spec in FEATHER.FEATURE_SPECS for page in spec.pages
@@ -369,6 +367,9 @@ class ControllerSafetyTest(unittest.TestCase):
             FEATHER.ScreenPage.CONTROL_HEAT: "_heat_content",
             FEATHER.ScreenPage.PRINTING: "_print_content",
             FEATHER.ScreenPage.PAUSED: "_print_content",
+            FEATHER.ScreenPage.RECOVERY_PROMPT: "_recovery_content",
+            FEATHER.ScreenPage.RECOVERY_CONFIRM: "_recovery_content",
+            FEATHER.ScreenPage.OPERATION_CANCEL: "_cancel_content",
         }
         for method in contents.values():
             setattr(controller, method, lambda method=method: (
@@ -376,6 +377,8 @@ class ControllerSafetyTest(unittest.TestCase):
         controller._write_dashboard = lambda eventtime: False
         controller._write_heat_values = lambda eventtime: False
         controller._write_print_values = lambda eventtime, due: None
+        controller._write_recovery_values = lambda: None
+        controller._write_cancel_values = lambda: None
         controller.reactor = Reactor()
         routes.update(contents)
         for page, method in routes.items():
@@ -4327,21 +4330,6 @@ class ControllerSafetyTest(unittest.TestCase):
 
         self.assertEqual(" ".join(fragments), normalized +
                          " Check the printer, then restart the MCU.")
-
-    def test_recovery_confirmation_is_wrapped_by_typer(self):
-        controller = ScenarioController.__new__(ScenarioController)
-        controller.renderer = FEATHER.FeatherRenderer()
-        batches = RenderCapture(controller.renderer).batches
-        controller.recovery_action = "cleanup"
-
-        controller._render_recovery_confirm()
-
-        command = next(
-            line for line in batches[0] if "Cleanup will heat" in line)
-        self.assertIn("--wrap", command)
-        self.assertIn("--truncate", command)
-        self.assertRegex(command, r"--max-width [1-9][0-9]*")
-        self.assertRegex(command, r"--max-height [1-9][0-9]*")
 
     def test_action_prompt_renders_groups_footer_and_pagination(self):
         controller = ScenarioController.__new__(ScenarioController)

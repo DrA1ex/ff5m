@@ -8,13 +8,13 @@ from ui import Command, FLEX, ThemeColor
 from ui.actions import ItemCommand
 from ui.bindings import bind, derived, item
 from ui.components import ArrowButton, Button, ButtonSurface, Panel, Text, ToggleSwitch
-from ui.layout import Column, Grid, Overlay, Rect, Row, Template, When
+from ui.layout import Column, Grid, Overlay, Row, Template, When
 
+from ..page_layout import CONTENT
 from ..styles import UiStyle
 from .state import SetupCommand
 
 
-CONTENT = Rect(0, 56, 800, 386)
 TITLE_FONT = "JetBrainsMono Bold 8pt"
 TEXT_FONT = "JetBrainsMono 8pt"
 

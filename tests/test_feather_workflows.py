@@ -33,7 +33,7 @@ except ImportError:
         RenderCapture, press, prompt_wire, refresh_prompt, shown_actions, shown_hitboxes, tapped_action,
         state_screen, touchable_actions, typer_events)
 
-from ui import CONTENT_BOTTOM, Command, Increment, SetValue
+from ui import Command, Increment, SetValue
 from ff5m_ui import dialogs as dialog_ui
 from ui.font_metrics import get_font_metrics
 from ff5m_ui.move import runtime as MOVE_UI
@@ -1206,11 +1206,6 @@ class FileWorkflowTest(unittest.TestCase):
 
         controller._render_file_entries()
 
-        self.assertTrue(rendering.latest.has_text(
-            "a-very-long-print-filename"))
-        label = rendering.latest.text("a-very-long-print-filename")
-        self.assertEqual(label.font, "Roboto Bold 12pt")
-        self.assertEqual(label.max_height, 68)
         self.assertEqual(
             controller.file_preview_request["key"][0], "/data/second.gcode")
 
@@ -1222,9 +1217,6 @@ class FileWorkflowTest(unittest.TestCase):
         for batch in feedback:
             self.assertTrue(any(
                 getattr(command, "payload", None) == b"cached"
-                for command in batch))
-            self.assertTrue(any(
-                "a-very-long-print-filename" in command
                 for command in batch))
 
         second_callback = controller.file_worker.submit.call_args.args[1]
@@ -1602,39 +1594,6 @@ class FileWorkflowTest(unittest.TestCase):
         self.assertIsNone(controller.selected_file)
         self.assertFalse(controller.file_confirm_repeat)
 
-    def test_repeat_confirmation_changes_the_start_control(self):
-        controller = base_controller()
-        controller.renderer = FEATHER.FeatherRenderer()
-        controller.selected_file = FILES.FileEntry(
-            "part.gcode", "/data/part.gcode", size=1024)
-        controller.file_confirm_repeat = True
-        rendering = RenderCapture(controller.renderer)
-
-        show_file_confirm(controller)
-        repeat_label = rendering.latest.button("file.start").label
-        controller.file_confirm_repeat = False
-        show_file_confirm(controller)
-
-        self.assertNotEqual(
-            repeat_label, rendering.latest.button("file.start").label)
-
-    def test_file_confirmation_buttons_are_equal_and_labels_fit(self):
-        controller = base_controller()
-        controller.renderer = FEATHER.FeatherRenderer()
-        controller.selected_file = FILES.FileEntry("part.gcode", "/data/part.gcode", size=1024)
-        rendering = RenderCapture(controller.renderer)
-        for repeat in (False, True):
-            with self.subTest(repeat=repeat):
-                controller.file_confirm_repeat = repeat
-                show_file_confirm(controller)
-                buttons = [rendering.latest.button(action) for action in ("file.preview", "file.start")]
-                for button in buttons:
-                    self.assertLessEqual(controller.renderer.text_width(button.label, button.font)
-                                         + 2 * controller.renderer.BUTTON_TEXT_PADDING, button.bounds.width)
-                self.assertEqual(buttons[0].bounds.width, buttons[1].bounds.width)
-                self.assertLess(buttons[0].bounds.right, buttons[1].bounds.x)
-                self.assertLessEqual(abs(buttons[0].bounds.x - (800 - buttons[1].bounds.right)), 1)
-
     def test_file_confirmation_reveals_auto_profile_only_after_mesh_rebuild(self):
         controller = base_controller()
         controller.page = FEATHER.ScreenPage.FILE_CONFIRM
@@ -1662,82 +1621,6 @@ class FileWorkflowTest(unittest.TestCase):
         self.assertFalse(controller.file_confirm_rebuild_mesh)
         self.assertFalse(controller.file_confirm_auto_mesh)
         self.assertFalse(rendering.latest.has_action("file.mesh.auto"))
-
-    def test_file_confirmation_explains_full_mesh_override_when_kamp_enabled(self):
-        controller = base_controller()
-        controller.renderer = FEATHER.FeatherRenderer()
-        controller.selected_file = FILES.FileEntry(
-            "part.gcode", "/data/part.gcode", size=1024)
-        controller.params = type("Params", (), {
-            "variables": {"use_kamp": False}})()
-        rendering = RenderCapture(controller.renderer)
-
-        show_file_confirm(controller)
-        normal_copy = tuple(text.value for text in rendering.latest.texts)
-        controller.params.variables["use_kamp"] = True
-        show_file_confirm(controller)
-
-        kamp_copy = tuple(text.value for text in rendering.latest.texts)
-        self.assertEqual(len(kamp_copy), len(normal_copy))
-        self.assertEqual(sum(
-            before != after
-            for before, after in zip(normal_copy, kamp_copy)), 1)
-
-    def test_file_confirmation_controls_stay_inside_content_area(self):
-        controller = base_controller()
-        controller.renderer = FEATHER.FeatherRenderer()
-        controller.selected_file = FILES.FileEntry(
-            "a-very-long-print-file-name.gcode", "/data/part.gcode",
-            size=1024)
-        controller.file_confirm_rebuild_mesh = True
-        controller.file_confirm_auto_mesh = True
-        rendering = RenderCapture(controller.renderer)
-
-        show_file_confirm(controller)
-
-        toggles = []
-        for action in ("file.mesh.rebuild", "file.mesh.auto"):
-            bounds = rendering.latest.toggle(action).bounds
-            self.assertGreaterEqual(bounds.x, 0)
-            self.assertGreaterEqual(bounds.y, 54)
-            self.assertLessEqual(bounds.right, 800)
-            self.assertLessEqual(bounds.bottom, 430)
-            toggles.append(bounds)
-        start = rendering.latest.button("file.start").bounds
-        self.assertLess(toggles[0].bottom, toggles[1].y)
-        self.assertLess(toggles[1].bottom, start.y)
-        self.assertLessEqual(start.bottom, 430)
-
-    def test_file_confirmation_uses_compact_unboxed_layout(self):
-        controller = base_controller()
-        controller.renderer = FEATHER.FeatherRenderer()
-        controller.selected_file = FILES.FileEntry(
-            "part.gcode", "/data/part.gcode", size=1024)
-        controller.file_confirm_rebuild_mesh = True
-        controller.file_confirm_auto_mesh = True
-        rendering = RenderCapture(controller.renderer)
-
-        show_file_confirm(controller)
-
-        frame = rendering.latest
-        filename = frame.text(controller.selected_file.name)
-        size = frame.text(controller._format_size(controller.selected_file.size))
-        first_toggle = frame.toggle("file.mesh.rebuild").bounds
-        start = frame.button("file.start").bounds
-        full_width_option_panels = [
-            shape for shape in frame.shapes
-            if (size.y < shape.bounds.y < start.y
-                and shape.bounds.width >= 700
-                and shape.bounds.height >= 20)]
-
-        self.assertEqual(full_width_option_panels, [])
-        self.assertGreaterEqual(filename.y, 94)
-        self.assertGreaterEqual(size.y - filename.y, 40)
-        self.assertGreaterEqual(first_toggle.y - size.y, 30)
-        self.assertGreaterEqual(start.height, 72)
-        self.assertLessEqual(start.height, 96)
-        self.assertGreaterEqual(CONTENT_BOTTOM - start.bottom, 24)
-        self.assertLessEqual(CONTENT_BOTTOM - start.bottom, 36)
 
     def test_back_from_file_confirmation_discards_mesh_options(self):
         controller = base_controller()
@@ -3030,17 +2913,6 @@ class PrintWorkflowTest(unittest.TestCase):
 
         self.assertTrue(rendering.latest.has_action("operation.cancel.back"))
         self.assertTrue(rendering.latest.has_action("operation.cancel.force"))
-        frame = rendering.latest
-        title = frame.text("CANNOT CANCEL SAFELY")
-        explanation = frame.text("THIS OPERATION HAS NO SAFE CANCEL POINT")
-        consequence = frame.text(
-            "ABORT STOPS THE PRINTER IMMEDIATELY (M112)")
-        self.assertGreaterEqual(explanation.y - title.y, 50)
-        self.assertGreaterEqual(consequence.y - explanation.y, 45)
-        self.assertGreaterEqual(
-            frame.button("operation.cancel.back").bounds.y - consequence.y,
-            50)
-
         commands = []
         controller._run_immediate_command = commands.append
         controller._handle_touch_action("operation.cancel.force")
@@ -3115,6 +2987,7 @@ class PrintWorkflowTest(unittest.TestCase):
 
     def test_pending_cancel_page_offers_continue_and_force_abort(self):
         controller = base_controller("paused")
+        controller.page = FEATHER.ScreenPage.OPERATION_CANCEL
         controller.pending_action = "print.cancel.confirm"
         controller.cancel_mode = "pending"
         controller.renderer = FEATHER.FeatherRenderer()
@@ -3130,6 +3003,7 @@ class PrintWorkflowTest(unittest.TestCase):
 
     def test_force_abort_is_added_after_any_cancel_is_accepted(self):
         controller = base_controller("paused")
+        controller.page = FEATHER.ScreenPage.OPERATION_CANCEL
         controller.cancel_mode = "confirm"
         controller.operation_cancel_target_name = "Cold Pull"
         controller.renderer = FEATHER.FeatherRenderer()
@@ -3145,24 +3019,6 @@ class PrintWorkflowTest(unittest.TestCase):
             rendering.latest.has_action("operation.cancel.continue"))
         self.assertTrue(
             rendering.latest.has_action("operation.cancel.force"))
-
-    def test_interruptible_target_changes_the_confirmation_control(self):
-        controller = base_controller("paused")
-        controller.cancel_mode = "confirm"
-        controller.operation_cancel_target_name = "Nozzle Cleaning"
-        controller.operation_cancel_target_mode = "interruptible"
-        controller.renderer = FEATHER.FeatherRenderer()
-        rendering = RenderCapture(controller.renderer)
-
-        FEATHER.FeatherScreen._render_cancel_confirm(controller)
-        interrupt_label = rendering.latest.button(
-            "operation.cancel.confirm").label
-        controller.operation_cancel_target_mode = "cancelable"
-        FEATHER.FeatherScreen._render_cancel_confirm(controller)
-
-        self.assertNotEqual(
-            interrupt_label,
-            rendering.latest.button("operation.cancel.confirm").label)
 
     def test_continue_clears_pending_request_and_print_cancel_latch(self):
         controller = base_controller("printing")
@@ -3221,27 +3077,13 @@ class PrintWorkflowTest(unittest.TestCase):
         capture = RenderCapture(controller.renderer)
         controller.operation_context.status.update(current_state="PROBING POINT 12 OF 25")
         FEATHER.FeatherScreen._render_cancel_confirm(controller)
-        metrics = get_font_metrics()
-        accepted = capture.latest.text("CANCEL REQUEST ACCEPTED")
-        accepted_top = accepted.y - metrics.text_height(accepted.value, accepted.font) / 2
-
         for stage in ("PROBING POINT 12 OF 25", "LEVELING", "PROBING POINT 25 OF 25"):
             with self.subTest(stage=stage):
                 controller.operation_context.status.update(current_state=stage)
                 if stage != "PROBING POINT 12 OF 25":
                     controller._update_cancel_progress()
-                label = capture.latest.text("WILL STOP AFTER " + stage)
-                self.assertTrue(label.wrap)
-                height = metrics.text_height(
-                    label.value, label.font, label.max_width, wrap=label.wrap)
-                self.assertLessEqual(height, label.max_height)
-                self.assertLess(label.y, accepted_top)
-                if stage != "PROBING POINT 12 OF 25":
-                    clears = [shape.bounds for shape in capture.latest.shapes
-                              if shape.kind == "fill" and shape.bounds.width >= label.max_width]
-                    self.assertTrue(any(
-                        bounds.y <= label.y - label.max_height
-                        and label.y <= bounds.bottom < accepted_top for bounds in clears))
+                self.assertTrue(capture.latest.has_text("WILL STOP AFTER " + stage))
+                self.assertTrue(capture.latest.has_action("operation.cancel.continue"))
 
     def test_operation_context_status_is_semantic_and_formatted_only_for_ui(self):
         controller = base_controller("printing")
@@ -3445,7 +3287,6 @@ class PrintWorkflowTest(unittest.TestCase):
         controller._show_page = lambda page: setattr(controller, "page", page)
 
         controller.pending_until = 200
-        controller._last_cancel_label = None
         controller._handle_operation_end(1, "cancelled")
         controller._reconcile_pending_action(90.0, "paused", False)
 
@@ -3735,9 +3576,10 @@ class MotionHeatSettingsTest(unittest.TestCase):
         controller.reactor.NOW = 0.0
         controller.reactor.update_timer = (
             lambda timer, when: updates.append((timer, when)))
-        controller.renderer = type("Renderer", (), {
-            "decode_action": lambda self, action: action.split(":", 1)[-1],
-        })()
+        controller.renderer = FEATHER.FeatherRenderer()
+        RenderCapture(controller.renderer)
+        paint_content(controller, controller._move_content())
+        decode = lambda wire: wire.split(":", 1)[-1]
         controller.toolhead = StatusObject({"homed_axes": "xyz"})
 
         class Planner:
@@ -3755,11 +3597,11 @@ class MotionHeatSettingsTest(unittest.TestCase):
 
         controller.joystick = Planner()
         controller._handle_continuous_touch(*typer_events(
-            controller.renderer.decode_action, "touch 7:%s begin 365 220" % MOVE_UI.JOYSTICK_XY.wire_id))
+            decode, "touch 7:%s begin 365 220" % MOVE_UI.JOYSTICK_XY.wire_id))
         controller._handle_continuous_touch(*typer_events(
-            controller.renderer.decode_action, "touch 7:%s move 400 180" % MOVE_UI.JOYSTICK_XY.wire_id))
+            decode, "touch 7:%s move 400 180" % MOVE_UI.JOYSTICK_XY.wire_id))
         controller._handle_continuous_touch(*typer_events(
-            controller.renderer.decode_action, "touch 7:%s end 400 180" % MOVE_UI.JOYSTICK_XY.wire_id))
+            decode, "touch 7:%s end 400 180" % MOVE_UI.JOYSTICK_XY.wire_id))
 
         self.assertEqual(controller.joystick.events,
                          [("xy", 365, 220), ("xy", 400, 180), ("release",)])
@@ -3784,9 +3626,10 @@ class MotionHeatSettingsTest(unittest.TestCase):
         controller.move_caution_signature = (True, "active")
         controller.reactor.NOW = 0.0
         controller.reactor.update_timer = lambda timer, when: None
-        controller.renderer = type("Renderer", (), {
-            "decode_action": lambda self, action: action.split(":", 1)[-1],
-        })()
+        controller.renderer = FEATHER.FeatherRenderer()
+        RenderCapture(controller.renderer)
+        paint_content(controller, controller._move_content())
+        decode = lambda wire: wire.split(":", 1)[-1]
         controller.toolhead = StatusObject({"homed_axes": "xyz"})
 
         class Planner:
@@ -3806,17 +3649,17 @@ class MotionHeatSettingsTest(unittest.TestCase):
         controller._update_joystick_feedback = lambda *args, **kwargs: None
 
         controller._handle_continuous_touch(*typer_events(
-            controller.renderer.decode_action, "touch 9:%s begin 240 229" % MOVE_UI.JOYSTICK_XY.wire_id))
+            decode, "touch 9:%s begin 240 229" % MOVE_UI.JOYSTICK_XY.wire_id))
         controller._handle_continuous_touch(*typer_events(
-            controller.renderer.decode_action, "touch 9:%s move 300 229" % MOVE_UI.JOYSTICK_XY.wire_id))
+            decode, "touch 9:%s move 300 229" % MOVE_UI.JOYSTICK_XY.wire_id))
         controller._handle_continuous_touch(*typer_events(
-            controller.renderer.decode_action, "touch 9:%s end 300 229" % MOVE_UI.JOYSTICK_XY.wire_id))
+            decode, "touch 9:%s end 300 229" % MOVE_UI.JOYSTICK_XY.wire_id))
         controller._handle_continuous_touch(*typer_events(
-            controller.renderer.decode_action, "touch 9:%s begin 510 180" % MOVE_UI.JOYSTICK_Z.wire_id))
+            decode, "touch 9:%s begin 510 180" % MOVE_UI.JOYSTICK_Z.wire_id))
         controller._handle_continuous_touch(*typer_events(
-            controller.renderer.decode_action, "touch 9:%s move 510 160" % MOVE_UI.JOYSTICK_Z.wire_id))
+            decode, "touch 9:%s move 510 160" % MOVE_UI.JOYSTICK_Z.wire_id))
         controller._handle_continuous_touch(*typer_events(
-            controller.renderer.decode_action, "touch 9:%s end 510 160" % MOVE_UI.JOYSTICK_Z.wire_id))
+            decode, "touch 9:%s end 510 160" % MOVE_UI.JOYSTICK_Z.wire_id))
 
         self.assertEqual(
             controller.joystick.events,

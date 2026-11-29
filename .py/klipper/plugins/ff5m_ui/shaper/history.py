@@ -8,7 +8,7 @@ from ui import Button, Column, PageTree, Spacer, When
 from ui.bindings import bind, derived, state
 from ui.identity import StateKey
 
-from ..calibration_layout import CONTENT, SIDE_INSET, VERTICAL_INSET
+from ..page_layout import CONTENT, SIDE_INSET, VERTICAL_INSET
 from ..keys import AppPage
 from .actions import ShaperAction
 

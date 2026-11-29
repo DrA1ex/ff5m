@@ -3226,7 +3226,8 @@ class RendererStateTest(unittest.TestCase):
 
         drawing = "\n".join(batches[-1])
         knob_size = MOVE_LAYOUT.JOYSTICK_PAGE.node("z.panel").size
-        knob_left = FEATHER.JOYSTICK_Z_CENTER[0] - knob_size // 2
+        page = MOVE_LAYOUT.JOYSTICK_PAGE
+        knob_left = page.node("z.panel").track_bounds(page.rect("z.panel")).center[0] - knob_size // 2
         knob_top = 150 - knob_size // 2
         self.assertIn(
             "--batch stroke -p %d %d -s 25 25" %

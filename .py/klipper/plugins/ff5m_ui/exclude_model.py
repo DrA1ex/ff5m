@@ -129,10 +129,10 @@ def create_page():
                                        state=bind(ExcludeState.NEXT), font="JetBrainsMono Bold 8pt"),
                             ),), columns=(90, FLEX, 90), rows=Equal(1), gap=8),
                             selector=bind(ExcludeState.PAGINATED), expected=True,
-                        ).height(32).ref("exclude.pagination"),
+                        ).height(44).ref("exclude.pagination"),
                         Button(PrintingAction(PrintingRoute.EXCLUDE_REQUEST), bind(ExcludeState.REQUEST_LABEL),
                                state=bind(ExcludeState.REQUEST), font="JetBrainsMono Bold 9pt")
-                        .height(56).ref("exclude.request"),
+                        .height(52).ref("exclude.request"),
                         gap=12,
                     ).ref("exclude.controls"),
                 ),), columns=(350, FLEX), rows=Equal(1), gap=24,

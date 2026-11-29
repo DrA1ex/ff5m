@@ -7,7 +7,8 @@ from ui import FLEX, Button, Column, Grid, PageTree, Row, Spacer, Text
 from ui.bindings import bind, derived, state
 from ui.identity import StateKey
 
-from ..calibration_layout import CONTENT, SIDE_INSET, VERTICAL_INSET, briefing
+from ..calibration_layout import briefing
+from ..page_layout import CONTENT, SIDE_INSET, VERTICAL_INSET
 from ..keys import AppPage
 from ..styles import UI_STYLES, UiStyle
 from .actions import ShaperAction

@@ -14,6 +14,7 @@ _LAZY_EXPORTS = {
     "FONT": ("common", "FONT"),
     "MOVE_CONTENT": ("common", "MOVE_CONTENT"),
     "STEP_VALUES": ("common", "STEP_VALUES"),
+    "joystick_touch_geometry": ("joystick.page", "touch_geometry"),
     "JOYSTICK_PAGE": ("joystick.page", "PAGE"),
     "JoystickRef": ("joystick.page", "JoystickRef"),
     "STEP_PAGE": ("step.page", "PAGE"),

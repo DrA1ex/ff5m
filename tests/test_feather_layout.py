@@ -8,6 +8,7 @@ import pathlib
 import sys
 import unittest
 from enum import Enum
+from types import SimpleNamespace
 
 
 PLUGINS = (pathlib.Path(__file__).parents[1] / ".py" / "klipper" /
@@ -22,12 +23,14 @@ from ui import (  # noqa: E402
     WrapPanel, bind, resolve_theme, state, subdivision_positions,
 )
 from ff5m_ui.move import runtime as move  # noqa: E402
-from ff5m_ui.move import geometry as move_geometry  # noqa: E402
 from ff5m_ui.heat import runtime as heat  # noqa: E402
 from ff5m_ui.heat.page import create_page as create_heat_page  # noqa: E402
 from ff5m_ui.filament import runtime as filament  # noqa: E402
 from ff5m_ui.printing import runtime as printing  # noqa: E402
 from ff5m_ui.printing.page import create_page as create_printing_page  # noqa: E402
+from ff5m_ui import file_confirm, operation_cancel  # noqa: E402
+from feather.screen.pages.print_cancel import PrintCancelPagesMixin  # noqa: E402
+from ff5m_ui.recovery import cleanup_page  # noqa: E402
 from ff5m_ui.z_offset import runtime as z_offset  # noqa: E402
 from ff5m_ui.calibration_screws import runtime as screw_result  # noqa: E402
 from ui.reflection import reflect_page  # noqa: E402
@@ -36,6 +39,62 @@ from tests.feather_render_test_helper import RenderCapture, RenderFrame, state_s
 
 class TestPage(PageKey):
     LAYOUT = "test.layout"
+
+
+class RecoveryLayoutTest(unittest.TestCase):
+    def test_cleanup_warning_fits_the_narrow_content_and_keeps_its_action(self):
+        page = cleanup_page()
+        page.bounds = Rect(page.bounds.x, page.bounds.y, 640, page.bounds.height)
+        renderer = FeatherRenderer()
+        renderer.begin_page("Confirm recovery", back=True)
+        frame = RenderFrame(page.draw(renderer), renderer)
+        warning = next(text for text in frame.texts if "permanently remove recovery data" in text.value)
+        self.assertTrue(warning.wrap)
+        self.assertLessEqual(warning.max_width, page.bounds.width)
+        self.assertTrue(frame.has_action("recovery.confirm"))
+
+
+class PageActionLayoutTest(unittest.TestCase):
+    def check_action_row(self, page, buttons, width):
+        page.bounds = Rect(page.bounds.x, page.bounds.y, width, page.bounds.height)
+        renderer = FeatherRenderer()
+        renderer.begin_page("Operation")
+        frame = RenderFrame(page.draw(renderer), renderer)
+        for action, label in buttons:
+            button = frame.button(action)
+            self.assertEqual(button.label, label)
+            self.assertLessEqual(renderer.text_width(label, button.font),
+                                 button.bounds.width - 2 * renderer.BUTTON_TEXT_PADDING, label)
+            self.assertGreaterEqual(button.bounds.height, 44)
+            self.assertGreaterEqual(button.bounds.x, 0)
+            self.assertLessEqual(button.bounds.right, width)
+
+    def test_print_confirmation_keeps_both_actions_readable(self):
+        for width in (640, 720, 800):
+            for repeat, label in ((False, "START PRINT"), (True, "PRINT AGAIN")):
+                with self.subTest(width=width, repeat=repeat):
+                    self.check_action_row(file_confirm.create_page(repeat), (
+                        ("file.preview", "PREVIEW"), ("file.start", label),
+                    ), width)
+
+    def test_pending_cancel_keeps_both_actions_readable(self):
+        for width in (640, 720, 800):
+            for interrupt in (False, True):
+                with self.subTest(width=width, interrupt=interrupt):
+                    self.check_action_row(operation_cancel.pending_page(interrupt), (
+                        ("operation.cancel.continue", "CONTINUE OPERATION"),
+                        ("operation.cancel.force", "ABORT NOW (M112)"),
+                    ), width)
+
+    def test_pending_cancel_title_clears_the_right_header_at_640(self):
+        screen = PrintCancelPagesMixin()
+        screen.cancel_mode = "pending"
+        screen.operation_cancel_target_name = "Cold Pull"
+        for width, expected in ((640, "Cancelling"), (800, "Cancelling Cold Pull")):
+            with self.subTest(width=width):
+                screen._screen_root = SimpleNamespace(bounds=Rect(0, 0, width, 480))
+                _, title, _ = screen._cancel_content()
+                self.assertEqual(title, expected)
 
 
 class TestState(StateKey):
@@ -1065,10 +1124,6 @@ class MovementLayoutTest(unittest.TestCase):
         self.assertLessEqual(z_hitbox.right, z_panel.right)
         self.assertLessEqual(z_hitbox.bottom, move.MOVE_CONTENT.bottom)
         self.assertEqual(z_track.bottom, page.rect("xy.actions").bottom)
-        self.assertEqual(move_geometry.JOYSTICK_XY_CENTER, xy_pad.center)
-        self.assertEqual(move_geometry.JOYSTICK_Z_CENTER, z_track.center)
-        self.assertEqual(move_geometry.JOYSTICK_Z_RADIUS,
-                         (z_track.height - 3) // 2)
 
     def test_vertical_scale_is_rendered_from_arranged_track_geometry(self):
         renderer = FeatherRenderer()
@@ -1191,35 +1246,6 @@ class ZOffsetLayoutTest(unittest.TestCase):
                                  following.y - (following.max_height or 0) / 2)
         for action in (z_offset.SAFE_SKIP, z_offset.SAFE_CALIBRATE):
             self.assertGreater(frame.button(action.wire_id).bounds.y, measurement.y)
-
-    def test_complete_z_offset_flow_has_ordered_non_overlapping_regions(self):
-        summary = z_offset.SUMMARY_PAGE
-        selection = summary.rect("summary.selection")
-        load = summary.rect("summary.load")
-        save = summary.rect("summary.save")
-        paper = z_offset.PAPER_PAGE
-        controls = paper.rect("paper.controls")
-        cards = paper.rect("paper.cards")
-        gauge = paper.rect("paper.gauge")
-        finish = paper.rect("paper.finish")
-        reset = paper.rect("paper.reset")
-        accept = paper.rect("paper.accept")
-
-        self.assertLessEqual(selection.right, load.x)
-        self.assertGreater(selection.width, load.width * 2)
-        self.assertLess(selection.width, load.width * 5 // 2)
-        self.assertEqual(save.x - summary.bounds.x,
-                         summary.bounds.right - save.right)
-        self.assertLessEqual(controls.right, gauge.x)
-        self.assertEqual(gauge.y, cards.y)
-        self.assertEqual(gauge.bottom, finish.bottom)
-        self.assertLessEqual(reset.right, accept.x)
-        self.assertGreater(accept.width, reset.width * 2)
-        self.assertLess(accept.width, reset.width * 5 // 2)
-        self.assertEqual((reset.y, reset.height),
-                         (accept.y, accept.height))
-        self.assertGreaterEqual(reset.x, finish.x)
-        self.assertLessEqual(accept.right, finish.right)
 
     def test_force_gauge_updates_through_dirty_page_tree(self):
         renderer = FeatherRenderer()

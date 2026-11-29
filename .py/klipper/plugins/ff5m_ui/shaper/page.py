@@ -8,7 +8,7 @@ from functools import partial
 from ui import FLEX, Button, Column, Equal, Flex, Grid, PageTree, Spacer, Text, ThemeColor
 from ui.bindings import bind, derived
 
-from ..calibration_layout import CONTENT, SIDE_INSET, VERTICAL_INSET
+from ..page_layout import CONTENT, SIDE_INSET, VERTICAL_INSET
 from ..keys import AppPage
 from .actions import ShaperAction
 from .components import SpectrumPlot
