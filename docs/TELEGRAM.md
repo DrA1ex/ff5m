@@ -13,14 +13,20 @@ To register your Telegram bot:
 4. Set a username ending with _bot (e.g., ff5m_super_bot).
 5. Receive a bot token (a long string) and save it for later use.
 
-## SSH-tunnel setup
+<a id="ssh-tunnel-setup"></a>
 
-### Local Network Setup
+## Connecting the server to the printer
+
+<a id="local-network-setup"></a>
+
+### Local network
 
 If the printer and server are on the same network, SSH is not required. Instead, configure the bot using the telegram.conf file.
 You can download this file from the printer or from the repository: [telegram.conf](/telegram/telegram.conf).
 
-### Remote Host Setup
+<a id="remote-host-setup"></a>
+
+### Remote server through SSH tunnel
 
 The mod automatically generates SSH keys for passwordless authentication. These keys are located at: **Configuration -> mod_data -> ssh.pub.txt**.  
 This is a public key, you need to add its contents to the `~/.ssh/authorized_keys file` on your server.
@@ -49,7 +55,9 @@ MOON_PORT=7125
 REMOTE_RUN=""
 ```
 
-## Host configuration
+<a id="host-configuration"></a>
+
+## Server setup
 
 #### Automatic Setup
 

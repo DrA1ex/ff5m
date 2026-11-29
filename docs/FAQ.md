@@ -41,7 +41,7 @@ The project focuses on reliability on limited hardware: memory and CPU use, hand
 ### Which printers and firmware versions does Forge-X support?
 Forge-X supports only the **Flashforge Adventurer 5M** and **Adventurer 5M Pro**. Other Flashforge models are not supported.
 
-Every stock firmware version from **2.6.5 up to 5.1.7** (the newest checked) is supported. The stock firmware version does not matter unless you use the Stock screen, so there is no need to update or downgrade it for Forge-X. See [Compatibility](COMPATIBILITY.md) for the reasons, and [Installation → Prerequisites](INSTALL.md#prerequisites) for the verified versions.
+Stock firmware versions from **2.6.5 to 5.2.0** (the newest checked) are supported. There is no need to update or downgrade stock firmware within this range. See [Compatibility](COMPATIBILITY.md).
 
 ### Is Forge-X reversible? Can I go back to the stock firmware?
 Yes. Forge-X is installed as a layer on top of the stock firmware and is designed to be removed at any time:
@@ -163,7 +163,7 @@ A bricked printer (unable to boot or stuck on a frozen spinner) can be restored 
 
 ### How do I update the stock firmware?
 
-You usually do not need to. The stock firmware version does not matter unless you use the Stock screen. If you do, version 3.1.x is the recommended one (the most stable while printing), and a newer version is only needed if you use the FlashForge cloud services. See [Compatibility](COMPATIBILITY.md#which-firmware-to-use-with-the-stock-screen).
+Updating the stock firmware is generally unnecessary for Forge-X. See [Compatibility](COMPATIBILITY.md).
 
 Stock firmware updates for the Flashforge Adventurer 5M (AD5M) can be performed via the Stock screen interface using Over-The-Air (OTA) updates or by flashing a firmware image via USB.
 
@@ -507,11 +507,18 @@ Nozzle gouging, where the nozzle scrapes or digs into the build plate during the
 
 Nozzle wiping, part of the cleaning procedure before printing, can sometimes scratch build plates.
 
-**Solution**   
-**Lower Nozzle Temperature**: Set the nozzle temperature below 120°C during bed leveling to skip the cleaning procedure. For example:
+To disable automatic nozzle cleaning before bed probing, use:
+
+```gcode
+SET_MOD PARAM=disable_cleaning VALUE=1
+```
+
+Cleaning is also skipped during bed leveling when the requested nozzle temperature is at or below `clear_cooldown_temp` (150°C by default). For example:
 ```gcode
 AUTO_FULL_BED_LEVEL EXTRUDER_TEMP=100 BED_TEMP=70
 ```
+
+Make sure the nozzle is clean before probing.
 
 ### How do I customize the KAMP purge line length?
 

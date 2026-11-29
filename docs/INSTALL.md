@@ -15,13 +15,11 @@ Forge-X can be removed at any time, and the stock firmware stays available:
 
 
 > [!TIP]
-> It is not necessary to uninstall Forge-X before updating major versions e.g. 1.3.x to 1.4.x
+> When upgrading Forge-X to a new release series (for example, 1.3.x to 1.4.x), flash the new image over the existing installation. There is no need to uninstall Forge-X first.
 
 ## Prerequisites
 
-* Stock firmware version: any from **2.6.5** to **5.1.x**; you do not need to update or downgrade it (see [Compatibility](COMPATIBILITY.md)). Checked versions include **5.0.3/5.0.4** and **5.1.2–5.1.7**: 5.1.x was installed and tested on hardware, and its kernel, MCU firmware, and partition layout are identical to the 3.1.3 baseline.
-  * Follow the instructions [here](/docs/UNINSTALL.md#flashing-factory-firmware) to downgrade to a verified version if needed before proceeding.
-  * Note: the official **3.1.5** image does not include printer config files. If needed, flash a `-Factory` image first, then update to the target firmware.
+* Stock firmware version: **2.6.5 to 5.2.0** (the newest checked). There is no need to update or downgrade stock firmware within this range; see [Compatibility](COMPATIBILITY.md).
 * A USB flash drive formatted to FAT32.
 * At least 512MB free space in the `/data` partition.
 * At least 128MB free space in the `/` partition.
@@ -37,7 +35,7 @@ The mod uses the same installation mechanism as the stock firmware:
 5. The printer will automatically install the update. After the installation is finished, you will see a message at the end of the screen.  
 6. Eject the USB drive and reboot the printer.  
 
-After a fresh installation, the printer will boot into the modified firmware with Feather as its default local screen. An update preserves an existing explicit display choice.
+After a fresh installation, the printer will boot into Feather. Follow the initial setup wizard and complete the required calibrations before printing.
 
 From this point onward, you will receive OTA updates from this repository.
 
@@ -48,9 +46,10 @@ You can reach services using these addresses:
 
 ### OTA Updates
 
-You can update over-the-air to any version that matches your major version. For example, if you have `1.2.0`, you can update to any `1.2.x` version, but not to `1.3.x`.  
-To do an OTA update, navigate to **Configuration -> Software Update**.  
+Updates within the same release series (for example, 1.4.x) can be installed over the air. Moving to a new release series requires flashing the corresponding firmware image.
 
-OTA updates are supported for Forge-X itself, Fluidd, Mainsail, and Guppy Screen. The web interfaces and Guppy Screen update independently of Forge-X releases.
+Feather automatically offers Forge-X updates when the printer is idle. You can also install updates through **Configuration → Software Update** in Fluidd or Mainsail.
 
-A new major version is installed by flashing its image over the existing installation, as described above; settings and calibration are kept. The printer can download the image itself: insert a FAT32 USB drive, run `DOWNLOAD_FIRMWARE_UPDATE` in the console, choose the printer model, and reboot with the drive inserted when the download finishes.
+Forge-X, Fluidd, and Mainsail support OTA updates. Fluidd and Mainsail can be updated independently of Forge-X releases.
+
+A new release series is installed by flashing its image over the existing installation, as described above; settings and calibration are kept. The printer can download the image itself: insert a FAT32 USB drive, run `DOWNLOAD_FIRMWARE_UPDATE` in the console, choose the printer model, and reboot with the drive inserted when the download finishes.

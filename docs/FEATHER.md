@@ -2,6 +2,12 @@
 
 Feather is the default touchscreen interface of Forge-X. To switch from another display mode, see [Screens](SCREEN.md#switching-commands).
 
+## Initial setup
+
+On the first startup, Feather guides you through network configuration, theme selection, time zone, recommended settings, and essential calibrations. The setup wizard saves your progress and can resume after a restart. Complete and save the bed mesh before printing.
+
+You can reopen the wizard from **CONTROL → SETTINGS → SETUP WIZARD**.
+
 ## Getting started
 
 Press **MENU** on the home screen to open **PRINT FILES**, **CONTROL**, **FILAMENT**, or **NETWORK**. Settings and calibration are under **CONTROL**.
