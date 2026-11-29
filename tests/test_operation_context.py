@@ -17,7 +17,11 @@ SPEC = importlib.util.spec_from_file_location("operation_context", MODULE_PATH)
 CONTEXT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CONTEXT)
 sys.path.insert(0, str(MODULE_PATH.parent))
-from feather.testing import operation_context_fixtures as FIXTURES  # noqa: E402
+# Load the shared pure-data fixtures without initializing the on-printer UI runner.
+FIXTURE_SPEC = importlib.util.spec_from_file_location(
+    "operation_context_fixtures", MODULE_PATH.parent / "feather_ui_test/context_fixtures.py")
+FIXTURES = importlib.util.module_from_spec(FIXTURE_SPEC)
+FIXTURE_SPEC.loader.exec_module(FIXTURES)
 
 
 class FakeGCode:
