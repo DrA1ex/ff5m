@@ -217,7 +217,7 @@ class ParameterControlsTest(unittest.TestCase):
     def test_numeric_editor_only_offers_optional_keys_allowed_by_the_parameter(self):
         for name, auxiliary in (
             ("mod_check_update_interval", ()),
-            ("cell_weight", ("mod.sign",)),
+            ("cell_weight", ()),
             ("safe_z", ("mod.dot",)),
             ("z_offset", ("mod.dot", "mod.sign")),
         ):

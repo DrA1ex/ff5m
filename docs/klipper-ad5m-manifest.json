@@ -6,7 +6,7 @@
       "sha256": "476b43ce5eeb766c418528d4cc7e2c5141269c8a435124df9fa11852feb405c3"
     }
   },
-  "commit": "70816a1d25427823f97cc5c000f900c5ff146339",
+  "commit": "7cb3f34cd5db5c258eb1e09b3765695a3db8e8c6",
   "fork": "https://github.com/DrA1ex/klipper-ad5m",
   "sources": {
     "klippy/chelper/__init__.py": {
@@ -55,7 +55,7 @@
     },
     "klippy/extras/probe.py": {
       "ff5m": ".py/klipper/patches/extras/probe.py",
-      "sha256": "cc7dfc6be43bd5369ba2e9dcccecdbb9811e11cd8543fdbd4cc877ef2ee09c42"
+      "sha256": "d61cf320240ed39e8c3e23ebc3ebfff3f280284f93d26371e922e01c6122cda3"
     },
     "klippy/extras/resonance_tester.py": {
       "ff5m": ".py/klipper/patches/extras/resonance_tester.py",

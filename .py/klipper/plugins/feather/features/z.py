@@ -162,7 +162,7 @@ class ZCalibrationFeature(FeatherZCalibrationMixin, FeatherControlsMixin,
             height = (self._safe_z_preparation_height()
                       if page == ScreenPage.SAFE_Z_CALIBRATION else self._safe_z())
             self._run_blocking_gcode(
-                "MOVE_SAFE Z=%g ABSOLUTE=1 F=600" % height, "LIFTING Z...")
+                "MOVE_PHYSICAL Z=%g F=600" % height, "LIFTING Z...")
 
         if session.results or page in (ScreenPage.Z_OFFSET_PAPER_BRIEFING, ScreenPage.Z_OFFSET_PAPER):
             self._show_page(ScreenPage.Z_OFFSET_SUMMARY)

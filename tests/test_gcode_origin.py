@@ -25,6 +25,7 @@ def load_patch(name, path):
 
 GCODE = load_patch("origin_test_gcode", ".py/klipper/patches/gcode.py")
 MOVE = load_patch("origin_test_move", ".py/klipper/patches/extras/gcode_move.py")
+PHYSICAL = load_patch("physical_move", ".py/klipper/plugins/physical_move.py")
 
 
 class Printer:
@@ -71,6 +72,14 @@ class Toolhead:
         self.position = list(position)
         self.moves.append((list(position), speed))
 
+    def manual_move(self, coordinates, speed):
+        target = self.get_position()
+        for index, value in enumerate(coordinates):
+            if value is not None:
+                target[index] = value
+        self.move(target, speed)
+        self.printer.send_event("toolhead:manual_move")
+
     def motor_off(self, gcmd):
         self.homed_axes = ""
 
@@ -99,6 +108,7 @@ class HomingHarness:
         self.gcode = GCODE.GCodeDispatch(printer)
         printer.objects["gcode"] = self.gcode
         self.move = MOVE.GCodeMove(SimpleNamespace(get_printer=lambda: printer))
+        PHYSICAL.load_config(SimpleNamespace(get_printer=lambda: printer))
         self.gcode.register_command("G28.1", self.toolhead.home)
         self.gcode.register_command("G28", self.smart_home)
         self.gcode.register_command("M84", self.toolhead.motor_off)
@@ -224,6 +234,36 @@ class GcodeOriginTest(unittest.TestCase):
         after = harness.move.get_status()
         self.assertEqual(after["gcode_position"][:3], (119., 128., 30.))
         self.assert_preserved(before, after)
+
+    def test_physical_move_and_g1_share_transformed_position(self):
+        harness = HomingHarness()
+        before = harness.shifted_state()
+        # A non-flat mesh plus a skew-like XY transform, with a matching inverse.
+        def transform(position):
+            x, y, z, e = position
+            return [x + 0.1 * y, y, z + 0.01 * x, e]
+
+        def inverse():
+            x, y, z, e = harness.toolhead.get_position()
+            x -= 0.1 * y
+            return [x, y, z - 0.01 * x, e]
+
+        harness.move.set_move_transform(SimpleNamespace(
+            get_position=inverse,
+            move=lambda position, speed: harness.toolhead.move(transform(position), speed)))
+        harness.move.reset_last_position()
+        harness.run("MOVE_PHYSICAL X=20 Y=30 Z=14 F=1200")
+        self.assertEqual(harness.toolhead.position, [20., 30., 14., 40.])
+        self.assertEqual(harness.toolhead.moves[-1][1], 20.)
+        self.assert_preserved(before, harness.move.get_status())
+        harness.run("G1 X10")
+        self.assertEqual(harness.toolhead.position[:2], [30., 30.])
+        self.assertAlmostEqual(harness.toolhead.position[2], 14.1)
+        harness.run("MOVE_PHYSICAL Z=12")
+        self.assertEqual(harness.toolhead.position, [30., 30., 12., 40.])
+        harness.run("G1 Z1")
+        self.assertAlmostEqual(harness.toolhead.position[2], 13.)
+        self.assert_preserved(before, harness.move.get_status())
 
     def test_forced_xy_uses_physical_clearance_despite_g92(self):
         harness = HomingHarness()

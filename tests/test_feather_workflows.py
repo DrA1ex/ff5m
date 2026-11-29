@@ -51,6 +51,61 @@ from feather.calibration.z import (
 from feather.calibration.extruder import FeatherExtruderCalibrationMixin
 
 
+def attach_z_motion(controller):
+    """Run the UI's G-code against the real coordinate interpreter."""
+    from tests.test_gcode_origin import HomingHarness
+
+    status = controller.toolhead.status
+    motion = HomingHarness(status["homed_axes"])
+    motion.toolhead.position[:] = status["position"]
+    motion.printer.send_event("toolhead:set_position")
+    motion.tare_count = 0
+    motion.cleaning_temperatures = None
+    motion.probe_samples = []
+    motion.motor_off_scheduled = False
+
+    def home(gcmd):
+        if motion.toolhead.homed_axes != "xyz":
+            motion.run("G28")
+
+    def probe(gcmd):
+        motion.probe_samples.append(gcmd.get_int("SAMPLES", 1))
+        z = controller.probe.get_status(0)["last_z_result"]
+        motion.toolhead.position[2] = z
+        motion.printer.send_event("toolhead:set_position")
+
+    def tare(gcmd):
+        motion.tare_count += 1
+
+    def clean(gcmd):
+        motion.cleaning_temperatures = (
+            gcmd.get_float("EXTRUDER_TEMP"), gcmd.get_float("BED_TEMP"))
+
+    def set_mod(gcmd):
+        controller.params.variables[gcmd.get("PARAM")] = gcmd.get_float("VALUE")
+
+    def motor_off(gcmd):
+        motion.motor_off_scheduled = True
+
+    for command, handler in (
+            ("_HOME_IF_NEEDED", home), ("PROBE", probe),
+            ("LOAD_CELL_TARE", tare), ("CLEAR_NOZZLE", clean),
+            ("SET_MOD", set_mod), ("_SCHEDULE_MOTOR_OFF", motor_off),
+            ("_SET_GCODE_OFFSET", motion.move.cmd_SET_GCODE_OFFSET)):
+        motion.gcode.register_command(command, handler)
+    for command in ("_CONTEXT_BEGIN", "_CONTEXT_STATE", "_CONTEXT_END",
+                    "SET_SKEW", "BED_MESH_CLEAR", "BED_MESH_PROFILE"):
+        motion.gcode.register_command(command, lambda gcmd: None)
+
+    def run(script):
+        motion.run(script)
+        status["position"] = tuple(motion.toolhead.position)
+        status["homed_axes"] = motion.toolhead.homed_axes
+
+    controller.gcode.run_script_from_command = run
+    return motion
+
+
 class ScenarioController(FeatherZCalibrationMixin,
                          FeatherExtruderCalibrationMixin,
                          FEATHER.FeatherScreen):
@@ -4576,26 +4631,21 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         for safe_z, expected_height in ((5.0, 20.0), (10.0, 20.0), (15.0, 30.0)):
             with self.subTest(safe_z=safe_z):
                 controller = base_controller()
+                motion = attach_z_motion(controller)
                 controller.z_calibration = ZCalibrationSession()
                 controller.z_calibration.begin(
                     0.0, None, "", -0.25, False, safe_z=safe_z)
-                controller._run_blocking_gcode = mock.Mock()
                 controller._show_page = mock.Mock()
 
                 controller._handle_z_offset_command(Z_OFFSET_UI.SAFE_CALIBRATE)
 
-                controller._run_blocking_gcode.assert_called_once()
-                self.assertEqual(
-                    controller._run_blocking_gcode.call_args.args[0],
-                    "_HOME_IF_NEEDED\n"
-                    "MOVE_SAFE Z=%g ABSOLUTE=1 F=600\n"
-                    "MOVE_SAFE X=0 Y=0 ABSOLUTE=1 F=6000\n"
-                    "LOAD_CELL_TARE" % expected_height)
+                self.assertEqual(motion.toolhead.position[:3], [0., 0., expected_height])
+                self.assertEqual(motion.tare_count, 1)
                 self.assertEqual(controller.z_calibration.safe_z, safe_z)
-                self.assertEqual(controller.gcode.commands, [])
 
     def test_safe_z_stage_positions_probes_adjusts_saves_then_continues(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.params = type("Params", (), {
             "variables": {"safe_z": 8.0}})()
         controller.z_calibration = ZCalibrationSession()
@@ -4611,25 +4661,18 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         controller._handle_z_offset_command(Z_OFFSET_UI.SAFE_CALIBRATE)
         controller._handle_z_offset_command(Z_OFFSET_UI.SAFE_PROBE)
 
-        self.assertEqual(controller.gcode.commands, [
-            "_HOME_IF_NEEDED\n"
-            "MOVE_SAFE Z=20 ABSOLUTE=1 F=600\n"
-            "MOVE_SAFE X=0 Y=0 ABSOLUTE=1 F=6000\n"
-            "LOAD_CELL_TARE",
-            "PROBE SAMPLES=2",
-            "MOVE_SAFE Z=4.600000 ABSOLUTE=1 F=300",
-        ])
+        self.assertEqual(motion.probe_samples, [2])
+        self.assertEqual(motion.tare_count, 1)
+        self.assertAlmostEqual(motion.toolhead.position[2], 4.6)
         self.assertAlmostEqual(controller.z_calibration.safe_z_candidate, 4.6)
 
         controller._handle_z_offset_command(Z_OFFSET_UI.SAFE_HIGHER)
+        self.assertAlmostEqual(motion.toolhead.position[2], 5.6)
         controller._handle_z_offset_command(Z_OFFSET_UI.SAFE_LOWER)
         controller._handle_z_offset_command(Z_OFFSET_UI.SAFE_SAVE)
 
-        self.assertEqual(controller.gcode.commands[-3:], [
-            "MOVE_SAFE Z=5.600000 ABSOLUTE=1 F=300",
-            "MOVE_SAFE Z=4.600000 ABSOLUTE=1 F=300",
-            "SET_MOD PARAM=safe_z VALUE=4.600",
-        ])
+        self.assertAlmostEqual(motion.toolhead.position[2], 4.6)
+        self.assertAlmostEqual(controller.params.variables["safe_z"], 4.6)
         self.assertAlmostEqual(controller.z_calibration.safe_z, 4.6)
         self.assertEqual(pages, [FEATHER.ScreenPage.SAFE_Z_CALIBRATION,
                                  FEATHER.ScreenPage.CALIBRATION_CONFIRM])
@@ -4644,11 +4687,10 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         callbacks[0](0.0)
         self.assertEqual(pages[-2:], [FEATHER.ScreenPage.CALIBRATION_PROGRESS,
                                       FEATHER.ScreenPage.Z_OFFSET_SUMMARY])
-        preparation = controller.gcode.commands[-1]
-        self.assertIn("CLEAR_NOZZLE EXTRUDER_TEMP=220 BED_TEMP=60", preparation)
-        self.assertIn("MOVE_SAFE Z=4.6 ABSOLUTE=1 F=600", preparation)
-        self.assertLess(controller.gcode.commands.index("SET_MOD PARAM=safe_z VALUE=4.600"),
-                        len(controller.gcode.commands) - 1)
+        self.assertEqual(motion.cleaning_temperatures, (220., 60.))
+        self.assertAlmostEqual(motion.toolhead.position[2], 4.6)
+        self.assertTrue(controller.z_calibration.prepared)
+        self.assertEqual(motion.tare_count, 2)
 
     def test_safe_z_stage_can_be_skipped_without_changing_setting(self):
         controller = base_controller()
@@ -4669,18 +4711,18 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
     def test_safe_z_adjustment_rolls_back_failed_move(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(0, None, "", -0.25, False)
         controller.z_calibration.set_safe_z_trigger(0)
         controller._render_safe_z = lambda: None
 
         controller._adjust_safe_z(1)
-        self.assertEqual(controller.gcode.commands,
-                         ["MOVE_SAFE Z=6.000000 ABSOLUTE=1 F=300"])
+        self.assertEqual(motion.toolhead.position[2], 6.)
         self.assertEqual(controller.z_calibration.safe_z_candidate, 6)
 
         controller._run_script = mock.Mock(side_effect=RuntimeError("move failed"))
-        with self.assertRaisesRegex(RuntimeError, "move failed"):
+        with self.assertRaises(RuntimeError):
             controller._adjust_safe_z(-1)
         self.assertEqual(controller.z_calibration.safe_z_candidate, 6)
 
@@ -4716,6 +4758,7 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
     def test_empty_zone_selection_back_returns_to_calibration_menu_without_repreparing(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.page = FEATHER.ScreenPage.Z_OFFSET_SUMMARY
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(
@@ -4739,9 +4782,9 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         self.assertEqual(moves, [])
         self.assertEqual(pages, [FEATHER.ScreenPage.CALIBRATION_HOME])
         self.assertFalse(controller.z_calibration.active)
-        self.assertEqual(controller.gcode.commands, [
-            "MOVE_SAFE Z=6 ABSOLUTE=1 F=600",
-            "_SCHEDULE_MOTOR_OFF", "_SET_GCODE_OFFSET Z=+0.000000 MOVE=0"])
+        self.assertEqual(motion.toolhead.position[2], 6.)
+        self.assertTrue(motion.motor_off_scheduled)
+        self.assertEqual(motion.move.get_status()["homing_origin"].z, 0.)
         self.assertEqual(callbacks, [])
 
     def test_filament_page_cannot_replace_cancel_confirmation(self):
@@ -4969,7 +5012,7 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         for page, destination, height in cases:
             with self.subTest(page=page):
                 controller = base_controller()
-                controller._run_blocking_gcode = mock.Mock()
+                motion = attach_z_motion(controller)
                 pages = []
                 controller._show_page = pages.append
                 feature = ZCalibrationFeature(controller)
@@ -4977,10 +5020,7 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
                 self.assertTrue(feature.back(page))
 
-                controller._run_blocking_gcode.assert_called_once()
-                self.assertEqual(
-                    controller._run_blocking_gcode.call_args.args[0],
-                    "MOVE_SAFE Z=%d ABSOLUTE=1 F=600" % height)
+                self.assertEqual(motion.toolhead.position[2], height)
                 self.assertEqual(pages, [destination])
 
     def test_material_selection_heats_and_opens_action_page(self):
@@ -5081,6 +5121,7 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
     def test_paper_closer_moves_to_smaller_local_z_without_loader(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(0.2, None, "", -0.25, False)
         controller.z_calibration.choose_zone("center")
@@ -5093,15 +5134,13 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
         controller._handle_z_offset_command(Z_OFFSET_UI.CLOSER)
 
-        self.assertEqual(controller.gcode.commands, [
-            "SAVE_GCODE_STATE NAME=_feather_z_paper",
-            "G90\nG1 Z-0.010000 F300",
-            "RESTORE_GCODE_STATE NAME=_feather_z_paper MOVE=0"])
+        self.assertAlmostEqual(motion.toolhead.position[2], -0.01)
         self.assertAlmostEqual(controller.z_calibration.local_z, 0.49)
         self.assertEqual(blocking, [])
 
     def test_paper_farther_moves_to_larger_local_z(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(0.2, None, "", -0.25, False)
         controller.z_calibration.choose_zone("center")
@@ -5111,10 +5150,7 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
         controller._handle_z_offset_command(Z_OFFSET_UI.FARTHER)
 
-        self.assertEqual(controller.gcode.commands, [
-            "SAVE_GCODE_STATE NAME=_feather_z_paper",
-            "G90\nG1 Z0.050000 F300",
-            "RESTORE_GCODE_STATE NAME=_feather_z_paper MOVE=0"])
+        self.assertAlmostEqual(motion.toolhead.position[2], 0.05)
 
     def test_live_z_adjust_uses_original_macro_without_saving(self):
         controller = base_controller("printing")
@@ -5309,6 +5345,7 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
     def test_z_offset_bed_point_uses_configured_safe_z_before_xy_move(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.params = type("Params", (), {
             "variables": {"safe_z": 12.5}})()
         controller.z_calibration = ZCalibrationSession()
@@ -5320,19 +5357,21 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
         controller._handle_z_offset_command(Z_OFFSET_UI.ZONE_ACTIONS["rear_right"])
 
-        self.assertEqual(controller.gcode.commands, [])
+        self.assertFalse(motion.toolhead.moves)
         self.assertEqual(pages, [FEATHER.ScreenPage.Z_OFFSET_PAPER_BRIEFING])
 
         controller._handle_z_offset_command(Z_OFFSET_UI.ENTER_ZONE)
 
-        self.assertEqual(controller.gcode.commands, [
-            "MOVE_SAFE Z=12.5 ABSOLUTE=1 F=600\n"
-            "MOVE_SAFE X=94.0 Y=94.0 ABSOLUTE=1 F=6000"])
+        self.assertEqual(motion.toolhead.position[:3], [94., 94., 12.5])
+        for position, _ in motion.toolhead.moves:
+            if position[:2] != [0., 0.]:
+                self.assertGreaterEqual(position[2], 12.5)
         self.assertEqual(pages, [FEATHER.ScreenPage.Z_OFFSET_PAPER_BRIEFING,
                                  FEATHER.ScreenPage.Z_OFFSET_PAPER])
 
     def test_zone_selection_opens_paper_briefing_for_each_zone(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(0.2, None, "", -0.25, False)
         pages = []
@@ -5340,25 +5379,24 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
         controller._handle_z_offset_command(Z_OFFSET_UI.ZONE_ACTIONS["front_left"])
         self.assertEqual(pages, [FEATHER.ScreenPage.Z_OFFSET_PAPER_BRIEFING])
-        self.assertEqual(controller.gcode.commands, [])
+        self.assertFalse(motion.toolhead.moves)
 
         controller._handle_z_offset_command(Z_OFFSET_UI.ENTER_ZONE)
-        self.assertEqual(len(controller.gcode.commands), 1)
-        self.assertTrue(controller.gcode.commands[-1].endswith(
-            "MOVE_SAFE X=-94.0 Y=-94.0 ABSOLUTE=1 F=6000"))
+        self.assertEqual(motion.toolhead.position[:3], [-94., -94., 10.])
+        move_count = len(motion.toolhead.moves)
         self.assertEqual(pages[-1], FEATHER.ScreenPage.Z_OFFSET_PAPER)
 
         controller._handle_z_offset_command(Z_OFFSET_UI.ZONE_ACTIONS["center"])
-        self.assertEqual(len(controller.gcode.commands), 1)
+        self.assertEqual(len(motion.toolhead.moves), move_count)
         self.assertEqual(pages[-1], FEATHER.ScreenPage.Z_OFFSET_PAPER_BRIEFING)
 
         controller._handle_z_offset_command(Z_OFFSET_UI.ENTER_ZONE)
-        self.assertTrue(controller.gcode.commands[-1].endswith(
-            "MOVE_SAFE X=0.0 Y=0.0 ABSOLUTE=1 F=6000"))
+        self.assertEqual(motion.toolhead.position[:3], [0., 0., 10.])
         self.assertEqual(pages.count(FEATHER.ScreenPage.Z_OFFSET_PAPER_BRIEFING), 2)
 
     def test_z_offset_reset_moves_to_zero_candidate_position(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(0.2, None, "", -0.25, False)
         controller.z_calibration.choose_zone("front_left")
@@ -5368,51 +5406,39 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
         controller._handle_z_offset_command(Z_OFFSET_UI.RESET)
 
-        self.assertEqual(controller.gcode.commands, [
-            "SAVE_GCODE_STATE NAME=_feather_z_paper",
-            "G90\nG1 Z-0.250000 F300",
-            "RESTORE_GCODE_STATE NAME=_feather_z_paper MOVE=0"])
+        self.assertAlmostEqual(motion.toolhead.position[2], -0.25)
         self.assertEqual(controller.z_calibration.candidate, 0.0)
         self.assertEqual(rendered, [True])
 
     def test_probe_uses_two_samples_records_trigger_and_retracts_half_mm(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(0.2, None, "", -0.25, False)
         controller.z_calibration.choose_zone("front_right")
         controller.probe = StatusObject({"last_z_result": -0.625})
         controller._render_z_paper = lambda: None
         controller._check_z_pressure = lambda eventtime: False
-        probing = []
-        controller._run_blocking_gcode = (
-            lambda command, message: probing.append((command, message)))
 
         controller._probe_z_zone()
 
-        self.assertEqual([command for command, _message in probing],
-                         ["PROBE SAMPLES=2"])
-        self.assertEqual(controller.gcode.commands, [
-            "SAVE_GCODE_STATE NAME=_feather_z_paper",
-            "G90\nG1 Z-0.125000 F300",
-            "RESTORE_GCODE_STATE NAME=_feather_z_paper MOVE=0"])
+        self.assertEqual(motion.probe_samples, [2])
+        self.assertAlmostEqual(motion.toolhead.position[2], -0.125)
         self.assertAlmostEqual(controller.z_calibration.trigger_z, -0.625)
         self.assertAlmostEqual(controller.z_calibration.local_z, 0.5)
         self.assertAlmostEqual(controller.z_calibration.candidate, 0.25)
 
     def test_manual_paper_start_moves_to_half_safe_z_and_enables_controls(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(0.2, None, "", -0.25, False)
         controller.z_calibration.choose_zone("front_right")
         controller._render_z_paper = lambda: None
-        moves = []
-        controller._run_blocking_gcode = (
-            lambda command, message: moves.append((command, message)))
 
         controller._handle_z_offset_command(Z_OFFSET_UI.MOVE_SAFE_HALF)
 
-        self.assertEqual([command for command, _message in moves],
-                         ["G90\nG1 Z5.000000 F300"])
+        self.assertAlmostEqual(motion.toolhead.position[2], 5)
         self.assertEqual(controller.z_calibration.start_mode, "manual")
         self.assertTrue(controller.z_calibration.ready_for_paper_test)
         self.assertAlmostEqual(controller.z_calibration.reference_z, 5.0)
@@ -5421,22 +5447,20 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
     def test_manual_paper_start_tracks_custom_safe_z(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(
             0.2, None, "", -0.25, False, safe_z=7.5)
         controller.z_calibration.choose_zone("center")
         controller._render_z_paper = lambda: None
-        moves = []
-        controller._run_blocking_gcode = (
-            lambda command, message: moves.append((command, message)))
 
         controller._handle_z_offset_command(Z_OFFSET_UI.MOVE_SAFE_HALF)
 
-        self.assertEqual([command for command, _message in moves],
-                         ["G90\nG1 Z3.750000 F300"])
+        self.assertAlmostEqual(motion.toolhead.position[2], 3.75)
 
     def test_paper_step_uses_no_loader_or_busy_notice(self):
         controller = base_controller()
+        motion = attach_z_motion(controller)
         notices = []
         controller.renderer = type("Renderer", (), {
             "busy_notice": lambda self, label: notices.append(label),
@@ -5451,10 +5475,7 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         controller._move_z_paper(-0.005)
 
         self.assertEqual(notices, [])
-        self.assertEqual(controller.gcode.commands, [
-            "SAVE_GCODE_STATE NAME=_feather_z_paper",
-            "G90\nG1 Z-0.005000 F300",
-            "RESTORE_GCODE_STATE NAME=_feather_z_paper MOVE=0"])
+        self.assertAlmostEqual(motion.toolhead.position[2], -0.005)
 
     def test_z_preparation_exit_turns_off_heaters_used_by_preparation(self):
         for clean, heater_off in ((True, "TURN_OFF_HEATERS"), (False, "M104 S0")):

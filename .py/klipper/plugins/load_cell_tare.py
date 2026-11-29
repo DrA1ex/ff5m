@@ -38,7 +38,7 @@ class LoadCellTareGcode:
         weight = self.weight.last_temp
         threshold_weight = self.mod_params.variables.get("cell_weight", 0)
 
-        if weight < threshold_weight:
+        if abs(weight) < threshold_weight:
             logging.info(f"LOAD_CELL_TARE: Skipped (weight {weight} within threshold {threshold_weight})")
             return
 
@@ -115,8 +115,7 @@ class LoadCellTareGcode:
         elif self.toolhead.get_position()[2] < safe_z:  # position.z
             logging.info("LOAD_CELL_TARE: Moving bed lower...")
             self._run_gcode(
-                "G90",
-                "G1 Z%g F6000" % safe_z,
+                "MOVE_PHYSICAL Z=%g F=6000" % safe_z,
                 "M400",
             )
 

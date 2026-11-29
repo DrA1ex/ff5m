@@ -11,7 +11,9 @@ import sys
 import unittest
 from types import SimpleNamespace
 
-from tests.test_bed_mesh_validation import Command, Coord, GCodeMove
+from tests.test_bed_mesh_validation import Command, Coord, GCodeMove, load_module
+
+PHYSICAL = load_module('physical_move', '.py/klipper/plugins/physical_move.py')
 from tests.gcode_macro_harness import load_macro, render_macro
 
 
@@ -45,6 +47,8 @@ class PaperMotionHarness(ZCAL.FeatherZCalibrationMixin):
         self.move.extrude_factor = 1.0
         self.move.saved_states = {}
         self.move.move_with_transform = self._move
+        self.physical = PHYSICAL.PhysicalMove.__new__(PHYSICAL.PhysicalMove)
+        self.physical.printer = SimpleNamespace(lookup_object=lambda name: self)
         self.reactor = SimpleNamespace(monotonic=lambda: 0.0)
         self.probe = SimpleNamespace(
             get_status=lambda eventtime: {"last_z_result": -0.625})
@@ -55,6 +59,14 @@ class PaperMotionHarness(ZCAL.FeatherZCalibrationMixin):
         self.position[:] = position
         self.moves.append((list(position), speed))
 
+    def manual_move(self, coordinates, speed):
+        position = list(self.position)
+        for index, value in enumerate(coordinates):
+            if value is not None:
+                position[index] = value
+        self._move(position, speed)
+        self.move.last_position[:] = self.position
+
     def _run_script(self, script, show_notice=True):
         for line in script.splitlines():
             name, *arguments = shlex.split(line)
@@ -64,6 +76,9 @@ class PaperMotionHarness(ZCAL.FeatherZCalibrationMixin):
                 continue
             params = dict(word.split("=", 1) for word in arguments
                           if "=" in word)
+            if name == "MOVE_PHYSICAL":
+                self.physical.cmd_MOVE_PHYSICAL(Command(params))
+                continue
             if name == "MOVE_SAFE":
                 path = pathlib.Path(__file__).parents[1] / "macros" / "base.cfg"
                 rendered = render_macro(path, name, params=params, printer={

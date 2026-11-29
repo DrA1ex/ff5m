@@ -647,6 +647,7 @@
       "key": "cell_weight",
       "type": "int",
       "default": 0,
+      "minimum": 0,
       "label": "Allowed threshold weight on load cell",
       "description": "Set the allowed load-cell threshold.",
       "order": 100

@@ -248,6 +248,189 @@ def mesh_generated_publish(profile):
             "VARIABLE=zmesh_generated VALUE='\"%s\"'" % profile)
 
 
+class MacroMachine:
+    """Execute real macros and Klipper coordinate commands with simulated hardware."""
+    def __init__(self, printer=None, *, wrapper=None, homed="xyz",
+                 position=(120., 130., 20., 40.)):
+        from tests.test_gcode_origin import HomingHarness, GCODE
+
+        self.motion = HomingHarness(homed)
+        self.motion.toolhead.position[:] = position
+        self.motion.printer.send_event("toolhead:set_position")
+        self.coord = GCODE.Coord
+        self.printer = printer if printer is not None else start_print_state()
+        self.printer.setdefault("extruder", {"temperature": 25., "can_extrude": False})
+        self.printer["extruder"].setdefault("target", 0.)
+        self.printer.setdefault("heater_bed", {"temperature": 25., "target": 0.})
+        self.printer.setdefault("probe", {"last_z_result": 0.})
+        self.printer.setdefault("operation_context", {"context_path": (), "current_state": None})
+        self.printer.setdefault("exclude_object", {"objects": []})
+        settings = self.printer.setdefault("configfile", {}).setdefault("settings", {})
+        settings.setdefault("bed_mesh", {"mesh_min": (-100., -100.),
+                                         "mesh_max": (100., 100.), "probe_count": (7, 7)})
+        settings.setdefault("screws_tilt_adjust", {"screw1": (-91.5, 93.5), "speed": 500.})
+        self.printer["gcode_macro _KAMP_Settings"] = macro_status(
+            ROOT / "KAMP" / "KAMP_Settings.cfg", "_KAMP_Settings",
+            verbose_enable=False, probe_dock_enable=False, fuzz_amount=0.)
+        self.printer.setdefault("gcode_macro _LINE_PURGE", {
+            "print_area_min": None, "print_area_max": None})
+        for name in ("TIMELAPSE_PRINT", "_TIMELAPSE_LAYER_CAPTURE", "_TIMELAPSE_START_GUARD"):
+            self.printer.setdefault("gcode_macro " + name, {})
+        self.mesh = self.printer.setdefault("bed_mesh", {"profile_name": "", "profiles": {}})
+        self.mesh["profiles"] = {name: ("saved", name) for name in self.mesh["profiles"]}
+        self.contexts = []
+        self.pending = False
+        self.fan = 0.
+        self.tares = 0
+        self.cleanings = 0
+        self.probe_heights = []
+        self.calibrations = []
+        self.screw_measurements = []
+        self.validations = []
+        self.seals = []
+        self.purges = []
+        self.waits = []
+        self.pid = None
+        self.park_targets = None
+        self.cancelled = False
+        self.settled_weight = None
+        self.cancel_at_temperature = None
+        self.fail_at = None
+        chain = list(START_PRINT_EXECUTION_CHAIN)
+        chain.extend((BASE, name) for name in (
+            "PID_TUNE_BED", "PID_TUNE_EXTRUDER", "BED_LEVEL_SCREWS_TUNE",
+            "_BED_LEVEL_SCREWS_PROBE", "_AUTO_FULL_BED_LEVEL", "CLEAR_NOZZLE",
+            "_CLEAR_NOZZLE", "_CLEAR_NOZZLE_PROBE", "_CLEAR_NOZZLE_SAVE_PROBE",
+            "_CLEAR_NOZZLE_FINAL_MOVE", "_NOZZLE_SEAL_TAKE",
+            "_NOZZLE_SEAL_SAVE_PROBE", "_NOZZLE_SEAL_RELEASE",
+            "_CHECK_BED_MESH_AFTER_HEATING", "MOVE_SAFE"))
+        chain.extend(((SMART_PARK, "SMART_PARK"),
+                      (ROOT / "KAMP" / "Adaptive_Meshing.cfg", "_KAMP_BED_MESH_CALIBRATE"),
+                      (MATERIAL, "_COLDPULL_LOAD_MATERIAL"), (MATERIAL, "_COLDPULL_CANCEL"),
+                      (STOCK if wrapper == STOCK else BASE, "AUTO_FULL_BED_LEVEL")))
+        if wrapper == HEADLESS:
+            chain.append((HEADLESS, "START_PRINT"))
+        self.execution = MacroExecution(
+            [(path, name, "gcode_macro") for path, name in chain],
+            self.printer, self.terminal, self.refresh)
+        self.refresh()
+
+    @property
+    def position(self):
+        return tuple(self.motion.toolhead.position)
+
+    def refresh(self):
+        self.printer["toolhead"] = {
+            "position": self.coord(*self.position),
+            "homed_axes": self.motion.toolhead.homed_axes,
+            "axis_maximum": self.coord(110., 110., 220., 0.),
+            "max_velocity": 300.,
+        }
+        self.printer["gcode_move"] = self.motion.move.get_status()
+        self.printer["operation_context"]["context_path"] = tuple(self.contexts)
+
+    def run(self, command):
+        self.execution.run(command)
+        self.refresh()
+
+    def terminal(self, command):
+        words = shlex.split(command)
+        name = words[0]
+        params = dict(word.split("=", 1) for word in words[1:] if "=" in word)
+        if name == self.fail_at:
+            raise RuntimeError("Simulated hardware failure")
+        if name in ("MOVE_PHYSICAL", "G0", "G1", "G28", "G90", "G91", "M82",
+                    "M83", "G92", "SAVE_GCODE_STATE", "RESTORE_GCODE_STATE",
+                    "_SET_GCODE_OFFSET"):
+            before = self.position
+            self.motion.run(command.replace("_SET_GCODE_OFFSET", "SET_GCODE_OFFSET", 1)
+                            if name == "_SET_GCODE_OFFSET" else command)
+            self.pending = self.pending or self.position != before
+        elif name == "M400":
+            self.pending = False
+        elif name in ("M104", "M140"):
+            heater = "extruder" if name == "M104" else "heater_bed"
+            self.printer[heater]["target"] = float(next(w[1:] for w in words[1:]
+                                                       if w.startswith("S")))
+        elif name in ("M106", "M107"):
+            self.fan = 0. if name == "M107" else float(
+                next((w[1:] for w in words[1:] if w.startswith("S")), 255))
+        elif name == "_WAIT_TEMPERATURE":
+            heater = "extruder" if params["CMD"] == "M104" else "heater_bed"
+            target = float(params["VALUE"])
+            self.printer[heater]["target"] = target
+            self.waits.append((heater, target, self.position, self.pending, self.fan))
+            if heater == "extruder" and target == self.cancel_at_temperature:
+                raise RuntimeError("Cancelled")
+            self.printer[heater]["temperature"] = target
+            if heater == "extruder":
+                self.printer[heater]["can_extrude"] = target >= 170.
+            self.pending = False
+        elif name == "WAIT":
+            if self.settled_weight is not None and float(params["TIME"]) >= 1000:
+                self.printer["temperature_sensor weightValue"]["temperature"] = self.settled_weight
+            self.pending = False
+        elif name == "_CONTEXT_BEGIN":
+            self.contexts.append(params["TYPE"])
+            if params["TYPE"] == "nozzle_clean":
+                self.cleanings += 1
+        elif name == "_CONTEXT_END":
+            self.contexts.pop()
+        elif name == "_CONTEXT_STATE":
+            self.printer["operation_context"]["current_state"] = params.get("NAME")
+            if params.get("NAME") == "PARKING":
+                self.park_targets = (self.printer["extruder"]["target"],
+                                     self.printer["heater_bed"]["target"])
+        elif name == "BED_MESH_CLEAR":
+            self.mesh["profile_name"] = ""
+        elif name == "BED_MESH_PROFILE":
+            if "LOAD" in params:
+                self.mesh["profiles"][params["LOAD"]]  # must already exist
+                self.mesh["profile_name"] = params["LOAD"]
+            elif "SAVE" in params:
+                self.mesh["profiles"][params["SAVE"]] = self.mesh["profiles"][self.mesh["profile_name"]]
+        elif name == "BED_MESH_CALIBRATE":
+            profile = params.get("PROFILE", "default")
+            height = float(params.get("HORIZONTAL_MOVE_Z", 5.))
+            adaptive = "MESH_MIN" in {key.upper() for key in params}
+            self.calibrations.append((profile, height, adaptive, self.tares))
+            self.mesh["profiles"][profile] = ("calibrated", len(self.calibrations))
+            self.mesh["profile_name"] = profile
+            self.motion.toolhead.manual_move([0., 0., height], 5.)
+        elif name == "SCREWS_TILT_CALCULATE":
+            height = float(params.get("HORIZONTAL_MOVE_Z", 5.))
+            self.screw_measurements.append((height, self.position[2], self.tares))
+            self.motion.toolhead.manual_move([0., 0., height], 5.)
+        elif name == "LOAD_CELL_TARE":
+            self.tares += 1
+        elif name == "PROBE":
+            self.probe_heights.append(self.position[2])
+            self.printer["probe"]["last_z_result"] = -0.15
+            self.motion.toolhead.position[2] = -0.15
+            self.motion.printer.send_event("toolhead:set_position")
+            if self.contexts and self.contexts[-1] == "nozzle_seal":
+                self.seals.append((self.position[:2], len(self.validations),
+                                   self.tares, self.printer["heater_bed"]["temperature"]))
+        elif name == "_CHECK_BED_MESH":
+            self.validations.append((self.mesh["profile_name"], int(params["RETRACT"]),
+                                     self.printer["extruder"]["temperature"]))
+        elif name in ("LINE_PURGE", "_CLEAR1"):
+            self.purges.append((name == "LINE_PURGE", self.position[:3]))
+        elif name == "PID_CALIBRATE":
+            self.pid = (params["HEATER"], float(params["TARGET"]), self.position[:3],
+                        self.pending, tuple(self.contexts))
+        elif name == "CANCEL_PRINT":
+            self.cancelled = True
+        elif name == "_STOP":
+            self.printer["extruder"]["target"] = self.printer["heater_bed"]["target"] = 0.
+
+    @classmethod
+    def start(cls, **state):
+        machine = cls(start_print_state(**state))
+        machine.run("_START_PRINT")
+        return machine
+
+
 class BedCollisionProtectionTest(unittest.TestCase):
     def printer(self, mode="PAUSE", **overrides):
         printer = {
@@ -654,77 +837,54 @@ class WorkflowMacroTest(unittest.TestCase):
         result = render_macro(BASE, "_STOP_MOTOR", section="delayed_gcode")
         self.assertIn("M84", result.commands)
 
-    def test_tuning_macros_emit_their_lifecycle_in_order(self):
-        cases = (
-            ("PID_TUNE_BED", {}, (
-                "_CONTEXT_BEGIN TYPE=pid_bed", "_HOME_IF_NEEDED",
-                "_CONTEXT_STATE NAME=TUNING",
-                "PID_CALIBRATE HEATER=heater_bed TARGET=80",
-                "_CONTEXT_STATE NAME=COMPLETE", "_CONTEXT_END")),
-            ("PID_TUNE_EXTRUDER", {}, (
-                "_CONTEXT_BEGIN TYPE=pid_extruder", "_HOME_IF_NEEDED",
-                "_CONTEXT_STATE NAME=TUNING",
-                "PID_CALIBRATE HEATER=extruder TARGET=245",
-                "_CONTEXT_STATE NAME=COMPLETE", "_CONTEXT_END")),
-        )
-        for name, printer, expected in cases:
-            with self.subTest(name=name):
-                result = render_macro(BASE, name, printer=printer)
-                assert_order(self, result.commands, expected)
+    def test_pid_positioning_finishes_before_calibration(self):
+        for macro, heater, target, operation in (
+                ("PID_TUNE_BED", "heater_bed", 80., "pid_bed"),
+                ("PID_TUNE_EXTRUDER", "extruder", 245., "pid_extruder")):
+            for initial_z in (2., 110., 220.):
+                with self.subTest(macro=macro, initial_z=initial_z):
+                    machine = MacroMachine(position=(110., 110., initial_z, 40.))
+                    machine.motion.run("G92 X10 Y20 Z30\nG91")
+                    machine.run(macro)
+                    self.assertEqual(machine.pid, (heater, target, (0., 0., 110.),
+                                                   False, (operation,)))
+                    self.assertFalse(machine.motion.toolhead.homes)
+                    self.assertFalse(machine.contexts)
+                    for position, _ in machine.motion.toolhead.moves:
+                        if position[:2] != [110., 110.]:
+                            self.assertEqual(position[2], 110.)
 
     def test_bed_screw_tune_selects_clean_or_cooldown_path(self):
-        printer = {
-            "mod_params": {"variables": {
-                "clear_cooldown_temp": 150,
-                "safe_z": 12.5,
-            }},
-            "configfile": {"settings": {"screws_tilt_adjust": {
-                "screw1": [-91.5, 93.5],
-                "speed": 500,
-            }}},
-        }
-        clean = render_macro(
-            BASE, "BED_LEVEL_SCREWS_TUNE", printer=printer,
-            params={"EXTRUDER_TEMP": 235, "BED_TEMP": 75, "CLEAN": 1})
-        cooldown = render_macro(
-            BASE, "BED_LEVEL_SCREWS_TUNE", printer=printer,
-            params={"EXTRUDER_TEMP": 235, "BED_TEMP": 75, "CLEAN": 0})
-        probe = render_macro(
-            BASE, "_BED_LEVEL_SCREWS_PROBE", printer=printer)
-
-        self.assertIn(
-            "CLEAR_NOZZLE EXTRUDER_TEMP=235.0 BED_TEMP=75.0",
-            clean.commands)
-        self.assertNotIn("M104 S150", clean.commands)
-        assert_order(self, cooldown.commands, (
-            "M104 S150", "_HOME_IF_NEEDED", "MOVE_SAFE Z=12.5 ABSOLUTE=1 F=600", "M400",
-            "_CONTEXT_STATE NAME=HEATING",
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=150 BELOW=2 ABOVE=3",
-            "_CONTEXT_STATE NAME=PROBING",
-        ))
-        assert_order(self, probe.commands, (
-            "LOAD_CELL_TARE", "SCREWS_TILT_CALCULATE",
-            "G0 X-91.5 Y93.5 F30000.0", "M400"))
+        for clean in (0, 1):
+            with self.subTest(clean=clean):
+                machine = MacroMachine(position=(0., 0., 2., 40.))
+                machine.printer["mod_params"]["variables"]["safe_z"] = 12.5
+                machine.run("BED_LEVEL_SCREWS_TUNE EXTRUDER_TEMP=235 BED_TEMP=75 CLEAN=%d" % clean)
+                self.assertEqual(machine.cleanings, clean)
+                self.assertEqual(machine.position[:3], (-91.5, 93.5, 12.5))
+                self.assertEqual(machine.screw_measurements, [(12.5, 12.5, clean + 1)])
+                self.assertEqual(machine.printer["extruder"]["temperature"], 150.)
+                self.assertFalse(machine.contexts)
 
     def test_screw_preparation_failure_stops_before_temperature_wait(self):
-        for failing_command in ("_HOME_IF_NEEDED", "MOVE_SAFE", "M400"):
-            with self.subTest(failing_command=failing_command):
-                def terminal(command):
-                    if command.split()[0] == failing_command:
-                        raise RuntimeError("Preparation failed")
+        for failure in ("MOVE_PHYSICAL", "M400"):
+            with self.subTest(failure=failure):
+                machine = MacroMachine()
+                machine.fail_at = failure
+                with self.assertRaises(RuntimeError):
+                    machine.run("BED_LEVEL_SCREWS_TUNE CLEAN=0")
+                self.assertEqual(machine.printer["extruder"]["target"], 150.)
+                self.assertEqual(machine.printer["extruder"]["temperature"], 25.)
+                self.assertFalse(machine.screw_measurements)
+                self.assertEqual(machine.tares, 0)
 
-                execution = MacroExecution(
-                    ((BASE, "BED_LEVEL_SCREWS_TUNE", "gcode_macro"),),
-                    {"mod_params": {"variables": {
-                        "clear_cooldown_temp": 150, "safe_z": 12.5}}}, terminal)
-
-                with self.assertRaisesRegex(RuntimeError, "Preparation failed"):
-                    execution.run("BED_LEVEL_SCREWS_TUNE CLEAN=0")
-
-                self.assertIn("M104 S150", execution.commands)
-                self.assertFalse(any(command.split()[0] in (
-                    "_WAIT_TEMPERATURE", "_BED_LEVEL_SCREWS_PROBE")
-                    for command in execution.commands))
+        from tests.test_gcode_origin import GCODE
+        machine = MacroMachine(homed="", position=(0., 0., 2., 40.))
+        machine.motion.toolhead.fail_axis = "Z"
+        with self.assertRaises(GCODE.CommandError):
+            machine.run("BED_LEVEL_SCREWS_TUNE CLEAN=0")
+        self.assertFalse(machine.screw_measurements)
+        self.assertEqual(machine.tares, 0)
 
     def test_workflow_macros_publish_their_owned_contexts(self):
         cases = (
@@ -889,61 +1049,48 @@ class MaterialMacroTest(unittest.TestCase):
             'PROMPT=1|primary"',
             result.commands)
 
-    def test_cold_pull_progress_uses_context_and_managed_waits(self):
-        result = render_macro(
-            MATERIAL, "_COLDPULL_LOAD_MATERIAL", printer=self._printer(),
-            params={"MATERIAL": "PETG", "TEMP": 250, "COLD": 100,
-                    "PROMPT": 1})
-
-        assert_order(self, result.commands, (
-            'RESPOND TYPE=command MSG="action:prompt_begin Cold Pull"',
-            'RESPOND TYPE=command MSG="action:prompt_footer_button Cancel|_CONTEXT_CANCEL|secondary"',
-            "_CONTEXT_BEGIN TYPE=cold_pull",
-            "_HOME_IF_NEEDED",
-            "_CONTEXT_STATE NAME=HEATING",
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=250.0 MINIMUM=250.0 MAXIMUM=260.0",
-            "_CONTEXT_STATE NAME=EXTRUDING",
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=100.0 MINIMUM=98.0 MAXIMUM=102.0",
-            "_CONTEXT_STATE NAME=PULLING",
-            "_CONTEXT_END",
-            "RESPOND TYPE=command MSG=action:prompt_end",
-        ))
-
-
     def test_cold_pull_extrudes_from_the_current_position_after_a_cancelled_run(self):
-        from tests.test_gcode_origin import HomingHarness
+        machine = MacroMachine(self._printer())
+        command = "_COLDPULL_LOAD_MATERIAL TEMP=250 COLD=100 PROMPT=1"
+        motion = machine.motion
+        motion.run("G92 E500\nG90\nM82")
+        before = motion.move.get_status()
+        machine.cancel_at_temperature = 100.
+        with self.assertRaises(RuntimeError):
+            machine.run(command)
+        self.assertEqual(machine.position, (0., 0., 110., 140.))
+        self.assertEqual(machine.fan, 255.)
+        machine.run("_COLDPULL_CANCEL")
+        self.assertEqual(machine.fan, 0.)
+        self.assertEqual(machine.printer["extruder"]["target"], 0.)
+        self.assertFalse(machine.printer["gcode_macro _COLDPULL_LOAD_MATERIAL"]["prompt_active"])
+        self.assertEqual(motion.move.get_status()["gcode_position"].e, before["gcode_position"].e)
+        self.assertTrue(motion.move.get_status()["absolute_extrude"])
 
-        harness = HomingHarness()
-        for command in ("_CONTEXT_BEGIN", "_CONTEXT_STATE", "_CONTEXT_END", "_HOME_IF_NEEDED",
-                        "_WAIT_TEMPERATURE", "M104", "M106", "M107", "BEEP",
-                        "SET_GCODE_VARIABLE"):
-            harness.gcode.register_command(command, lambda gcmd: None)
-        printer = self._printer()
-        printer["gcode_macro _COLDPULL_LOAD_MATERIAL"] = {"prompt_active": False}
-        cold_pull = render_macro(
-            MATERIAL, "_COLDPULL_LOAD_MATERIAL", printer=printer,
-            params={"TEMP": 250, "COLD": 100}).text.splitlines()
-        pulling = next(index for index, line in enumerate(cold_pull)
-                       if "_CONTEXT_STATE NAME=PULLING" in line)
-        cancel = render_macro(MATERIAL, "_COLDPULL_CANCEL", printer=printer).text
-
-        def extrusion(script):
-            start = harness.toolhead.position[3]
-            harness.toolhead.moves.clear()
-            harness.run(script)
-            positions = [start] + [position[3] for position, _speed in harness.toolhead.moves]
-            return [after - before for before, after in zip(positions, positions[1:])
-                    if after != before]
-
-        harness.run("G90\nM82")
-        # The operation is cancelled while the extruded filament cools.
-        self.assertEqual(extrusion("\n".join(cold_pull[:pulling])), [100])
-        harness.run(cancel)
-        self.assertTrue(harness.move.get_status()["absolute_extrude"])
-
-        self.assertEqual(extrusion("\n".join(cold_pull)), [100, -70])
-        self.assertTrue(harness.move.get_status()["absolute_extrude"])
-
+        machine.cancel_at_temperature = None
+        machine.contexts.clear()  # cancel manager has removed the cancelled context
+        for mode, absolute in (("G90", True), ("G91", False)):
+            with self.subTest(mode=mode):
+                motion.run(mode + "\nM82")
+                before = motion.move.get_status()
+                start = machine.position[3]
+                motion.toolhead.moves.clear()
+                machine.run(command)
+                e_positions = [start] + [position[3] for position, _ in motion.toolhead.moves]
+                self.assertEqual([b - a for a, b in zip(e_positions, e_positions[1:])
+                                  if a != b], [100., -70.])
+                self.assertEqual(machine.position[:3], (0., 0., 110.))
+                self.assertEqual(machine.printer["extruder"]["target"], 0.)
+                self.assertEqual(machine.fan, 0.)
+                self.assertFalse(machine.contexts)
+                status = motion.move.get_status()
+                self.assertEqual(status["absolute_coordinates"], absolute)
+                self.assertTrue(status["absolute_extrude"])
+                self.assertEqual(status["gcode_position"].e, before["gcode_position"].e)
+                self.assertFalse(machine.printer["gcode_macro _COLDPULL_LOAD_MATERIAL"]["prompt_active"])
+                for position, _ in motion.toolhead.moves:
+                    if position[:2] != [0., 0.]:
+                        self.assertEqual(position[2], 110.)
 
 class MotionAndIntegrationMacroTest(unittest.TestCase):
     @staticmethod
@@ -1384,41 +1531,18 @@ class MotionAndIntegrationMacroTest(unittest.TestCase):
             {"X": [105], "Y": [], "Z": [215]})
 
     def test_smart_park_uses_fallback_and_rejects_unhomed_motion(self):
-        printer = {
-            "gcode_macro _KAMP_Settings": {
-                "verbose_enable": True,
-                "purge_margin": 5,
-            },
-            "gcode_macro SMART_PARK": macro_status(
-                SMART_PARK, "SMART_PARK"),
-            "gcode_macro MOVE_SAFE": macro_status(BASE, "MOVE_SAFE"),
-            "mod_params": {"variables": {"safe_z": 10}},
-            "toolhead": {
-                "homed_axes": "xyz",
-                "axis_maximum": {"z": 220},
-                "position": {"z": 5},
-                "max_velocity": 300,
-            },
-            "exclude_object": {"objects": []},
-        }
-        result = render_macro(SMART_PARK, "SMART_PARK", printer=printer)
-
-        self.assertIn(
-            "MOVE_SAFE X=110.0 Y=100.0 F=18000.0 ABSOLUTE=1",
-            result.commands)
-        self.assertEqual(
-            [command for command in result.commands
-             if command.startswith("MOVE_SAFE ")],
-            [
-                "MOVE_SAFE Z=10.0 F=18000.0 ABSOLUTE=1",
-                "MOVE_SAFE X=110.0 Y=100.0 F=18000.0 ABSOLUTE=1",
-                "MOVE_SAFE Z=10.0 F=18000.0 ABSOLUTE=1",
-            ])
-
-        printer["toolhead"]["homed_axes"] = "xy"
-        with self.assertRaisesRegex(
-                MacroActionError, "requires homed XYZ axes"):
-            render_macro(SMART_PARK, "SMART_PARK", printer=printer)
+        machine = MacroMachine(position=(0., 0., 5., 40.))
+        machine.run("SMART_PARK")
+        self.assertEqual(machine.position[:3], (110., 100., 10.))
+        for position, _ in machine.motion.toolhead.moves:
+            if position[:2] != [0., 0.]:
+                self.assertGreaterEqual(position[2], 10.)
+        self.assertFalse(machine.pending)
+        machine.motion.toolhead.homed_axes = "xy"
+        before = machine.position
+        with self.assertRaises(MacroActionError):
+            machine.run("SMART_PARK")
+        self.assertEqual(machine.position, before)
 
     def test_pause_and_resume_publish_recovery_markers_around_base_calls(self):
         pause = execute_macro_chain(((CLIENT, "PAUSE"), (CLIENT, "_CLIENT_PAUSE")), "PAUSE", printer={
@@ -1601,135 +1725,53 @@ class MotionAndIntegrationMacroTest(unittest.TestCase):
 class StartPrintExecutionTest(unittest.TestCase):
     """Executes the full _START_PRINT chain to fixate its mesh contract."""
 
-    def test_leveling_branch_selects_exactly_one_mesh_action(self):
-        # Every branch ends in exactly one calibration or load. Recalibrating
-        # the persistent 'auto' profile first preserves the standing mesh as
-        # 'auto_prev', so those branches carry the preservation handoff too.
-        preservation = ("BED_MESH_PROFILE LOAD=auto",
-                        "BED_MESH_PROFILE SAVE=auto_prev")
+    def test_leveling_branch_selects_exactly_one_mesh_result(self):
         cases = (
-            ("skipped leveling", {"zskip_leveling": True}, (), ""),
-            ("skipped leveling with standing kamp policy",
-             {"zskip_leveling": True, "use_kamp": True}, (), ""),
-            ("skipped leveling preempts standing print_leveling policy",
-             {"zskip_leveling": True, "print_leveling": True}, (), ""),
-            ("forced kamp", {"zforce_kamp": True},
-             ("_KAMP_BED_MESH_CALIBRATE",), "default"),
-            ("standing kamp policy", {"use_kamp": True},
-             ("_KAMP_BED_MESH_CALIBRATE",), "default"),
-            ("kamp preempts a requested saved profile",
-             {"use_kamp": True, "mesh": "PLA_profile"},
-             ("_KAMP_BED_MESH_CALIBRATE",), "default"),
-            ("forced kamp preempts a requested saved profile",
-             {"zforce_kamp": True, "mesh": "PLA_profile"},
-             ("_KAMP_BED_MESH_CALIBRATE",), "default"),
-            ("forced leveling preempts kamp",
-             {"zforce_kamp": True, "zforce_leveling": True},
-             ('BED_MESH_CALIBRATE PROFILE="default"',), "default"),
-            ("forced leveling without a profile name",
-             {"zforce_leveling": True},
-             ('BED_MESH_CALIBRATE PROFILE="default"',), "default"),
-            ("forced leveling with a profile name",
-             {"zforce_leveling": True, "mesh": "auto"},
-             preservation + ('BED_MESH_CALIBRATE PROFILE="auto"',), "auto"),
-            ("forced leveling rebuilds a requested saved profile",
-             {"zforce_leveling": True, "mesh": "PLA_profile"},
-             ('BED_MESH_CALIBRATE PROFILE="PLA_profile"',), "PLA_profile"),
-            ("standing print_leveling policy with a profile name",
-             {"print_leveling": True, "mesh": "auto"},
-             preservation + ('BED_MESH_CALIBRATE PROFILE="auto"',), "auto"),
-            ("standing print_leveling policy without a profile name",
-             {"print_leveling": True},
-             ('BED_MESH_CALIBRATE PROFILE="default"',), "default"),
-            ("requested saved profile is loaded", {"mesh": "PLA_profile"},
-             ("BED_MESH_PROFILE LOAD=PLA_profile",), ""),
-            ("requested missing profile is regenerated under its name",
-             {"mesh": "missing"},
-             ('BED_MESH_CALIBRATE PROFILE="missing"',), "missing"),
-            ("requested missing auto profile is regenerated without "
-             "preservation",
-             {"mesh": "auto", "profiles": (), "profile_name": ""},
-             ('BED_MESH_CALIBRATE PROFILE="auto"',), "auto"),
-            ("no request and nothing loaded rebuilds persistent auto",
-             {"profile_name": ""},
-             preservation + ('BED_MESH_CALIBRATE PROFILE="auto"',), "auto"),
-            ("no request and nothing loaded keeps stock default profile",
-             {"profile_name": "", "display": 0},
-             ('BED_MESH_CALIBRATE PROFILE="default"',), "default"),
-            ("no request keeps the already loaded profile", {}, (), ""),
+            ({"zskip_leveling": True}, None, "auto"),
+            ({"zskip_leveling": True, "use_kamp": True}, None, "auto"),
+            ({"zskip_leveling": True, "print_leveling": True}, None, "auto"),
+            ({"zforce_kamp": True}, ("default", True), "default"),
+            ({"use_kamp": True}, ("default", True), "default"),
+            ({"use_kamp": True, "mesh": "PLA_profile"}, ("default", True), "default"),
+            ({"zforce_kamp": True, "mesh": "PLA_profile"}, ("default", True), "default"),
+            ({"zforce_kamp": True, "zforce_leveling": True}, ("default", False), "default"),
+            ({"zforce_leveling": True}, ("default", False), "default"),
+            ({"zforce_leveling": True, "mesh": "auto"}, ("auto", False), "auto"),
+            ({"zforce_leveling": True, "mesh": "PLA_profile"}, ("PLA_profile", False), "PLA_profile"),
+            ({"print_leveling": True, "mesh": "auto"}, ("auto", False), "auto"),
+            ({"print_leveling": True}, ("default", False), "default"),
+            ({"mesh": "PLA_profile"}, None, "PLA_profile"),
+            ({"mesh": "missing"}, ("missing", False), "missing"),
+            ({"mesh": "auto", "profiles": (), "profile_name": ""}, ("auto", False), "auto"),
+            ({"profile_name": ""}, ("auto", False), "auto"),
+            ({"profile_name": "", "display": 0}, ("default", False), "default"),
+            ({}, None, "auto"),
         )
-        for label, scenario, actions, generated in cases:
-            with self.subTest(label=label):
-                commands = run_start_print(**scenario)
-
-                self.assertEqual(mesh_actions(commands), actions)
-                self.assertIn(mesh_generated_publish(generated), commands)
+        for scenario, generated, loaded in cases:
+            with self.subTest(scenario=scenario):
+                machine = MacroMachine.start(**scenario)
+                self.assertEqual(machine.mesh["profile_name"], loaded)
+                actual = [(profile, adaptive) for profile, _, adaptive, _ in machine.calibrations]
+                self.assertEqual(actual, [generated] if generated else [])
+                self.assertEqual(machine.printer["gcode_macro _START_PRINT"]["zmesh_generated"],
+                                 generated[0] if generated else "")
+                for _, height, _, _ in machine.calibrations:
+                    self.assertEqual(height, 10.)
 
     def test_bed_mesh_validation_protects_only_reused_profiles(self):
-        for label, scenario in (
-                ("kamp generation", {"use_kamp": True}),
-                ("forced full leveling", {"zforce_leveling": True}),
-                ("missing-profile fallback", {"mesh": "missing"})):
-            with self.subTest(generated_by=label):
-                commands = run_start_print(
-                    mesh_validation=True, **scenario)
-
-                self.assertFalse(any(
-                    command.startswith("_CHECK_BED_MESH")
-                    for command in commands))
-
-        cleared = run_start_print(
-            mesh="PLA_profile", mesh_validation=True, validation_clear=True)
-        assert_order(self, cleared, (
-            "BED_MESH_PROFILE LOAD=PLA_profile",
-            "G1 X110 Y110 F6000",
-            "CLEAR_NOZZLE EXTRUDER_TEMP=245.0 BED_TEMP=80.0",
-            "_CHECK_BED_MESH RETRACT=0 TARE=0",
-            '_CONTEXT_STATE NAME="RESUMING HEAT"',
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=245.0",
-        ))
-        self.assertNotIn(
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=245.0 BELOW=5 ABOVE=5",
-            cleared)
-
-        heated = run_start_print(
-            mesh="PLA_profile", mesh_validation=True, can_extrude=True)
-        assert_order(self, heated, (
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=245.0 BELOW=5 ABOVE=5",
-            # The whole _START_PRINT template renders before any command
-            # executes, so the retract decision is deferred to a macro that
-            # renders after the wait and observes the actually-hot extruder.
-            "_CHECK_BED_MESH_AFTER_HEATING",
-        ))
-        self.assertNotIn("CLEAR_NOZZLE EXTRUDER_TEMP=245.0 BED_TEMP=80.0",
-                         heated)
-
-        # The everyday headless print: no explicit request and the wrapper
-        # preloaded the persistent default, so the standing profile is
-        # reused and stays under the validation protection.
-        reused = run_start_print(mesh_validation=True)
-        assert_order(self, reused, (
-            'RESPOND PREFIX="//" MSG="Using loaded bed mesh profile: auto"',
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=245.0 BELOW=5 ABOVE=5",
-            "_CHECK_BED_MESH_AFTER_HEATING",
-        ))
-
-        # SKIP_LEVELING reuses the standing mesh, so the protection
-        # validates it instead of treating the run as a mesh generation.
-        # Standing kamp/leveling policies must not masquerade as a
-        # generated mesh under skip.
-        for standing_flags in ({}, {"use_kamp": True},
-                               {"print_leveling": True}):
-            with self.subTest(skip_with=standing_flags or "no flags"):
-                skipped = run_start_print(
-                    zskip_leveling=True, mesh_validation=True,
-                    **standing_flags)
-                assert_order(self, skipped, (
-                    '_CONTEXT_STATE NAME="SKIPPING LEVELING"',
-                    "_WAIT_TEMPERATURE CMD=M104 VALUE=245.0 BELOW=5 ABOVE=5",
-                    "_CHECK_BED_MESH_AFTER_HEATING",
-                ))
-                self.assertIn(mesh_generated_publish(""), skipped)
+        for scenario in ({"use_kamp": True}, {"zforce_leveling": True}, {"mesh": "missing"}):
+            with self.subTest(scenario=scenario):
+                machine = MacroMachine.start(mesh_validation=True, **scenario)
+                self.assertFalse(machine.validations)
+        cleared = MacroMachine.start(mesh="PLA_profile", mesh_validation=True, validation_clear=True)
+        self.assertEqual(cleared.cleanings, 1)
+        self.assertEqual(cleared.validations, [("PLA_profile", 0, 150.)])
+        for flags in ({}, {"use_kamp": True}, {"print_leveling": True}):
+            with self.subTest(flags=flags):
+                reused = MacroMachine.start(mesh_validation=True, zskip_leveling=True, **flags)
+                self.assertEqual(reused.validations, [("auto", 1, 245.)])
+                self.assertEqual(reused.cleanings, 0)
+                self.assertFalse(reused.calibrations)
 
     def test_skip_leveling_without_any_profile_warns_and_skips_validation(self):
         # Nothing is generated and no profile is active: the print must
@@ -1813,30 +1855,22 @@ class StartPrintExecutionTest(unittest.TestCase):
             'skipped because no bed mesh profile is loaded."', bare)
 
     def test_contact_heat_runs_after_parking_and_mesh_preparation(self):
-        for use_kamp, park in ((False, "G1 X110 Y110 F6000"), (True, "SMART_PARK")):
+        for use_kamp in (False, True):
             with self.subTest(use_kamp=use_kamp):
-                commands = run_start_print(
+                machine = MacroMachine.start(
                     seal_nozzle_on_heat=True, use_kamp=use_kamp,
                     disable_priming=False, nozzle_contact_check=True,
                     mesh_validation=True, weight_check=True)
-                assert_order(self, commands, (
-                    park,
-                    "WAIT TIME=1000",
-                    "_WAIT_TEMPERATURE CMD=M140 VALUE=80.0 BELOW=2 ABOVE=5",
-                    "M104 S245.0",
-                    "_NOZZLE_SEAL_TAKE TEMP=245.0",
-                    "_WAIT_TEMPERATURE CMD=M104 VALUE=245.0",
-                    "_NOZZLE_SEAL_RELEASE",
-                    "_CONTEXT_STATE NAME=PRIMING",
-                    "_CONTEXT_STATE NAME=PRINTING",
-                ))
-                if not use_kamp:
-                    assert_order(self, commands, (
-                        "_CHECK_BED_MESH_AFTER_HEATING",
-                        "_NOZZLE_SEAL_TAKE TEMP=245.0",
-                    ))
-                final = commands[commands.index("M104 S245.0"):]
-                self.assertNotIn("LOAD_CELL_TARE", final)
+                parked = (110., 100.) if use_kamp else (110., 110.)
+                if use_kamp:
+                    self.assertEqual(machine.seals[-1][0], parked)
+                    self.assertEqual(machine.seals[-1][3], 80.)
+                else:
+                    self.assertFalse(machine.seals)
+                self.assertEqual(machine.position[:2], parked)
+                self.assertTrue(machine.printer["gcode_macro _START_PRINT"]["print_started"])
+                self.assertEqual(machine.printer["operation_context"]["current_state"], "PRINTING")
+                self.assertEqual(len(machine.validations), int(not use_kamp))
 
     def test_final_tare_is_only_needed_without_mesh_preparation(self):
         for scenario, expected in (
@@ -1873,41 +1907,16 @@ class StartPrintExecutionTest(unittest.TestCase):
         self.assertIn("_WAIT_TEMPERATURE CMD=M104 VALUE=245.0", default)
 
     def test_parking_and_priming_follow_the_leveling_mode(self):
-        kamp = run_start_print(use_kamp=True, disable_priming=False)
-        assert_order(self, kamp, (
-            "_KAMP_BED_MESH_CALIBRATE",
-            "SMART_PARK",
-            "LINE_PURGE",
-            "SET_GCODE_VARIABLE MACRO=_LINE_PURGE "
-            "VARIABLE=print_area_min VALUE=None",
-        ))
-        self.assertNotIn("G1 X110 Y110 F6000", kamp)
-        self.assertNotIn("_CLEAR1", kamp)
-
-        stock_kamp = run_start_print(
-            display=0, use_kamp=True, disable_priming=False)
-        self.assertNotIn("SMART_PARK", stock_kamp)
-        self.assertIn("G1 X110 Y110 F6000", stock_kamp)
-        self.assertIn("LINE_PURGE", stock_kamp)
-
-        corner = run_start_print(disable_priming=False)
-        self.assertNotIn("SMART_PARK", corner)
-        self.assertIn("G1 X110 Y110 F6000", corner)
-        self.assertIn("_CLEAR1", corner)
-        self.assertNotIn("LINE_PURGE", corner)
-
-        # SKIP_LEVELING disables the entire leveling flow including the
-        # KAMP-specific parking and purge, even when the KAMP policy is on.
-        skipped = run_start_print(
-            zskip_leveling=True, use_kamp=True, disable_priming=False)
-        self.assertNotIn("SMART_PARK", skipped)
-        self.assertNotIn("LINE_PURGE", skipped)
-        self.assertIn("G1 X110 Y110 F6000", skipped)
-        self.assertIn("_CLEAR1", skipped)
-
-        disabled = run_start_print(use_kamp=True, disable_priming=True)
-        self.assertNotIn("LINE_PURGE", disabled)
-        self.assertNotIn("_CLEAR1", disabled)
+        for scenario, expected in (
+                ({"use_kamp": True}, (True, (110., 100., 10.))),
+                ({"display": 0, "use_kamp": True}, (True, (110., 110., 10.))),
+                ({}, (False, (110., 110., 10.))),
+                ({"zskip_leveling": True, "use_kamp": True}, (False, (110., 110., 10.)))):
+            with self.subTest(scenario=scenario):
+                machine = MacroMachine.start(disable_priming=False, **scenario)
+                self.assertEqual(machine.purges, [expected])
+        machine = MacroMachine.start(use_kamp=True, disable_priming=True)
+        self.assertFalse(machine.purges)
 
     def test_wild_bill_is_selected_for_non_kamp_priming(self):
         commands = run_start_print(
@@ -1985,30 +1994,18 @@ class StartPrintExecutionTest(unittest.TestCase):
             render_macro(BASE, "_CLEAR5", printer=printer)
 
     def test_lifecycle_publishes_flags_and_sets_cooldown_target(self):
-        cold = run_start_print()
-        assert_order(self, cold, (
-            "_CONTEXT_BEGIN TYPE=print",
-            "SET_GCODE_VARIABLE MACRO=_START_PRINT "
-            "VARIABLE=print_active VALUE=True",
-            "M104 S150",
-            "M140 S80.0",
-            "G1 X110 Y110 F6000",
-            "_WAIT_TEMPERATURE CMD=M140 VALUE=80.0 BELOW=2 ABOVE=5",
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=245.0",
-            "SET_GCODE_VARIABLE MACRO=_START_PRINT "
-            "VARIABLE=print_started VALUE=True",
-            "_CONTEXT_STATE NAME=PRINTING",
-        ))
-        for temperature in (25.0, 200.0, 245.0):
-            with self.subTest(extruder_temperature=temperature):
-                rendered_commands = run_start_print(
-                    extruder_temperature=temperature)
-                assert_order(self, rendered_commands, (
-                    "M104 S150",
-                    "_WAIT_TEMPERATURE CMD=M140 VALUE=80.0 BELOW=2 ABOVE=5",
-                    "M104 S245.0",
-                    "_WAIT_TEMPERATURE CMD=M104 VALUE=245.0",
-                ))
+        for temperature in (25., 200., 245.):
+            with self.subTest(temperature=temperature):
+                machine = MacroMachine.start(extruder_temperature=temperature)
+                self.assertEqual(machine.park_targets, (150., 80.))
+                self.assertEqual(machine.printer["extruder"]["target"], 245.)
+                self.assertEqual(machine.printer["heater_bed"]["target"], 80.)
+                start = machine.printer["gcode_macro _START_PRINT"]
+                self.assertTrue(start["print_active"])
+                self.assertTrue(start["print_started"])
+                self.assertEqual(machine.contexts, ["print"])
+                self.assertEqual(machine.printer["operation_context"]["current_state"], "PRINTING")
+                self.assertEqual(machine.position[:3], (110., 110., 10.))
 
     def test_chamber_light_is_shared_by_print_and_recovery_preparation(self):
         for mode in ("PRINT_ONLY", "AT_BOOT", "MANUAL"):
@@ -2107,23 +2104,15 @@ class NozzleContactCheckTest(unittest.TestCase):
                         use_kamp=kamp)
 
     def test_an_unloaded_nozzle_waits_for_the_load_to_settle_after_parking(self):
-        commands = run_start_print(nozzle_contact_check=True, load_weight=40)
-
-        assert_order(self, commands, (
-            "G1 X110 Y110 F6000",
-            "WAIT TIME=1000",
-            "_WAIT_TEMPERATURE CMD=M140 VALUE=80.0 BELOW=2 ABOVE=5",
-        ))
-        self.assertFalse(any(
-            command.startswith("CANCEL_PRINT") for command in commands))
-
-        kamp = run_start_print(
-            nozzle_contact_check=True, load_weight=40, use_kamp=True)
-        assert_order(self, kamp, (
-            "SMART_PARK",
-            "WAIT TIME=1000",
-            "_WAIT_TEMPERATURE CMD=M140 VALUE=80.0 BELOW=2 ABOVE=5",
-        ))
+        for kamp in (False, True):
+            with self.subTest(kamp=kamp):
+                machine = MacroMachine(start_print_state(
+                    nozzle_contact_check=True, load_weight=1300, use_kamp=kamp))
+                machine.settled_weight = 40.
+                machine.run("_START_PRINT")
+                self.assertFalse(machine.cancelled)
+                self.assertEqual(machine.printer["temperature_sensor weightValue"]["temperature"], 40.)
+                self.assertTrue(machine.printer["gcode_macro _START_PRINT"]["print_started"])
 
     def test_the_check_can_be_disabled(self):
         commands = run_start_print(nozzle_contact_check=False, load_weight=2000)
@@ -2184,51 +2173,29 @@ class StartPrintDefaultMeshTest(unittest.TestCase):
                 assert_order(self, wrapper, ("_BACKLIGHT", "_START_PRINT"))
 
     def test_first_print_without_auto_generates_the_persistent_profile(self):
-        wrapper, full = run_headless_start_print(
-            {"EXTRUDER_TEMP": 230, "BED_TEMP": 65},
-            profiles=("PLA_profile",), profile_name="")
-
-        self.assertFalse(any(
-            command.startswith("BED_MESH") for command in wrapper))
-        self.assertEqual(mesh_actions(full),
-                         ('BED_MESH_CALIBRATE PROFILE="auto"',))
-        self.assertIn(mesh_generated_publish("auto"), full)
+        printer = start_print_state(profiles=("PLA_profile",), profile_name="")
+        printer["gcode_macro START_PRINT"] = macro_status(
+            HEADLESS, "START_PRINT", preparation_done=True)
+        machine = MacroMachine(printer, wrapper=HEADLESS)
+        machine.run("START_PRINT EXTRUDER_TEMP=230 BED_TEMP=65")
+        self.assertEqual(machine.mesh["profile_name"], "auto")
+        self.assertEqual(machine.calibrations[0][:3], ("auto", 10., False))
+        self.assertEqual(machine.printer["gcode_macro _START_PRINT"]["zmesh_generated"], "auto")
 
     def test_feather_rebuild_override_drives_the_staged_request(self):
-        wrapper, full = run_headless_start_print(
-            {"EXTRUDER_TEMP": 230, "BED_TEMP": 65, "SKIP_LEVELING": 1},
-            feather_force_leveling=True, feather_mesh_name=None)
-
-        # The one-print Feather override clears the slicer's SKIP_LEVELING
-        # and requests an unnamed full rebuild, preloaded auto included.
-        assert_order(self, wrapper, (
-            "SET_GCODE_VARIABLE MACRO=_START_PRINT "
-            "VARIABLE=zforce_leveling VALUE=1",
-            "SET_GCODE_VARIABLE MACRO=_START_PRINT "
-            "VARIABLE=zskip_leveling VALUE=0",
-            "SET_GCODE_VARIABLE MACRO=_START_PRINT "
-            "VARIABLE=zmesh VALUE='\"\"'",
-            "BED_MESH_PROFILE LOAD=auto",
-            "_START_PRINT",
-        ))
-        self.assertEqual(mesh_actions(full), (
-            "BED_MESH_PROFILE LOAD=auto",
-            'BED_MESH_CALIBRATE PROFILE="default"',
-        ))
-        self.assertIn(mesh_generated_publish("default"), full)
-
-        _, named = run_headless_start_print(
-            {"EXTRUDER_TEMP": 230, "BED_TEMP": 65},
-            feather_force_leveling=True, feather_mesh_name="auto")
-        # The wrapper preload and the pre-calibration preservation both load
-        # the standing profile; the rebuild then overwrites 'auto' while
-        # 'auto_prev' keeps the previous mesh.
-        self.assertEqual(mesh_actions(named), (
-            "BED_MESH_PROFILE LOAD=auto",
-            "BED_MESH_PROFILE LOAD=auto",
-            "BED_MESH_PROFILE SAVE=auto_prev",
-            'BED_MESH_CALIBRATE PROFILE="auto"',
-        ))
+        for name, profile in ((None, "default"), ("auto", "auto")):
+            with self.subTest(name=name):
+                printer = start_print_state()
+                printer["gcode_macro START_PRINT"] = macro_status(
+                    HEADLESS, "START_PRINT", preparation_done=True,
+                    feather_force_leveling=True, feather_mesh_name=name)
+                machine = MacroMachine(printer, wrapper=HEADLESS)
+                machine.run("START_PRINT EXTRUDER_TEMP=230 BED_TEMP=65 SKIP_LEVELING=1")
+                self.assertEqual(machine.mesh["profile_name"], profile)
+                self.assertEqual(machine.calibrations[0][:3], (profile, 10., False))
+                self.assertEqual(len(machine.calibrations), 1)
+                if name == "auto":
+                    self.assertEqual(machine.mesh["profiles"]["auto_prev"], ("saved", "auto"))
 
     def test_skip_leveling_print_still_loads_the_requested_profile(self):
         wrapper, full = run_headless_start_print(
@@ -2281,103 +2248,54 @@ class LevelingPreparationMacroTest(unittest.TestCase):
             "disable_cleaning": disable_cleaning,
         }}}
 
-    def test_hot_nozzle_is_cleaned_before_leveling(self):
-        result = render_macro(
-            BASE, "_PREPARE_LEVELING", printer=self._printer(),
-            params={"EXTRUDER_TEMP": 240, "BED_TEMP": 80})
-
-        assert_order(self, result.commands, (
-            "CLEAR_NOZZLE EXTRUDER_TEMP=240.0 BED_TEMP=80.0",
-            "LOAD_CELL_TARE",
-        ))
-        self.assertFalse(any(command.startswith("_WAIT_TEMPERATURE")
-                             for command in result.commands))
-        self.assertEqual(result.commands.count("LOAD_CELL_TARE"), 1)
-
     def test_uncleanable_nozzle_heats_under_managed_waits(self):
-        # A cold or disabled-clean nozzle must not be wiped: the heaters
-        # are brought to safe levels through managed waits and the load
-        # cell is tared for the coming probes.
-        cases = (
-            ("disabled by parameter", True, 240, 150.0,
-             "Nozzle cleaning is disabled due to 'disable_cleaning' "
-             "parameter"),
-            ("below cooldown threshold", False, 140, 140.0,
-             "Nozzle cleaning was skipped because nozzle temperature is "
-             "below cooldown threshold"),
-        )
-        for label, disabled, extruder, wait_target, message in cases:
-            with self.subTest(label=label):
-                result = render_macro(
-                    BASE, "_PREPARE_LEVELING",
-                    printer=self._printer(disable_cleaning=disabled),
-                    params={"EXTRUDER_TEMP": extruder, "BED_TEMP": 80})
-
-                assert_order(self, result.commands, (
-                    'RESPOND PREFIX="info" MSG="%s"' % message,
-                    "M140 S80.0",
-                    "_HOME_IF_NEEDED",
-                    "_CONTEXT_STATE NAME=HEATING",
-                    "_WAIT_TEMPERATURE CMD=M140 VALUE=80.0 BELOW=2 ABOVE=3",
-                    "_WAIT_TEMPERATURE CMD=M104 VALUE=%s BELOW=2 ABOVE=3"
-                    % wait_target,
-                    "LOAD_CELL_TARE",
-                ))
-                self.assertFalse(any(command.startswith("CLEAR_NOZZLE")
-                                     for command in result.commands))
-                self.assertEqual(result.commands.count("LOAD_CELL_TARE"), 1)
+        for disabled, extruder, target in ((True, 240, 150.), (False, 140, 140.)):
+            with self.subTest(disabled=disabled, extruder=extruder):
+                printer = start_print_state()
+                printer["mod_params"]["variables"]["disable_cleaning"] = disabled
+                machine = MacroMachine(printer)
+                machine.run("_PREPARE_LEVELING EXTRUDER_TEMP=%d BED_TEMP=80" % extruder)
+                self.assertEqual(machine.cleanings, 0)
+                self.assertEqual(machine.tares, 1)
+                self.assertEqual(machine.printer["heater_bed"]["temperature"], 80.)
+                self.assertEqual(machine.printer["extruder"]["temperature"], target)
 
     def test_mesh_calibration_tares_after_cleaning_and_before_probing(self):
-        for macro, calibration in (
-                ("_FULL_BED_LEVEL", 'BED_MESH_CALIBRATE PROFILE="default"'),
-                ("KAMP", "_KAMP_BED_MESH_CALIBRATE")):
+        for macro, adaptive in (("_FULL_BED_LEVEL", False), ("KAMP", True)):
             for cleaning in (True, False):
                 with self.subTest(macro=macro, cleaning=cleaning):
                     printer = start_print_state(profile_name="")
                     printer["mod_params"]["variables"]["disable_cleaning"] = not cleaning
-                    commands = execute_macro_chain(
-                        [(BASE, name) for name in (macro, "_PREPARE_LEVELING", "CLEAR_NOZZLE")],
-                        macro, printer=printer,
-                        params={"EXTRUDER_TEMP": 240, "BED_TEMP": 80})
-                    self.assertEqual(commands.count("LOAD_CELL_TARE"), 2 if cleaning else 1)
+                    printer["mod_params"]["variables"]["safe_z"] = 14.
+                    machine = MacroMachine(printer)
+                    machine.run(macro + " EXTRUDER_TEMP=240 BED_TEMP=80")
+                    self.assertEqual(machine.cleanings, int(cleaning))
+                    self.assertEqual(machine.calibrations, [
+                        ("default", 14., adaptive, 2 if cleaning else 1)])
+                    self.assertEqual(machine.printer["extruder"]["temperature"], 150.)
+                    if not adaptive:
+                        self.assertEqual(machine.position[:3], (100., 105., 14.))
                     if cleaning:
-                        assert_order(self, commands, (
-                            "M104 S240.0", "LOAD_CELL_TARE",
-                            "_NOZZLE_SEAL_TAKE TEMP=240.0",
-                            "_WAIT_TEMPERATURE CMD=M104 VALUE=150 BELOW=3 ABOVE=3",
-                            "_CLEAR_NOZZLE_FINAL_MOVE",
-                            "RESTORE_GCODE_STATE NAME=_clear_nozzle",
-                        ))
-                        prepared = commands[commands.index("RESTORE_GCODE_STATE NAME=_clear_nozzle"):]
-                    else:
-                        prepared = commands
-                    assert_order(self, prepared, (
-                        "LOAD_CELL_TARE", "_CONTEXT_STATE NAME=LEVELING", calibration,
-                    ))
+                        self.assertEqual(machine.probe_heights, [14., 14.])
 
     def test_nozzle_cleaning_restores_the_mesh_it_cleared(self):
-        # PROBE reports absolute Z while G1 moves relative to the active
-        # mesh, so cleaning must clear it first and put it back afterwards.
-        printer = self._printer()
-        restored = render_macro(
-            BASE, "CLEAR_NOZZLE", printer=dict(
-                printer, bed_mesh={"profile_name": "auto"}),
-            params={"EXTRUDER_TEMP": 240, "BED_TEMP": 80})
-        assert_order(self, restored.commands, (
-            "BED_MESH_CLEAR",
-            "M106 P0 S0",
-            'BED_MESH_PROFILE LOAD="auto"',
-            "RESTORE_GCODE_STATE NAME=_clear_nozzle",
-        ))
-
-        bare = render_macro(
-            BASE, "CLEAR_NOZZLE", printer=dict(
-                printer, bed_mesh={"profile_name": ""}),
-            params={"EXTRUDER_TEMP": 240, "BED_TEMP": 80})
-        self.assertIn("BED_MESH_CLEAR", bare.commands)
-        self.assertFalse(any(command.startswith("BED_MESH_PROFILE")
-                             for command in bare.commands))
-
+        for profile in ("auto", ""):
+            with self.subTest(profile=profile):
+                machine = MacroMachine(start_print_state(profile_name=profile))
+                machine.motion.run("SET_GCODE_OFFSET Z=-2\nG92 X20 Y30 Z5 E200\nG91\nM83")
+                before = machine.motion.move.get_status()
+                machine.run("CLEAR_NOZZLE EXTRUDER_TEMP=240 BED_TEMP=80")
+                self.assertEqual(machine.mesh["profile_name"], profile)
+                self.assertEqual(machine.mesh["profiles"]["auto"], ("saved", "auto"))
+                self.assertEqual(machine.position[:3], (-20., 107., 10.))
+                self.assertEqual(machine.probe_heights, [10., 10.])
+                self.assertEqual(machine.fan, 0.)
+                self.assertFalse(machine.contexts)
+                status = machine.motion.move.get_status()
+                for field in ("absolute_coordinates", "absolute_extrude",
+                              "homing_origin", "speed_factor", "extrude_factor"):
+                    self.assertEqual(status[field], before[field])
+                self.assertEqual(status["gcode_position"].e, before["gcode_position"].e)
 
 class FullBedLevelMacroTest(unittest.TestCase):
     """Preservation of the persistent auto mesh around recalibration."""
@@ -2391,79 +2309,40 @@ class FullBedLevelMacroTest(unittest.TestCase):
         }
 
     def test_every_non_stock_display_preserves_the_previous_auto_mesh(self):
-        # The copy must exist before the calibration overwrites 'auto'.
         for display in (1, 2, 3):
             with self.subTest(display=display):
-                result = render_macro(
-                    BASE, "_FULL_BED_LEVEL",
-                    printer=self._printer(display=display),
-                    params={"EXTRUDER_TEMP": 230, "BED_TEMP": 60,
-                            "PROFILE": "auto"})
-
-                assert_order(self, result.commands, (
-                    "BED_MESH_PROFILE LOAD=auto",
-                    "BED_MESH_PROFILE SAVE=auto_prev",
-                    'BED_MESH_CALIBRATE PROFILE="auto"',
-                ))
+                machine = MacroMachine(start_print_state(display=display))
+                machine.run("_FULL_BED_LEVEL PROFILE=auto")
+                self.assertEqual(machine.mesh["profiles"]["auto_prev"], ("saved", "auto"))
+                self.assertNotEqual(machine.mesh["profiles"]["auto"], ("saved", "auto"))
+                self.assertEqual(machine.mesh["profile_name"], "auto")
 
     def test_public_auto_level_commands_keep_their_display_profiles(self):
-        chain = (
-            (BASE, "_AUTO_FULL_BED_LEVEL"),
-            (BASE, "_FULL_BED_LEVEL"),
-        )
-        alternative = execute_macro_chain(
-            ((BASE, "AUTO_FULL_BED_LEVEL"),) + chain,
-            "AUTO_FULL_BED_LEVEL", printer=self._printer())
-        stock = execute_macro_chain(
-            ((STOCK, "AUTO_FULL_BED_LEVEL"),) + chain,
-            "AUTO_FULL_BED_LEVEL", printer=self._printer(display=0))
-
-        self.assertEqual(mesh_actions(alternative), (
-            "BED_MESH_PROFILE LOAD=auto",
-            "BED_MESH_PROFILE SAVE=auto_prev",
-            'BED_MESH_CALIBRATE PROFILE="auto"',
-        ))
-        self.assertEqual(mesh_actions(stock), (
-            'BED_MESH_CALIBRATE PROFILE="MESH_DATA"',
-        ))
+        for display, wrapper, profile in ((1, BASE, "auto"), (0, STOCK, "MESH_DATA")):
+            with self.subTest(display=display):
+                machine = MacroMachine(start_print_state(display=display), wrapper=wrapper)
+                machine.run("AUTO_FULL_BED_LEVEL")
+                self.assertEqual(machine.mesh["profile_name"], profile)
+                self.assertEqual(machine.calibrations[0][:3], (profile, 10., False))
+                self.assertEqual("auto_prev" in machine.mesh["profiles"], display != 0)
 
     def test_missing_auto_profile_does_not_touch_an_older_backup(self):
         for profiles in ((), ("auto_prev",)):
             with self.subTest(profiles=profiles):
-                result = render_macro(
-                    BASE, "_FULL_BED_LEVEL",
-                    printer=self._printer(profiles=profiles),
-                    params={"EXTRUDER_TEMP": 230, "BED_TEMP": 60,
-                            "PROFILE": "auto"})
-
-                self.assertFalse(any(command.startswith("BED_MESH_PROFILE")
-                                     for command in result.commands))
-                self.assertIn(
-                    'BED_MESH_CALIBRATE PROFILE="auto"', result.commands)
+                machine = MacroMachine(start_print_state(profiles=profiles, profile_name=""))
+                machine.run("_FULL_BED_LEVEL PROFILE=auto")
+                self.assertEqual(machine.mesh["profile_name"], "auto")
+                self.assertEqual(machine.mesh["profiles"].get("auto_prev"),
+                                 ("saved", "auto_prev") if profiles else None)
 
     def test_stock_display_and_other_profiles_are_not_preserved(self):
-        # The 'auto' profile belongs to the alternative screens; the Stock
-        # workflow (MESH_DATA/default) and any other profile name must keep
-        # their existing behavior.
-        cases = (
-            ("stock display", {"display": 0}, "auto"),
-            ("temporary default profile", {}, "default"),
-            ("named material profile", {}, "PLA_profile"),
-            ("stock mesh data profile", {"display": 0}, "MESH_DATA"),
-        )
-        for label, overrides, profile in cases:
-            with self.subTest(label=label):
-                result = render_macro(
-                    BASE, "_FULL_BED_LEVEL",
-                    printer=self._printer(**overrides),
-                    params={"EXTRUDER_TEMP": 230, "BED_TEMP": 60,
-                            "PROFILE": profile})
-
-                self.assertFalse(any(command.startswith("BED_MESH_PROFILE")
-                                     for command in result.commands))
-                self.assertIn('BED_MESH_CALIBRATE PROFILE="%s"' % profile,
-                              result.commands)
-
+        for display, profile in ((0, "auto"), (1, "default"), (1, "PLA_profile"), (0, "MESH_DATA")):
+            with self.subTest(display=display, profile=profile):
+                machine = MacroMachine(start_print_state(display=display))
+                machine.run("_FULL_BED_LEVEL PROFILE=" + profile)
+                self.assertEqual(machine.mesh["profile_name"], profile)
+                self.assertNotIn("auto_prev", machine.mesh["profiles"])
+                self.assertEqual(machine.calibrations[0][:3], (profile, 10., False))
 
 class BedMeshValidationMacroTest(unittest.TestCase):
     def test_heated_validation_retract_samples_the_extruder_at_call_time(self):

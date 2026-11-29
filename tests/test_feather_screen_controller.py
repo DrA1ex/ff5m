@@ -50,7 +50,7 @@ from feather.calibration.z import (
     FeatherZCalibrationMixin, ZCalibrationSession)
 from feather.calibration.extruder import FeatherExtruderCalibrationMixin
 from tests.feather_render_test_helper import Bounds, RenderCapture, RenderFrame, page_screen, prompt_wire, shown_actions
-from tests.test_feather_workflows import base_controller, feature_on_screen
+from tests.test_feather_workflows import attach_z_motion, base_controller, feature_on_screen
 
 
 def z_page_screen(controller, page):
@@ -1327,49 +1327,53 @@ class ControllerSafetyTest(unittest.TestCase):
                     "danger")
                 self.assertIn("global.abort", controller.renderer._buttons)
 
-    def test_z_preparation_has_clean_and_no_clean_command_paths(self):
-        controller = ScenarioController.__new__(ScenarioController)
-        controller.reactor = Reactor()
-        controller.toolhead = StatusObject({
-            "axis_minimum": (-125, -125, -10),
-            "axis_maximum": (125, 125, 230),
-        })
-        controller.calibration_material = "ABS-PC"
-        controller._limited_preheat = lambda material: (270, 105)
-        controller.params = type("Params", (), {
-            "variables": {"clear_cooldown_temp": 120, "safe_z": 12.5}})()
+    def test_z_preparation_leaves_safe_height_and_tared_load_cell(self):
+        for clean in (True, False):
+            with self.subTest(clean=clean):
+                controller = ScenarioController.__new__(ScenarioController)
+                controller.reactor = Reactor()
+                controller.gcode = GCodeRecorder()
+                controller.toolhead = StatusObject({
+                    "homed_axes": "xyz", "position": (0., 0., 2., 0.),
+                    "axis_minimum": (-125, -125, -10),
+                    "axis_maximum": (125, 125, 230),
+                })
+                controller.calibration_material = "ABS-PC"
+                controller._limited_preheat = lambda material: (270, 105)
+                controller.params = SimpleNamespace(variables={
+                    "clear_cooldown_temp": 120, "safe_z": 12.5})
+                controller.calibration_clean_nozzle = clean
+                motion = attach_z_motion(controller)
+                motion.run("SET_GCODE_OFFSET Z=3\nG92 Z30\nG91")
+                nozzle = SimpleNamespace(target=0., temperature=25.)
+                tare_state = []
 
-        controller.calibration_clean_nozzle = True
-        clean = controller._z_preparation_command()
-        self.assertIn(
-            "CLEAR_NOZZLE EXTRUDER_TEMP=270 BED_TEMP=105", clean)
-        self.assertIn("_CONTEXT_BEGIN TYPE=z_offset", clean)
-        self.assertIn("_CONTEXT_STATE NAME=TARING", clean)
-        self.assertIn("_CONTEXT_END", clean)
-        self.assertIn("MOVE_SAFE Z=12.5 ABSOLUTE=1 F=600", clean)
-        self.assertIn("LOAD_CELL_TARE", clean)
+                def set_target(gcmd):
+                    nozzle.target = gcmd.get_float("S")
 
-        controller.calibration_clean_nozzle = False
-        no_clean = controller._z_preparation_command()
-        self.assertIn("M104 S120", no_clean)
-        self.assertIn("_HOME_IF_NEEDED", no_clean)
-        self.assertIn(
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=120", no_clean)
-        self.assertIn("_CONTEXT_STATE NAME=HEATING", no_clean)
-        self.assertNotIn("_CONTEXT_STATE NAME=HOMING", no_clean)
-        self.assertNotIn("\nG28\n", no_clean)
-        self.assertNotIn("M140", no_clean)
-        self.assertNotIn("CLEAR_NOZZLE", no_clean)
-        self.assertIn("MOVE_SAFE Z=12.5 ABSOLUTE=1 F=600", no_clean)
-        self.assertIn("LOAD_CELL_TARE", no_clean)
-        commands = no_clean.splitlines()
-        ordered = (
-            "M104 S120", "_HOME_IF_NEEDED", "MOVE_SAFE Z=12.5 ABSOLUTE=1 F=600", "M400",
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=120 BELOW=2 ABOVE=3",
-            "LOAD_CELL_TARE",
-        )
-        positions = [commands.index(command) for command in ordered]
-        self.assertEqual(positions, sorted(positions))
+                def wait_temperature(gcmd):
+                    nozzle.target = nozzle.temperature = gcmd.get_float("VALUE")
+
+                def tare(gcmd):
+                    tare_state.append((motion.toolhead.position[2], nozzle.temperature))
+
+                motion.gcode.register_command("M104", set_target)
+                motion.gcode.register_command("_WAIT_TEMPERATURE", wait_temperature)
+                motion.gcode.register_command("LOAD_CELL_TARE", None)
+                motion.gcode.register_command("LOAD_CELL_TARE", tare)
+
+                controller.gcode.run_script_from_command(controller._z_preparation_command())
+
+                self.assertEqual(motion.toolhead.position[:3], [0., 0., 12.5])
+                self.assertEqual(len(tare_state), 1)
+                self.assertEqual(tare_state[0][0], 12.5)
+                self.assertFalse(motion.toolhead.homes)
+                if clean:
+                    self.assertEqual(motion.cleaning_temperatures, (270., 105.))
+                else:
+                    self.assertIsNone(motion.cleaning_temperatures)
+                    self.assertEqual(nozzle.target, 120.)
+                    self.assertEqual(tare_state[0][1], 120.)
 
     def test_z_progress_stages_match_cleaning_choice(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -1469,15 +1473,20 @@ class ControllerSafetyTest(unittest.TestCase):
                 controller.z_calibration.begin(
                     0.321, original, profile, -0.25, False)
 
+                motion = attach_z_motion(controller)
+                motion.run("G92 Z25\nG91")
+                nozzle = SimpleNamespace(target=200.)
+                motion.gcode.register_command("TURN_OFF_HEATERS",
+                    lambda gcmd: setattr(nozzle, "target", 0.))
+                motion.gcode.register_command("M104",
+                    lambda gcmd: setattr(nozzle, "target", gcmd.get_float("S")))
+
                 controller._finish_z_calibration(None)
 
-                command = "\n".join(controller.gcode.commands)
-                self.assertIn(
-                    "MOVE_SAFE Z=10 ABSOLUTE=1 F=600", command)
-                self.assertIn("_SCHEDULE_MOTOR_OFF", command)
-                self.assertNotIn("TURN_OFF_HEATERS", command)
-                self.assertIn(
-                    "_SET_GCODE_OFFSET Z=+0.321000 MOVE=0", command)
+                self.assertEqual(motion.toolhead.position[:3], [0., 0., 10.])
+                self.assertTrue(motion.motor_off_scheduled)
+                self.assertEqual(nozzle.target, 200.)
+                self.assertAlmostEqual(motion.move.get_status()["homing_origin"].z, 0.321)
                 self.assertIs(controller.bed_mesh.z_mesh, original)
                 self.assertEqual(controller.bed_mesh.profile_name, profile)
                 self.assertFalse(controller.z_calibration.active)
