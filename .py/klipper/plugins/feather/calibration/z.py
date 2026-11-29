@@ -7,6 +7,7 @@
 from collections import OrderedDict
 import logging
 
+from bed_mesh_state import restore_active_mesh
 from feather.calibration.rounding import round_thousandths, written_fraction
 from ff5m_ui.screen import ScreenPage
 from ff5m_ui.print_state import PrintState
@@ -90,9 +91,7 @@ class ZCalibrationSession:
         self.results = OrderedDict()
         self.selected = None
         self.zone = None
-        self.trigger_z = None
         self.reference_z = None
-        self.reference_base_z = 0.0
         self.local_z = None
         self.step = PAPER_DEFAULT_STEP
         self.start_mode = None
@@ -145,15 +144,11 @@ class ZCalibrationSession:
         if key not in ZONE_BY_KEY:
             raise ValueError("Unknown Z calibration zone")
         self.zone = key
-        self.trigger_z = None
         self.reference_z = None
-        self.reference_base_z = 0.0
         self.local_z = None
 
     def set_trigger(self, trigger_z, retract=0.5):
-        self.trigger_z = float(trigger_z)
-        self.reference_z = self.trigger_z
-        self.reference_base_z = 0.0
+        self.reference_z = float(trigger_z)
         self.local_z = float(retract)
         self.start_mode = "probe"
 
@@ -164,11 +159,18 @@ class ZCalibrationSession:
         base is retained separately so paper moves still calculate a value in
         the normal global Z-offset coordinate system.
         """
-        self.trigger_z = None
         self.reference_z = float(height)
-        self.reference_base_z = self.reference_z
         self.local_z = 0.0
         self.start_mode = "manual"
+
+    @property
+    def trigger_z(self):
+        return self.reference_z if self.start_mode == "probe" else None
+
+    @property
+    def reference_base_z(self):
+        return self.reference_z if (self.start_mode == "manual"
+                                    and self.reference_z is not None) else 0.0
 
     @property
     def ready_for_paper_test(self):
@@ -401,17 +403,7 @@ class FeatherZCalibrationMixin:
         if mesh is None:
             return None, ""
         status = mesh.get_status(self.reactor.monotonic())
-        return getattr(mesh, "z_mesh", None), status.get("profile_name", "")
-
-    def _restore_z_mesh(self, mesh_object, profile_name):
-        mesh = getattr(self, "bed_mesh", None)
-        if mesh is None:
-            return
-        mesh.set_mesh(mesh_object)
-        for owner in (mesh, getattr(mesh, "bmc", None),
-                      getattr(mesh, "bed_mesh_calibrate", None)):
-            if owner is not None and hasattr(owner, "profile_name"):
-                owner.profile_name = str(profile_name or "")
+        return mesh.get_mesh(), status.get("profile_name", "")
 
     def _start_z_calibration(self):
         self._require_idle()
@@ -436,7 +428,8 @@ class FeatherZCalibrationMixin:
                 self._run_script(
                     "_SET_GCODE_OFFSET Z=%+.6f MOVE=0" % runtime)
             finally:
-                self._restore_z_mesh(mesh_object, mesh_profile)
+                restore_active_mesh(getattr(self, "bed_mesh", None),
+                                    mesh_object, mesh_profile)
                 self.z_calibration.clear()
             raise
         self._show_page(ScreenPage.SAFE_Z_BRIEFING)
@@ -698,7 +691,8 @@ class FeatherZCalibrationMixin:
                         command.splitlines()[0])
         finally:
             try:
-                self._restore_z_mesh(mesh_object, mesh_profile)
+                restore_active_mesh(getattr(self, "bed_mesh", None),
+                                    mesh_object, mesh_profile)
             finally:
                 session.clear()
         if first_error is not None:

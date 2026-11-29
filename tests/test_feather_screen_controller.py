@@ -83,11 +83,16 @@ class BedMeshState(StatusObject):
     def __init__(self, mesh_object, profile_name):
         super().__init__({"profile_name": profile_name, "profiles": {}})
         self.z_mesh = mesh_object
-        self.profile_name = profile_name
+        self.pmgr = SimpleNamespace(current_profile=profile_name)
         self.restored = []
+
+    def get_mesh(self):
+        return self.z_mesh
 
     def set_mesh(self, mesh_object):
         self.z_mesh = mesh_object
+        self.status["profile_name"] = (
+            self.pmgr.current_profile if mesh_object is not None else "")
         self.restored.append(mesh_object)
 
 
@@ -1454,7 +1459,7 @@ class ControllerSafetyTest(unittest.TestCase):
             "_SET_GCODE_OFFSET Z=-0.187000 MOVE=0",
         ])
         self.assertIs(controller.bed_mesh.z_mesh, mesh_object)
-        self.assertEqual(controller.bed_mesh.profile_name, "temporary")
+        self.assertEqual(controller.bed_mesh.get_status(0)["profile_name"], "temporary")
         self.assertFalse(controller.z_calibration.active)
 
     def test_z_normal_exit_restores_absent_named_and_temporary_mesh(self):
@@ -1468,7 +1473,7 @@ class ControllerSafetyTest(unittest.TestCase):
                 controller.toolhead = StatusObject({
                     "homed_axes": "xyz",
                     "position": (0.0, 0.0, 0.2, 0.0)})
-                controller.bed_mesh = BedMeshState(None, "")
+                controller.bed_mesh = BedMeshState(object(), "runner-kamp")
                 controller.z_calibration = ZCalibrationSession()
                 controller.z_calibration.begin(
                     0.321, original, profile, -0.25, False)
@@ -1488,7 +1493,8 @@ class ControllerSafetyTest(unittest.TestCase):
                 self.assertEqual(nozzle.target, 200.)
                 self.assertAlmostEqual(motion.move.get_status()["homing_origin"].z, 0.321)
                 self.assertIs(controller.bed_mesh.z_mesh, original)
-                self.assertEqual(controller.bed_mesh.profile_name, profile)
+                self.assertEqual(controller.bed_mesh.get_status(0)["profile_name"], profile)
+                self.assertEqual(controller.bed_mesh.pmgr.current_profile, profile)
                 self.assertFalse(controller.z_calibration.active)
 
     def test_z_save_applies_runtime_persists_offset_and_auto_load(self):
@@ -1585,7 +1591,7 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertIn("_SCHEDULE_MOTOR_OFF", cleanup)
         self.assertIn("_SET_GCODE_OFFSET Z=+0.111000 MOVE=0", cleanup)
         self.assertIs(controller.bed_mesh.z_mesh, original_mesh)
-        self.assertEqual(controller.bed_mesh.profile_name, "adaptive")
+        self.assertEqual(controller.bed_mesh.get_status(0)["profile_name"], "adaptive")
         self.assertEqual(len(messages), 1)
         self.assertEqual(messages[0][1], FEATHER.ScreenPage.CALIBRATION_HOME)
 

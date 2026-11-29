@@ -6,6 +6,7 @@
 
 import json, os, re, uuid
 
+from ..bed_mesh_state import restore_active_mesh as restore
 from .state import RecoveryParseError
 from .snapshot import _number, _vector
 
@@ -133,12 +134,6 @@ def build_mesh(data, factory=None):
     mesh.build_mesh(points)
     mesh.set_mesh_offsets(offsets)
     return mesh
-
-
-def restore(bed_mesh, mesh, name):
-    # No SAVE_CONFIG and no overwrite of a persisted profile.
-    bed_mesh.pmgr.current_profile = name if mesh is not None else ""
-    bed_mesh.set_mesh(mesh)
 
 
 def prune(checkpoint_path, keep=None):

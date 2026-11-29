@@ -272,6 +272,23 @@ class ZCalibrationStateTest(unittest.TestCase):
         self.assertAlmostEqual(session.reset(), 0.25)
         self.assertAlmostEqual(session.candidate, 0.0)
 
+    def test_switching_reference_modes_and_zones_clears_previous_probe(self):
+        session = ZCAL.ZCalibrationSession()
+        session.begin(0.0, None, "", -0.25, False)
+        session.choose_zone("center")
+        session.set_manual_start(1.5)
+        self.assertAlmostEqual(session.candidate, 1.25)
+        self.assertIsNone(session.trigger_z)
+
+        session.choose_zone("rear_left")
+        self.assertIsNone(session.candidate)
+        self.assertIsNone(session.trigger_z)
+        self.assertFalse(session.ready_for_paper_test)
+        session.set_trigger(-0.5)
+        self.assertAlmostEqual(session.trigger_z, -0.5)
+        self.assertAlmostEqual(session.candidate, 0.25)
+        self.assertAlmostEqual(session.reset(), -0.25)
+
     def test_average_is_rounded_and_remeasurement_replaces_zone(self):
         session = ZCAL.ZCalibrationSession()
         session.begin(0.0, None, "", -0.25, False)

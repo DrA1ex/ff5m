@@ -21,6 +21,7 @@ from ff5m_ui.print_state import PrintState
 from ff5m_ui.move import actions as move_actions
 from ff5m_ui.move.state import MoveState
 from ff5m_ui.z_offset import actions as z_actions
+from bed_mesh_state import restore_active_mesh
 from feather.files import FileEntry
 from feather.screen.pagination import Pagination
 from timelapse_state import TimelapsePhase
@@ -2512,8 +2513,7 @@ class ScenarioCatalog:
     def _restore_mesh_snapshot(self):
         if self._mesh_snapshot is None:
             return
-        feature = self.host.feature_manager.get("z")
-        feature._restore_z_mesh(*self._mesh_snapshot)
+        restore_active_mesh(self.host.bed_mesh, *self._mesh_snapshot)
         current = self.host.bed_mesh.get_status(
             self.reactor.monotonic()).get("profile_name", "")
         if str(current or "") != self._mesh_snapshot[1]:
