@@ -61,9 +61,9 @@ config/feather.cfg
        ├─ feather_screen.py owns pages, validation, and actions
        ├─ ff5m_ui/ owns product pages and UI state
        ├─ ui/ owns shared layout, rendering and native FrameLoop integration
-       ├─ feather/control/joystick.py owns touch normalization and motion ramps
        │    ├─ draw FIFO /tmp/typer → typer → framebuffer
        │    └─ event FIFO /tmp/feather-events ← tap or held-pointer actions
+       ├─ feather/control/joystick.py owns touch normalization and motion ramps
        └─ /dev/input/fgx_touch ← ts_uinput ← physical touchscreen
 ```
 

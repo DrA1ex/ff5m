@@ -79,12 +79,7 @@ Keep an explanation close to the changed behavior in the file or commit. The wik
 
 ## Patch provenance and verification
 
-[`docs/klipper-ad5m-manifest.json`](../../docs/klipper-ad5m-manifest.json) pins
-the replacement sources to `d7da8a94eb9f4d464c5e98863d36f2387e8af4eb` in the
-[DrA1ex/klipper-ad5m](https://github.com/DrA1ex/klipper-ad5m) history. All 26 shipped
-Python replacements match that snapshot byte for byte. The template-cache patch is published in the fork and included in the manifest revision. The manifest also
-records the SHA-256 of the rebuilt `c_helper.so`; the fork stores its C sources,
-not the prebuilt binary.
+[`docs/klipper-ad5m-manifest.json`](../../docs/klipper-ad5m-manifest.json) records the exact source revision and SHA-256 checksums of the shipped replacements in the [DrA1ex/klipper-ad5m](https://github.com/DrA1ex/klipper-ad5m) history. It also records the SHA-256 of the rebuilt `c_helper.so`; the fork stores its C sources, not the prebuilt binary.
 
 The `extras/gcode_macro.py` replacement persists compiled Jinja templates using
 Jinja's filesystem bytecode cache. Its source checksum detects changed macros
@@ -125,8 +120,7 @@ fallbacks apply only to sessions marked as UART (`serial_fd_type == b'u'`),
 and each fallback is logged. CAN frequency selection remains unchanged.
 These changes are unconditional host fixes, independent of `tune_klipper`.
 
-The snapshot is on `opt/lazy-multiprocessing-imports`, two commits after
-`main` at `4375de3`. Both are shipped:
+The deferred-import changes originated on `opt/lazy-multiprocessing-imports` and are included in the shipped overlay:
 
 - [`219e99c`](https://github.com/DrA1ex/klipper-ad5m/commit/219e99c435d80e1fe0733349fc350d944ef49f3a)
   moves the `adxl345.py` multiprocessing import into accelerometer CSV export.

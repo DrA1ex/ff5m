@@ -69,7 +69,7 @@ apt update && apt install wget -y  # Ensure wget is installed
 bash <(wget --cache=off -q -O - https://raw.githubusercontent.com/DrA1ex/ff5m/refs/heads/main/telegram/telegram.sh)
 ```
 
-**For remote network**: After running the script, you will need to manually add the SSH public key to the server.
+**For a remote server only:** After running the script, add the printer's SSH public key to the server. If both devices are on the same local network, skip the SSH tunnel configuration.
 
 #### Manual setup
 
@@ -105,6 +105,8 @@ wget --cache=off -q -O config/telegram.conf https://github.com/dra1ex/ff5m/raw/r
 docker compose up -d
 ```
 
+Steps 7–9 are required only for a remote server using the SSH tunnel. For a local network connection, skip them.
+
 ##### 7. Create a New User
 ```bash
 useradd ff5m
@@ -129,9 +131,11 @@ su - ff5m
 
   (Paste the contents of your public key file and press `Ctrl + D` to save.)
 
-## Printer configuration
+<a id="printer-configuration-1"></a>
 
-To enable SSH tunneling, modify the mod parameter:
+## Enable the SSH tunnel (remote server only)
+
+After the server is ready and the printer's SSH public key has been installed, enable the tunnel:
 
 ```
 SET_MOD PARAM="zssh" VALUE=1

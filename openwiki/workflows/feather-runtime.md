@@ -264,26 +264,24 @@ renderer teardown — it copies the currently visible frame into the boot page
 writers such as the boot `logged` renderer and raw `/dev/fb0` writes always
 stay visible after Typer exits.
 
-The worker hands the event FIFO to Klipper's reactor through
-`register_async_callback`; touch remains a direct reactor FD for low-latency
-emergency and joystick input. Before `klippy:ready`, a short reactor timer
+The renderer registers the native frame-loop event descriptor with Klipper's
+reactor. Touch actions and renderer notifications are dispatched there. Before `klippy:ready`, a short reactor timer
 publishes a modal startup panel and keyed pulse frames without allowing printer
 actions.
 
 At `klippy:ready`, `FeatherScreen._init()` resolves Klipper objects (toolhead,
 heaters, virtual SD, print statistics, pause state, display status, optional
 resurrection, and others), stops the startup animation, creates the normal
-timers, and publishes an initial recovery or home page. If Typer exits or its
-draw FIFO stalls, the worker performs TERM/KILL, bounded backoff, FIFO handoff,
-restart, and requests a current-surface redraw through the thread-safe reactor
-callback. The periodic UI timer does not own renderer recovery.
+timers, and publishes an initial recovery or home page. Typer lifecycle and transport recovery belong to the native frame loop. The
+renderer handles restart notifications and requests a current-surface redraw.
+The periodic UI timer does not own renderer recovery.
 
 Pipe-mode Typer configures Linux `PR_SET_PDEATHSIG=SIGTERM`, so it exits if the
 Klippy process actually dies. A Klippy shutdown or disconnect event does not
 necessarily end that process, so Feather stops operational producers, submits
 one final critical error batch, freezes the frontend, and deliberately leaves
-the worker alive to deliver that screen and recovery hitbox. Process waiting
-and the two-second TERM/KILL escalation occur only in the worker.
+the renderer active to deliver that screen and recovery hitbox. Native transport
+and process lifecycle work remain outside the printer-action path.
 
 ## Runtime files and devices
 

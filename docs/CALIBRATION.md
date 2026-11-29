@@ -73,7 +73,7 @@ Make sure every referenced profile actually exists before relying on this setup.
 
 ## Bed Leveling Screws
 
-In Feather, open **Control → Calibration** and select the bed screw leveling workflow. Follow the on-screen instructions. For manual calibration:
+In Feather, open **CONTROL → CALIBRATION → BED SCREWS**. Follow the on-screen instructions. For manual calibration:
 
 1. Clean the nozzle and start the full preparation workflow:
 
@@ -92,7 +92,7 @@ If the bed-height variation was greater than about 1 mm, recalibrate the load-ce
 
 ## Bed Mesh Calibration
 
-In Feather, open **Control → Calibration** and select the bed mesh calibration workflow. Review and save the result. For manual calibration:
+In Feather, open **CONTROL → CALIBRATION → BED MESH**. Review and save the result. For manual calibration:
 
 Run the Forge-X mesh workflow with the correct profile and realistic temperatures:
 
@@ -187,7 +187,7 @@ For manual calibration:
 
 ## PID Calibration
 
-In Feather, open **Control → Calibration → PID** and follow the guided preparation, tuning, and confirmation steps. For manual use, choose temperatures representative of normal printing:
+In Feather, open **CONTROL → CALIBRATION → BED PID** or **HOTEND PID** and follow the guided preparation, tuning, and confirmation steps. For manual use, choose temperatures representative of normal printing:
 
 ```gcode
 PID_TUNE_EXTRUDER TEMPERATURE=220
@@ -199,7 +199,7 @@ After saving, check that both temperatures remain stable.
 
 ## Input Shaper Calibration
 
-Clear the bed before calibrating. In Feather, open **Control → Calibration → Input Shaper** and choose the vibration method:
+Clear the bed before calibrating. In Feather, open **CONTROL → CALIBRATION → SHAPER** and choose the vibration method:
 
 - **Sweeping** (default) is the Klipper 0.13 method. It moves the toolhead about 20 mm to each side of the test point, so the test point must be at or above the Safe Z height and have that much free travel.
 - **Standard** is the older Klipper 0.11 method with short pulses at the test point.
@@ -226,6 +226,8 @@ SAVE_CONFIG
 **Legacy:** `ZSHAPER` remains available. See the [macro reference](MACROS.md#bed-leveling-and-calibration) for additional commands.
 
 ## Axis Calibration Models
+
+In Feather, open **CONTROL → CALIBRATION → AXIS** for the guided print-and-measure instructions. For manual calibration, use the models and steps below.
 
 For a basic manual check, print large models that expose dimensional error:
 
