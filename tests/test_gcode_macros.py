@@ -302,7 +302,7 @@ class MacroMachine:
             "_BED_LEVEL_SCREWS_PROBE", "_AUTO_FULL_BED_LEVEL", "CLEAR_NOZZLE",
             "_CLEAR_NOZZLE", "_CLEAR_NOZZLE_PROBE", "_CLEAR_NOZZLE_SAVE_PROBE",
             "_CLEAR_NOZZLE_FINAL_MOVE", "_NOZZLE_SEAL_TAKE",
-            "_NOZZLE_SEAL_SAVE_PROBE", "_NOZZLE_SEAL_RELEASE",
+            "_NOZZLE_SEAL_AFTER_PROBE", "_NOZZLE_SEAL_RELEASE",
             "_CHECK_BED_MESH_AFTER_HEATING", "MOVE_SAFE"))
         chain.extend(((SMART_PARK, "SMART_PARK"),
                       (ROOT / "KAMP" / "Adaptive_Meshing.cfg", "_KAMP_BED_MESH_CALIBRATE"),

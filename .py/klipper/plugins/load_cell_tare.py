@@ -33,6 +33,7 @@ class LoadCellTareGcode:
         return bool(self.level_pin.last_state)
 
     def cmd_LOAD_CELL_TARE(self, gcmd):
+        self.toolhead.wait_moves()
         t = time.time()
 
         weight = self.weight.last_temp

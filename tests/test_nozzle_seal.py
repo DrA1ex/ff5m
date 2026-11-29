@@ -9,7 +9,7 @@ from tests.test_operation_context import FakeCommand, FakePrinter, load_reposito
 
 class NozzleSealTest(unittest.TestCase):
     def harness(self, current=120., enabled=True, probe_z=-0.2, parked_z=10.4,
-                gcode_probe_z=-0.6, parents=("print",), fail_lift=False):
+                gcode_probe_z=-0.6, parents=("print",)):
         printer = start_print_state(seal_nozzle_on_heat=enabled,
                                     extruder_temperature=current)
         printer["toolhead"]["position"] = {"z": parked_z}
@@ -18,7 +18,7 @@ class NozzleSealTest(unittest.TestCase):
         motion = HomingHarness()
         printer["extruder"]["target"] = 220.
         effects = {"probes": 0, "lifts": 0, "rejected": False,
-                   "cleanup_height": None, "cancelled": False}
+                   "cleanup_height": None, "cancelled": False, "fail_lift": False}
 
         context_printer = FakePrinter()
         manager = load_repository_context_registry(context_printer)
@@ -38,7 +38,7 @@ class NozzleSealTest(unittest.TestCase):
             elif command.split()[0] in ("G90", "G91", "MOVE_PHYSICAL", "G1", "G0"):
                 name = command.split()[0]
                 before = printer["toolhead"]["position"]["z"]
-                if fail_lift and name not in ("G90", "G91"):
+                if effects["fail_lift"] and name not in ("G90", "G91"):
                     context_printer.send_event("gcode:command_error")
                     raise RuntimeError("Move failed")
                 motion.toolhead.position[2] = before
@@ -59,7 +59,7 @@ class NozzleSealTest(unittest.TestCase):
                 effects["cleanup_height"] = printer["toolhead"]["position"]["z"]
                 effects["cancelled"] = True
 
-        names = ("_NOZZLE_SEAL_TAKE", "_NOZZLE_SEAL_SAVE_PROBE",
+        names = ("_NOZZLE_SEAL_TAKE", "_NOZZLE_SEAL_AFTER_PROBE",
                  "_NOZZLE_SEAL_RELEASE")
         execution = MacroExecution([(BASE, name, "gcode_macro") for name in names],
                                    printer, terminal)
@@ -78,18 +78,21 @@ class NozzleSealTest(unittest.TestCase):
                 h, manager = self.harness(current, enabled)
                 h.run("_NOZZLE_SEAL_TAKE TEMP=%s" % target)
                 self.assertEqual(h.effects["probes"], int(expected))
+                self.assertAlmostEqual(h.printer["toolhead"]["position"]["z"],
+                                       -0.05 if expected else 10.4)
                 self.assertEqual(manager.get_status(0)["context_types"],
                                  ("print", "nozzle_seal") if expected else ("print",))
                 h.run("_NOZZLE_SEAL_RELEASE")
                 self.assertEqual(h.printer["toolhead"]["position"]["z"],
                                  10. if expected else 10.4)
-                self.assertEqual(h.effects["lifts"], int(expected))
+                self.assertEqual(h.effects["lifts"], 2 * int(expected))
                 self.assertEqual(manager.get_status(0)["context_types"], ("print",))
 
     def test_probe_is_observed_after_command_and_release_is_idempotent(self):
         h, manager = self.harness()
         h.run("_NOZZLE_SEAL_TAKE TEMP=220")
         self.assertEqual(h.printer["gcode_macro _NOZZLE_SEAL_TAKE"]["probe_z"], -0.2)
+        self.assertAlmostEqual(h.printer["toolhead"]["position"]["z"], -0.05)
         h.run("_NOZZLE_SEAL_RELEASE")
         self.assertEqual(h.printer["toolhead"]["position"]["z"], 10.)
         self.assertIsNone(h.printer["gcode_macro _NOZZLE_SEAL_TAKE"]["probe_z"])
@@ -106,7 +109,7 @@ class NozzleSealTest(unittest.TestCase):
         self.assertFalse(h.effects["rejected"])
 
         h.run("_NOZZLE_SEAL_RELEASE")
-        self.assertEqual(h.effects["lifts"], 0)
+        self.assertEqual(h.effects["lifts"], 1)
         self.assertEqual(h.printer["extruder"]["target"], 0.)
         self.assertTrue(h.effects["rejected"])
         self.assertIsNone(h.printer["gcode_macro _NOZZLE_SEAL_TAKE"]["probe_z"])
@@ -116,21 +119,24 @@ class NozzleSealTest(unittest.TestCase):
         h.run("_NOZZLE_SEAL_TAKE TEMP=220")
         h.printer["toolhead"]["position"]["z"] = 10.
         h.run("_NOZZLE_SEAL_RELEASE")
-        self.assertEqual(h.effects["lifts"], 0)
+        self.assertEqual(h.effects["lifts"], 1)
         self.assertEqual(h.printer["extruder"]["target"], 0.)
         self.assertTrue(h.effects["rejected"])
         self.assertIsNone(h.printer["gcode_macro _NOZZLE_SEAL_TAKE"]["probe_z"])
 
     def test_release_uses_machine_clearance_not_gcode_position(self):
-        for physical, logical, should_lift in ((8.5, 12., True), (9.5, 0., False)):
+        for physical, logical, should_lift in (
+                (8.5, 12., True), (8.9, 0., False), (9.5, 0., False)):
             with self.subTest(physical=physical, logical=logical):
                 h, _ = self.harness(probe_z=physical, gcode_probe_z=logical)
                 h.run("_NOZZLE_SEAL_TAKE TEMP=220")
+                self.assertAlmostEqual(h.printer["toolhead"]["position"]["z"],
+                                       physical + 0.15)
                 h.run("_NOZZLE_SEAL_RELEASE")
                 self.assertEqual(h.effects["lifts"],
-                                 int(should_lift))
-                self.assertEqual(h.printer["toolhead"]["position"]["z"],
-                                 10. if should_lift else physical)
+                                 1 + int(should_lift))
+                self.assertAlmostEqual(h.printer["toolhead"]["position"]["z"],
+                                       10. if should_lift else physical + 0.15)
 
     def test_new_take_discards_state_left_by_interrupted_operation(self):
         for enabled, target in ((False, 220), (True, 0), (True, 150), (True, 220)):
@@ -146,7 +152,7 @@ class NozzleSealTest(unittest.TestCase):
                 h.run("_NOZZLE_SEAL_RELEASE")
                 expected = enabled and target == 220
                 self.assertEqual(h.effects["probes"], int(expected))
-                self.assertEqual(h.effects["lifts"], int(expected))
+                self.assertEqual(h.effects["lifts"], 2 * int(expected))
                 self.assertIsNone(h.printer["gcode_macro _NOZZLE_SEAL_TAKE"]["probe_z"])
                 self.assertEqual(manager.get_status(0)["context_types"], ("print",))
 
@@ -155,7 +161,7 @@ class NozzleSealTest(unittest.TestCase):
         h.run("_NOZZLE_SEAL_TAKE TEMP=220")
         h.printer["toolhead"]["homed_axes"] = "xy"
         h.run("_NOZZLE_SEAL_RELEASE")
-        self.assertEqual(h.effects["lifts"], 0)
+        self.assertEqual(h.effects["lifts"], 1)
         self.assertEqual(h.printer["extruder"]["target"], 0.)
         self.assertTrue(h.effects["rejected"])
         self.assertIsNone(h.printer["gcode_macro _NOZZLE_SEAL_TAKE"]["probe_z"])
@@ -170,14 +176,15 @@ class NozzleSealTest(unittest.TestCase):
                 manager.request_cancel()
                 with self.assertRaises(RuntimeError):
                     manager.cmd_CONTEXT_CANCEL_POINT(FakeCommand())
-                self.assertEqual(h.effects["lifts"], 0)
+                self.assertEqual(h.effects["lifts"], 1)
                 self.assertTrue(h.effects["cancelled"])
                 self.assertIsNone(h.printer["gcode_macro _NOZZLE_SEAL_TAKE"]["probe_z"])
                 self.assertEqual(manager.get_status(0)["context_types"], ())
 
     def test_failed_release_does_not_leave_stale_seal(self):
-        h, manager = self.harness(fail_lift=True)
+        h, manager = self.harness()
         h.run("_NOZZLE_SEAL_TAKE TEMP=220")
+        h.effects["fail_lift"] = True
         with self.assertRaises(RuntimeError):
             h.run("_NOZZLE_SEAL_RELEASE")
         self.assertEqual(manager.get_status(0)["context_types"], ())
@@ -213,7 +220,7 @@ class NozzleSealTest(unittest.TestCase):
                 self.assertEqual(request["target_type"], parents[0])
                 with self.assertRaises(RuntimeError):
                     manager.cmd_CONTEXT_CANCEL_POINT(FakeCommand())
-                self.assertEqual(h.effects["lifts"], 1)
+                self.assertEqual(h.effects["lifts"], 2)
                 if cleanup:
                     self.assertEqual(h.effects["cleanup_height"], 10.)
                 self.assertEqual(h.printer["extruder"]["target"], 220.)
