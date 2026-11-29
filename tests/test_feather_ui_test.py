@@ -2528,7 +2528,7 @@ class RunnerContractTest(unittest.TestCase):
             "print_mesh-cancelled", "print_mesh-cancelled-dismiss",
             "print_mesh-activate-recovery",
             "print_mesh-context-verify", "recovery-context-start",
-            "recovery-printing", "recovery-complete",
+            "recovery.restore", "recovery-printing", "recovery-complete",
             "recovery-finished-dismiss",
             "recovery-context-verify", "timelapse-render-idle",
             "timelapse-held-video", "context_print-cleanup",
@@ -2549,6 +2549,9 @@ class RunnerContractTest(unittest.TestCase):
         self.assertEqual(print_phases["recovery-complete"], "recovery")
         self.assertEqual(
             print_phases["print_kamp-complete"], "print_kamp")
+        restore = printing[print_labels.index("recovery.restore")]
+        self.assertEqual(restore["page"], FEATHER.ScreenPage.CALIBRATION_PROGRESS)
+        self.assertNotIn("recovery.confirm", print_labels)
         self.assertEqual([
             step["label"] for step in printing
             if step["kind"] == "capture"
@@ -2564,7 +2567,6 @@ class RunnerContractTest(unittest.TestCase):
             "print_mesh-recovery-paused-screen",
             "print_mesh-cancelled-screen",
             "print_mesh-recovery-prompt-screen",
-            "recovery-confirm-screen",
             "recovery-progress-screen",
             "recovery-printing-screen",
             "recovery-complete-screen",
@@ -3740,6 +3742,104 @@ class OperationContextRecorderTest(unittest.TestCase):
         self.assertEqual(manager.original_calls, len(result["actual"]))
         self.assertNotIn("_changed", manager.__dict__)
         self.assertTrue(recorder.report()["passed"])
+
+    def test_sealing_contexts_match_actual_operation_manager_transitions(self):
+        from tests.test_operation_context import FakeCommand
+
+        for fixture, clean_sealed, final_sealed in (
+                ("mesh", False, False), ("mesh", True, False),
+                ("kamp", False, False), ("kamp", True, False),
+                ("kamp", False, True), ("kamp", True, True),
+                ("resume", False, False), ("resume", False, True)):
+            with self.subTest(fixture=fixture, clean=clean_sealed,
+                              final=final_sealed):
+                manager = load_repository_context_registry(FakePrinter())
+                recorder = CONTEXT_FIXTURES.OperationContextRecorder(manager)
+                recorder.attach()
+                choices = {
+                    "mesh": ("mesh_clean", "mesh_clean_sealed", "mesh_skip_clean"),
+                    "kamp": ("print_kamp", "print_kamp_clean_sealed",
+                             "print_kamp_final_sealed", "print_kamp_both_sealed"),
+                    "resume": ("print_mesh_resume", "print_mesh_resume_sealed"),
+                }[fixture]
+                recorder.start_scenario(fixture, choices)
+
+                def begin(kind):
+                    manager.cmd_CONTEXT_BEGIN(FakeCommand(TYPE=kind))
+
+                def state(name):
+                    manager.cmd_CONTEXT_STATE(FakeCommand(NAME=name))
+
+                def end():
+                    manager.cmd_CONTEXT_END(FakeCommand())
+
+                def heat(sealed, direction="HEATING"):
+                    if sealed:
+                        begin("nozzle_seal")
+                    manager.cmd_CONTEXT_STATE(FakeCommand(
+                        NAME=direction + " NOZZLE", TEMPORARY=1))
+                    manager.cmd_CONTEXT_STATE(FakeCommand(RESTORE=1))
+                    if sealed:
+                        end()
+
+                def clean():
+                    begin("nozzle_clean")
+                    state("HEATING")
+                    heat(clean_sealed)
+                    state("PREPARING TO CLEAN")
+                    state("CLEANING")
+                    heat(False, "COOLING")
+                    state("FINISHING")
+                    end()
+
+                if fixture == "mesh":
+                    begin("auto_bed_level")
+                    begin("bed_level")
+                    clean()
+                    state("LEVELING")
+                    state("FINISHING")
+                    end()
+                    state("FINISHING")
+                    end()
+                else:
+                    begin("print")
+                    state("LEVELING")
+                    if fixture == "kamp":
+                        begin("kamp")
+                        clean()
+                        state("LEVELING")
+                        end()
+                        state("PARKING")
+                    else:
+                        state("USING LOADED PROFILE")
+                        state("PARKING")
+                        heat(False)
+                        begin("mesh_validation")
+                        state("CHECKING MESH")
+                        end()
+                        state("RESUMING HEAT")
+                    heat(final_sealed)
+                    state("PRIMING")
+                    state("PRINTING")
+                    if fixture == "resume":
+                        begin("resume")
+                        heat(False)
+                        end()
+                    manager.cmd_CONTEXT_RESET(FakeCommand())
+
+                result = recorder.finish_scenario()
+                recorder.detach()
+                self.assertTrue(result["passed"])
+                actual = result["actual"]
+                seals = [snapshot for snapshot in actual
+                         if snapshot["contexts"]
+                         and snapshot["contexts"][-1]["type"] == "nozzle_seal"]
+                self.assertEqual(len(seals), 3 * (
+                    int(clean_sealed) + int(final_sealed)))
+                for snapshot in seals:
+                    self.assertTrue(snapshot["cancel_available"])
+                    self.assertEqual(snapshot["cancel_target"]["type"],
+                                     "auto_bed_level" if fixture == "mesh" else "print")
 
     def test_all_temperature_boundary_variants_are_exact(self):
         self.assertEqual(

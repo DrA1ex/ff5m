@@ -165,7 +165,7 @@ class ScenarioCatalog:
             else:
                 fixtures = {
                     "screws": ("screws",),
-                    "mesh": ("mesh_clean", "mesh_skip_clean"),
+                    "mesh": ("mesh_clean", "mesh_clean_sealed", "mesh_skip_clean"),
                     "z": ("z_offset_skip_clean",),
                 }.get(phase, ("none",))
                 self._add_call(
@@ -1882,7 +1882,9 @@ class ScenarioCatalog:
         self._add_call(
             steps, "print_kamp-context-start",
             lambda: self._start_context_scenario(
-                "print_kamp", ("print_kamp",)), delay=0.0)
+                "print_kamp", ("print_kamp", "print_kamp_clean_sealed",
+                               "print_kamp_final_sealed",
+                               "print_kamp_both_sealed")), delay=0.0)
         self._add_call(
             steps, "print_kamp-file-open",
             lambda: self._open_context_file(self.context_fixture.files[0]))
@@ -1906,7 +1908,8 @@ class ScenarioCatalog:
         self._add_call(
             steps, "print_mesh-context-start",
             lambda: self._start_context_scenario(
-                "print_mesh_resume", ("print_mesh_resume",)), delay=0.0)
+                "print_mesh_resume", ("print_mesh_resume",
+                                      "print_mesh_resume_sealed")), delay=0.0)
         self._add_call(
             steps, "print_mesh-file-open",
             lambda: self._open_context_file(self.context_fixture.files[1]))
@@ -1976,10 +1979,7 @@ class ScenarioCatalog:
             lambda: self._start_context_scenario(
                 "recovery", ("recovery",)), delay=0.0)
         self._add_tap(
-            steps, "recovery.restore", ScreenPage.RECOVERY_CONFIRM)
-        self._add_capture(steps, "recovery-confirm-screen")
-        self._add_tap(
-            steps, "recovery.confirm", ScreenPage.CALIBRATION_PROGRESS)
+            steps, "recovery.restore", ScreenPage.CALIBRATION_PROGRESS)
         self._add_capture(steps, "recovery-progress-screen")
         self._add_wait(
             steps, "recovery-printing", self._context_printing,
