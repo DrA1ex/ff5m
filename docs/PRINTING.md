@@ -286,7 +286,17 @@ Set chamber-light brightness with:
 LED S=75
 ```
 
-Use `LED_ON` and `LED_OFF` to toggle it. The selected brightness is saved in Forge-X variables and restored after Klipper restarts. New installations default to 50%.
+Use `LED_ON` and `LED_OFF` to toggle the light. `LED S=75` changes the current brightness. To set the configured brightness, use:
+
+```gcode
+SET_MOD PARAM=chamber_light VALUE=75
+```
+
+The default is 50%. `chamber_light_mode` controls when the configured brightness is applied:
+
+- `AT_BOOT`: restore brightness at startup.
+- `PRINT_ONLY`: turn the light on at print start and off at print end.
+- `MANUAL`: control the light manually.
 
 For an inverted or non-standard LED connection, add an override to `user.cfg`:
 

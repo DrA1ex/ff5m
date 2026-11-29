@@ -22,7 +22,7 @@ Managed operations such as `START_PRINT`, `CLEAR_NOZZLE`, bed-mesh validation, f
   - **Parameters**:
     - `EXTRUDER_TEMP` (float, default: 230): Target extruder temperature used by `CLEAR_NOZZLE` (°C).
     - `BED_TEMP` (float, default: 80): Target bed temperature used by `CLEAR_NOZZLE` (°C).
-    - `CLEAN` (int, default: 1): Run `CLEAR_NOZZLE` before probing. With `CLEAN=0`, the macro skips cleaning, ignores `EXTRUDER_TEMP` and `BED_TEMP`, leaves the existing bed temperature target unchanged, homes the printer, and heats only the nozzle to `clear_cooldown_temp` (120°C by default).
+    - `CLEAN` (int, default: 1): Run `CLEAR_NOZZLE` before probing. With `CLEAN=0`, the macro skips cleaning, ignores `EXTRUDER_TEMP` and `BED_TEMP`, leaves the existing bed temperature target unchanged, homes the printer, and heats only the nozzle to `clear_cooldown_temp` (150°C by default).
   - **Defaults**: Clears the active bed mesh, prepares the printer, then calls `BED_LEVEL_SCREWS_PROBE`.
 
 - **BED_LEVEL_SCREWS_PROBE**
@@ -412,7 +412,6 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
     - `SKIP_ZOFFSET` (int, default: 0): Do not apply a Z offset at print start (1 = yes).
     - `Z_OFFSET` (float, default: 0.0): Z offset (mm). Ignored when `load_zoffset` is enabled.
     - `MESH` (string, default: ""): Bed mesh profile name.
-    - `TIMELAPSE` (`0` or `1`, default: 1): Set `0` to skip timelapse photos for this print.
   - **Defaults**: Validates parameters and calls `_START_PRINT`.
 
 - **END_PRINT (stock.cfg)**
@@ -470,11 +469,6 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
     - `TIME` (float, default: 1): Pause duration (ms).
   - **Defaults**: Waits 1 ms if no time is specified.
 
-- **SHELL**
-  - **Description**: Runs a shell command via bash.
-  - **Parameters**:
-    - `CMD` (string, required): Command to execute.
-  - **Defaults**: Executes command in bash.
 
 - **M108**
   - **Description**: Cancels an active heating wait created by the mod.

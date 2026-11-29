@@ -23,7 +23,9 @@ The mod supports a wide range of parameters to customize printer behavior. Below
   - `SLOW`: Closes after 20s (GDB method, may not work in all firmware versions)     
   - `FAST`: Closes after 20s and clears the previous dialog before starting another Stock print (API method; enable LAN-mode when using the Stock screen).
 
-- **`disable_priming`**: Disables nozzle cleaning by line if set to `1`.  
+- **`disable_priming`**: Disables the purge line before printing when set to `1`.
+
+- **`disable_cleaning`**: Disables automatic nozzle cleaning before bed probing when set to `1`.  
 
 - **`disable_screen_led`**: Allows the mod to control the screen LED if set to `1`.  
 
@@ -41,7 +43,7 @@ The mod supports a wide range of parameters to customize printer behavior. Below
 
   Restore Forge-X timing with `SET_MOD PARAM=tune_klipper VALUE=1`. Changing this setting restarts Klipper. Other Forge-X fixes remain active; this does not restore the complete stock Klipper behavior. See [Klipper fixes](KLIPPER.md#all-changes) for the timing values.
 
-- **`klipper_rt`**: Runs the Klipper host under real-time scheduling (`SCHED_RR`, priority 5) if set to `1`. Default `0` (off). On the dual-core T113, Klipper otherwise competes with Moonraker, the web UI and the camera for CPU and can be preempted long enough to fall behind feeding the MCU, causing *Timer too close* / MCU timeout underruns under load. With this enabled the klippy process and all its threads preempt normal tasks. Safe by design: the low priority plus the kernel RT throttle (95% of a core) prevents a runaway from locking the system. Targets CPU-contention underruns, not memory-pressure stalls.  
+- **`klipper_rt`**: Runs Klipper with real-time scheduling (`SCHED_RR`, priority 5). Disabled by default. Can reduce CPU scheduling delays, but does not resolve memory-pressure stalls or guarantee responsiveness.
 
 - **`use_swap`**: Selects the swap backend.  
   - `OFF`: Disables swap.  
@@ -57,8 +59,7 @@ The mod supports a wide range of parameters to customize printer behavior. Below
 
 - **`pause_z_min`**: Sets the minimum absolute Z position used when parking for a pause (`PAUSE`, `M600`, layer pauses). The default is `50` mm.
 
-- **`check_md5`**: Enables MD5 checksum verification for G-code files.  
-  **Note**: Requires a [post-processing script](/docs/SLICING.md#md5-checksum-validation) in your slicer. Scripts are available in *Configuration → mod* (`addMD5.sh` or `addMD5.bat`).  
+- **`check_md5`**: Enables print-time MD5 verification for G-code files. For plain G-code, use the [post-processing script](/docs/SLICING.md#md5-checksum-validation) in your slicer. OrcaSlicer 3MF files are verified during import and do not require this option.
 
 - **`use_kamp`**: Enables KAMP (Klipper Adaptive Meshing and Purging) if set to `1`.
 
@@ -144,18 +145,21 @@ The following macros control this functionality:
 
 #### Mod & Klipper configuration Backup & Restore
 
-To preserve all your custom parameters and configurations within the mod, you can create a full backup archive. This allows you to restore the mod to its last state, even if it has been completely removed.
+Create a backup of selected printer and Forge-X configuration files and user plugin packages before uninstalling or changing the configuration.
+
+> [!IMPORTANT]
+> Backup archives may contain private SSH keys. Do not share them publicly.
 
 ##### Macro
-- **`TAR_BACKUP`**: Creates a `.tar` archive containing all printer and mod configuration files for easy storage, transfer, and restoration.
+- **`TAR_BACKUP`**: Creates a compressed `.tar.gz` archive containing selected printer and Forge-X configuration files, user plugin packages, and SSH configuration and keys.
 
 ##### Backup Process
 1. Run the `TAR_BACKUP` macro.
 2. Download the generated archive from:  
-   **Fluidd → Configuration → mod_data → `debug_<date>.tar.gz`**
+   **Fluidd → Configuration → mod_data → `backup_<YYYYMMDD_HHMMSS>.tar.gz`**
 
 ##### Restore Process
-1. Unpack the `.tar` archive on your computer.
+1. Unpack the `.tar.gz` archive on your computer.
 2. Drag and drop all extracted files as-is into:  
    **Fluidd → Configuration**
 3. Reboot the printer to apply the restored configuration.
