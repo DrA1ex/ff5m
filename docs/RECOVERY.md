@@ -31,7 +31,7 @@ Before reset, Recovery warns that the current settings will be replaced and offe
 
 Generated diagnostics and settings backups can be downloaded from the address shown on screen. Connect the printer to Ethernet or Wi-Fi first. Leaving the sharing screen or choosing `STOP SHARING` stops the download service.
 
-Use `BOOT OPTIONS` to start Forge-X or the stock firmware, `FIRMWARE / RESTORE` to reinstall firmware, and `NETWORK / SSH` to set up a network connection or remote access.
+Use `BOOT OPTIONS` to start stock firmware with or without recovery SSH, `FIRMWARE / RESTORE` to reinstall firmware, and `NETWORK / SSH` to set up a network connection or remote access.
 
 `FIRMWARE / RESTORE → STOCK FIRMWARE` lists the stock firmware versions for your printer model, newest first; factory images are marked `Factory`. Installing a stock image also updates the MCU firmware in the same run; keep the printer powered until the screen shows "Upgrade completed". A factory image also resets the printer configuration. The list is read from the [Stock](https://github.com/DrA1ex/ff5m/releases/tag/Stock) and [factory](https://github.com/DrA1ex/ff5m/releases/tag/factory) releases, so it needs a network connection.
 
@@ -76,7 +76,7 @@ Recovery images:
 - Dry Run: [Adventurer5M-3.x.x-2.2.3-recovery-dry](https://github.com/DrA1ex/ff5m/releases/download/1.2.0/Adventurer5M-3.x.x-2.2.3-recovery-dry.tgz)
 - Full Recovery: [Adventurer5M-3.x.x-2.2.3-recovery-full.tgz](https://github.com/DrA1ex/ff5m/releases/download/1.2.0/Adventurer5M-3.x.x-2.2.3-recovery-full.tgz)
 
-If recovery doesn't work, try flashing the [Uninstall image](/docs/UNINSTALL.md#using-uninstall-image), and then the [Factory image](/docs/UNINSTALL.md#flashing-factory-firmware). In most cases, this should restore your printer's functionality.
+If recovery fails, try flashing the [factory firmware](UNINSTALL.md#flashing-factory-firmware). For other ways to remove Forge-X, see [Uninstall](UNINSTALL.md).
 
 
 ## Recovery using UART

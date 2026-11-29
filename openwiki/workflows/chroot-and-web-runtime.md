@@ -69,6 +69,7 @@ Browser
   ▼
 BusyBox httpd in chroot ── serves /root/www/fluidd and /root/www/mainsail
   │                         UI configuration defaults to Moonraker port 7125
+  │                         proxies /webcam/ → :8080 and /screen/ → :8081
   │
   └──────────────────────────────────────────────────────┐
                                                          ▼
@@ -89,13 +90,13 @@ The built-in local control bridge, [`.shell/commands/zmoon.sh`](../../.shell/com
 
 ### Fluidd and Mainsail
 
-Fluidd and Mainsail are **static single-page web applications** in `/root/www/fluidd` and `/root/www/mainsail`. `S70httpd` serves that parent directory on port 80; it does not reverse-proxy API calls. Browser JavaScript connects directly to Moonraker on port 7125.
+Fluidd and Mainsail are **static single-page web applications** in `/root/www/fluidd` and `/root/www/mainsail`. `S70httpd` serves that parent directory on port 80. The chroot HTTP server also proxies `/webcam/` and `/screen/` to ports 8080 and 8081; `start.sh` adds missing routes without replacing existing ones. Browser JavaScript connects directly to Moonraker on port 7125 for API calls.
 
 The tracked [`.root/config.json`](../../.root/config.json) supplies UI defaults: a Mainsail theme, Moonraker port `7125`, and Moonraker-backed instance storage. `moonraker.conf` separately registers web updaters for Fluidd and Mainsail. Startup also rewrites specific Mainsail release metadata to use the project’s configured owner/version values, so do not assume the static release metadata is upstream-default at runtime.
 
 ### Network and security implications
 
-The default surface is two network listeners: static HTTP on port **80** and unauthenticated Moonraker on port **7125**. `moonraker.conf` explicitly sets `enable_api_key: false`. This is appropriate only for a trusted local network; it is not a hardened remote-management configuration. Any change to network exposure, API authorization, user Moonraker includes, or UI update behavior must be reviewed with [Integrations](../integrations.md), operator network expectations, and the actual deployment topology in mind.
+The HTTP server listens on port 80 and Moonraker on port 7125 (`enable_api_key: false` by default). When enabled, the camera listens on all interfaces on port 8080; the screen streamer listens on loopback port 8081. Both streams are exposed through the HTTP proxies without authentication. Keep these services on a trusted network. Review network exposure and authorization changes against [Integrations](../integrations.md), operator overrides, and the deployed configuration.
 
 ## Safe change and diagnosis path
 

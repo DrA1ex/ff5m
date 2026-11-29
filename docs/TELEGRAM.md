@@ -29,7 +29,7 @@ You can download this file from the printer or from the repository: [telegram.co
 ### Remote server through SSH tunnel
 
 The mod automatically generates SSH keys for passwordless authentication. These keys are located at: **Configuration -> mod_data -> ssh.pub.txt**.  
-This is a public key, you need to add its contents to the `~/.ssh/authorized_keys file` on your server.
+Add the printer's public key to `~/.ssh/authorized_keys` of the server user specified by `SSH_USER`.
 
 #### Printer configuration
 
@@ -109,8 +109,7 @@ Steps 7–9 are required only for a remote server using the SSH tunnel. For a lo
 
 ##### 7. Create a New User
 ```bash
-useradd ff5m
-usermod -a -G docker ff5m
+useradd -m -s /bin/bash -G docker ff5m
 ```
 
 ##### 8. Switch to the New User
@@ -121,15 +120,16 @@ su - ff5m
 ##### 9. Configure SSH Access
 - Create the `.ssh` directory:
   ```bash
-  mkdir .ssh
+  mkdir -p .ssh
+  chmod 700 .ssh
   ```
 
 - Add your SSH public key to `authorized_keys`:
   ```bash
-  cat > .ssh/authorized_keys
+  cat >> .ssh/authorized_keys
   ```
 
-  (Paste the contents of your public key file and press `Ctrl + D` to save.)
+  (Paste the contents of the printer's `ssh.pub.txt` file and press `Ctrl + D` to save. Then run `chmod 600 .ssh/authorized_keys`.)
 
 <a id="printer-configuration-1"></a>
 

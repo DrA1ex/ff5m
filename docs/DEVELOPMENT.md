@@ -56,7 +56,7 @@ The `tests/` directory contains dozens of host test modules for Forge-X's own co
 - network and Moonraker integration;
 - resource monitoring and the printer-regression tooling.
 
-GitHub Actions runs them on every push. Run them locally with:
+GitHub Actions runs host tests on pushes and pull requests. Run them locally with:
 
 ```bash
 python tests/run_host_tests.py --verbose
@@ -173,12 +173,35 @@ From the printer console, the same screenshots are collected with `_FEATHER_UI_T
 
 #### Optional: check the screenshots with a vision model
 
-If you have a local OpenAI-compatible server with a vision model (for example LM Studio), you can run a quick check of the collected screenshots for clipping, overlaps, blank frames, and layout problems:
+The screenshot reviewer checks for clipping, overlaps, blank frames, and layout problems. No model requests are made without `--enable`.
+
+**Codex CLI (default backend):** Install Codex and sign in with `codex login`. Run:
+
+```bash
+python3 -m tests.visual_checks.run \
+  tests/artifacts/printer-runs/<timestamp>/suites/ui/<run-id> \
+  --enable --backend codex
+```
+
+To use a separate Codex account, sign in with a separate Codex home directory and pass the same environment to the reviewer:
+
+```bash
+export CODEX_HOME="$HOME/.codex-forge-x"
+codex login
+python3 -m tests.visual_checks.run \
+  tests/artifacts/printer-runs/<timestamp>/suites/ui/<run-id> \
+  --enable --backend codex
+```
+
+Use `--model <model>`, `--reasoning-effort <effort>`, or `--codex-command /path/to/codex` to override the corresponding defaults. The reviewer ignores user Codex configuration and inherits the process environment.
+
+**Local OpenAI-compatible server (for example LM Studio):**
 
 ```bash
 python3 -m tests.visual_checks.run \
   tests/artifacts/printer-runs/<timestamp>/suites/ui/<run-id> \
   --enable \
+  --base-url http://127.0.0.1:1234/v1 \
   --model <loaded-vision-model>
 ```
 
@@ -194,9 +217,11 @@ python3 -m tests.visual_checks.regression \
   --designer-root /path/to/feather-ui-designer \
   --printer-artifacts <run>/suites/ui/<run-id> \
   --printer-artifacts <run>/suites/component/<run-id> \
-  --model <loaded-vision-model> \
+  --backend codex \
   --enable
 ```
+
+The same backend, model, and authentication options described above apply to this command. To use a local server, replace `--backend codex` with `--base-url http://127.0.0.1:1234/v1 --model <loaded-vision-model>`.
 
 How to read the report is described in the [Testing and change guide](/openwiki/testing-and-change-guide.md#development-only-semantic-screenshot-checks).
 

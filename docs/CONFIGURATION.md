@@ -27,7 +27,7 @@ The mod supports a wide range of parameters to customize printer behavior. Below
 
 - **`disable_cleaning`**: Disables automatic nozzle cleaning before bed probing when set to `1`.  
 
-- **`disable_screen_led`**: Allows the mod to control the screen LED if set to `1`.  
+- **`disable_screen_led`**: Gives Forge-X exclusive control of the chamber light when set to `1`, disabling light control by the Stock firmware (relevant only when using the Stock screen).  
 
 - **`display_eco`**: Dims the display after inactivity when set to `1` (default).
 

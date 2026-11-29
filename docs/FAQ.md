@@ -136,29 +136,29 @@ A frozen spinner or boot failure typically indicates corrupted system files or c
 
 **Solutions**:
 - **Re-flash the Firmware**: Use a verified factory image or the Forge-X recovery image.
-- **Run the Uninstaller**: The uninstaller removes mod-related files and restores the original configuration.
+- **Uninstall Forge-X**: Use the [Recovery Menu](RECOVERY.md#forge-x-recovery-menu) or a documented [uninstall method](UNINSTALL.md) to remove Forge-X and restore stock configuration.
 - **Use Recovery Image**: The recovery image restores system files. Run a dry run first to verify compatibility, then perform a full recovery.
 
 ### How can I restore my printer if it’s bricked?
 A bricked printer (unable to boot or stuck on a frozen spinner) can be restored using:
-1. **Uninstaller**: Flash the uninstaller image to remove Forge-X/ZMod files and restore the original configuration.
+1. **Uninstall Forge-X**: If the Recovery Menu is available, choose **BACKUP / RESET → UNINSTALL FORGE-X**. Otherwise, use a supported USB or console [uninstall method](UNINSTALL.md) if the corresponding boot path is working.
 2. **Recovery Image**: Use the full recovery image (`Adventurer5M-3.x.x-2.2.3-recovery-full.tgz`) to restore system files. Start with a dry run (`Adventurer5M-3.x.x-2.2.3-recovery-dry.tgz`) to verify compatibility.
 3. **Factory Firmware**: Flash a verified Flashforge factory image to reset the printer to its original state.
 4. **Debugging port (UART/FEL)**: As a last resort, use the motherboard’s debugging port to revive the printer. See the [Recovery guide](RECOVERY.md#recovery-using-uart).
 
 **Steps**:
-- Download the recovery or uninstaller images from the support group or GitHub.
+- Download the recovery images from the [Recovery guide](RECOVERY.md#recovery-using-flashing-image).
 - Flash the image via USB, following the same process as mod installation.
 - Check logs (`recovery.log`) to confirm the process completed successfully.
 - Reboot and verify the printer boots into the stock UI.
 - If issues persist, contact the support group with detailed logs and error messages.
 
-### What is the difference between the recovery image and the uninstaller?
-- **Uninstaller**: Removes Forge-X and ZMod files, restoring the printer’s original configuration without modifying system files. It’s useful for resolving mod-related issues or configuration corruption.
+### What is the difference between the recovery image and uninstalling Forge-X?
+- **Uninstall**: Removes Forge-X and restores stock configuration. Use the soft or hard removal method described in [Uninstall](UNINSTALL.md).
 - **Recovery Image**: Restores corrupted system files, including those critical to the printer’s operation. It’s a more comprehensive fix for bricked printers or severe file corruption. It includes a dry run option to verify compatibility without making changes.
 
 **When to Use**:
-- Use the uninstaller for mod-related issues or to revert to stock firmware.
+- Uninstall Forge-X for mod-related issues or to revert to stock firmware.
 - Use the recovery image for severe issues like corrupted system files or persistent boot failures.
 
 ### How do I update the stock firmware?
@@ -188,13 +188,13 @@ Stock firmware updates for the Flashforge Adventurer 5M (AD5M) can be performed 
 This issue is likely caused by a bug in the Flashforge firmware (seen in `3.1.*`), where the Stock screen freezes if it fails to connect to a network during initialization. It only concerns the start of the printer and does not affect printing: `3.1.x` is still the recommended version for the Stock screen because it is the most stable one **while printing**. Reboot the printer by powering it off and back on, and make sure the printer can connect to the network at startup. To avoid this issue completely, switch to the Feather screen, which operates independently of the Stock screen, or use firmware version `2.7.*`.
 
 ### My printer is stuck on the screen with a black-and-white Flashforge logo. How can I fix it?
-This indicates a hardware or software issue preventing proper booting, not related to the mod. Try flashing the [Factory image](https://github.com/DrA1ex/ff5m/blob/main/docs/UNINSTALL.md#flashing-factory-firmware). If unsuccessful, flash the [Uninstall image](https://github.com/DrA1ex/ff5m/blob/main/docs/UNINSTALL.md#using-uninstall-image), then the [Recovery image](https://github.com/DrA1ex/ff5m/blob/main/docs/RECOVERY.md#recovery-using-flashing-image), and finally the Factory image again. Refer to the [Recovery Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/RECOVERY.md). If the issue persists, contact Flashforge support without mentioning mods to avoid warranty issues.
+This indicates a boot failure that may be caused by hardware, stock firmware, or modified system files. Try the [Recovery Menu](RECOVERY.md#forge-x-recovery-menu) if available. If USB flashing still works, follow the [Recovery guide](RECOVERY.md#recovery-using-flashing-image), including the dry-run and full recovery images, then try the [factory firmware](UNINSTALL.md#flashing-factory-firmware) if necessary. If the issue persists, contact FlashForge support.
 
 ### My printer is stuck on the screen with the Forge-X logo. How can I fix it?
 If the printer displays loading information and is stuck, it may be a Wi-Fi issue or a mod-related problem. Skip the mod during boot using the [Dual Boot instructions](https://github.com/DrA1ex/ff5m/blob/main/docs/DUAL_BOOT.md) or uninstall the mod following the [Uninstall guide](https://github.com/DrA1ex/ff5m/blob/main/docs/UNINSTALL.md). Avoid flashing over a different firmware version without removing the mod to prevent bricking. Refer to the [Recovery Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/RECOVERY.md) if needed.
 
 ### My printer won’t boot. I can’t skip the mod, flash firmware, or do anything.
-This indicates a severe issue. Follow the [Recovery Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/RECOVERY.md) to unbrick the printer using recovery or uninstaller images. If unsuccessful, contact Flashforge support, avoiding mention of mods.
+This indicates a severe boot issue. Follow the [Recovery guide](RECOVERY.md) for the available recovery methods. If USB flashing is unavailable, see [Recovery using UART](RECOVERY.md#recovery-using-uart). If recovery fails, contact FlashForge support.
 
 ### Why do my custom settings persist in printer.cfg after uninstalling Forge-X and flashing stock firmware?
 
@@ -252,7 +252,7 @@ Issues accessing Mainsail or Fluidd on the Flashforge Adventurer 5M (AD5M) with 
 - **Ensure Mod Installation**: Confirm Forge-X is fully installed and running (e.g., GuppyScreen or Feather screen is active). Re-flash the mod if necessary (see [Installation Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/INSTALL.md)).
 - **Restart Printer**: Reboot the printer to reset network services and clear potential resource bottlenecks.
 
-**Note**: If issues persist, consider testing with a different router or Wi-Fi channel to rule out interference. For hardware-related Wi-Fi module problems, contact Flashforge support, avoiding mention of mods to preserve warranty eligibility.
+**Note**: If issues persist, consider testing with a different router or Wi-Fi channel to rule out interference. For hardware-related Wi-Fi module problems, contact FlashForge support.
 
 ### Why can’t I connect via SSH?
 SSH connection issues may arise because:
@@ -557,7 +557,7 @@ Here’s how to update your configuration (example for a 20mm longer nozzle):
    ```
 
 2. **Update Slicer Settings**  
-   In your slicer software, reduce the maximum Z-height to match the new `Z-Position Max` (e.g., 200mm). This ensures the slicer doesn’t generate toolpaths that exceed the printer’s adjusted limits.
+   Reduce the maximum printable height in your slicer by the same amount as the nozzle length increase: from 220 mm to 200 mm in this example. Do not use `position_max` as the printable height. The original 230 mm travel limit is 10 mm above the nominal 220 mm build height; after the adjustment, the corresponding values are 210 mm and 200 mm.
 
 3. **Recalibrate the Bed Mesh**  
   After updating the configuration, home the Z-axis and verify the new zero point. Ensure the nozzle is at the correct height above the bed to avoid collisions during printing.   

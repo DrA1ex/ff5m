@@ -26,7 +26,7 @@ running the suite:
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r tests/requirements.txt
-.venv/bin/python -m unittest discover -s tests
+.venv/bin/python tests/run_host_tests.py --verbose
 ```
 
 The Feather framework (`ui/`) builds every node on the native `feather_engine`

@@ -139,7 +139,7 @@ normal behavior outside this macro.
 real G-code parser and coordinate handlers with the rendered macro. It covers
 actual and skipped homing, partial and clearance homing, preserved calibration
 and modal state, repeated calls, transformed coordinates, invalid selections
-and homing failure. Run it with `.venv/bin/python -m pytest tests/test_gcode_origin.py -q`.
+and homing failure. Run it with `.venv/bin/python -m unittest tests.test_gcode_origin`.
 
 ## Practical change checklist
 

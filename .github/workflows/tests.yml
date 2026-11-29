@@ -2,11 +2,7 @@ name: Tests
 
 on:
   push:
-    branches:
-      - "1.4.2"
   pull_request:
-    branches:
-      - "1.4.2"
   workflow_dispatch:
 
 permissions:
