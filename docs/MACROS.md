@@ -309,12 +309,12 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
   - **Defaults**: Sets `SKIP_MOD_SOFT` flag and reboots.
 
 - **STOP_MOD**
-  - **Description**: Stops Fluidd/Mainsail and Moonraker services.
+  - **Description**: Stops Forge-X chroot services, including Moonraker and the web interfaces, without stopping the touch-input interface. Klipper and Feather remain active.
   - **Parameters**: None.
-  - **Defaults**: Runs `S99root stop` command.
+  - **Behavior**: Use `START_MOD` to start the services again.
 
 - **START_MOD**
-  - **Description**: Starts Fluidd/Mainsail and Moonraker services.
+  - **Description**: Starts Forge-X chroot services after `STOP_MOD`.
   - **Parameters**: None.
   - **Defaults**: Runs `S99root start` command.
 

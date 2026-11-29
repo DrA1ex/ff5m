@@ -363,26 +363,6 @@ The Stock screen normally uses around 10–20 MB of RAM, while Feather uses roug
 
 Disable the camera, lower its resolution or frame rate, or use the Forge-X camera implementation. The Stock camera service is often one of the largest optional consumers.
 
-#### Disable Moonraker
-
-Moonraker can use around 30 MB. It is not required by the Stock screen or Feather during printing, but disabling it removes Fluidd/Mainsail and also stops integrations that depend on Moonraker.
-
-To stop it before a print and restart it after a successful finish:
-
-**First line of start G-code:**
-
-```gcode
-STOP_MOD
-```
-
-**Last line of end G-code:**
-
-```gcode
-START_MOD
-```
-
-Test the complete start, finish, cancel, and failure paths before relying on this for unattended printing. A cancelled or failed print may not execute the normal end G-code, leaving Moonraker stopped.
-
 ### Klipper timing and CPU contention
 
 Use these settings for timing/MCU errors, not merely because memory usage is high:
