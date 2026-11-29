@@ -15,9 +15,9 @@ git subtree pull --prefix .py/klipper/plugins/ui <feather-ui-designer-repository
 ```
 
 Product pages/controllers belong in `.py/klipper/plugins/ff5m_ui`, not in the
-framework subtree. The Typer transport is framework-owned in `ui/renderer.py`
-and `ui/render_worker.py`; after a subtree update, explicitly preserve or
-reconcile the matching renderer-worker implementation.
+framework subtree. The Typer transport is framework-owned in `ui/renderer.py` and the native
+`FrameLoop` exposed through `ui/engine.py`. Keep the Python framework, native
+engine and Typer runtime compatible when updating the framework subtree.
 
 ## Typer command reference
 
@@ -234,10 +234,9 @@ A switch to `display=FEATHER` reaches the same state through `zdisplay.sh feathe
 
 ## Klippy and Typer lifecycle
 
-When Klipper constructs `[feather_screen]`, it builds the frontend first and
-defers `TyperRenderWorker` startup to a reactor callback. The daemon worker then
-executes Typer as a Klippy child; the reactor never launches or waits for the
-process:
+When Klipper constructs `[feather_screen]`, it builds the frontend first.
+The renderer starts after the reactor can accept callbacks. Its native `FrameLoop`
+launches Typer as a Klippy child on its own thread:
 
 ```sh
 /root/printer_data/bin/typer \
@@ -325,12 +324,10 @@ Formatting, swap initialization, and browser attach share the atomic `/tmp/forge
 
 ## FIFO protocol and concurrency
 
-Before a start, `TyperRenderWorker` terminates any owned or orphaned `typer` and
-waits for exit off-reactor. On restart it first posts an unregister request for
-the old event FD and waits for reactor acknowledgement; only then does it close
-the descriptor, unlink both FIFO paths, recreate them with mode `0666`, spawn
-Typer, and hand the new event FD back to the reactor. This prevents the Python
-and C++ sides opening different FIFO inodes and prevents a stale registered FD.
+The native `FrameLoop` owns the draw/event transport and Typer lifecycle.
+The Python renderer registers the frame-loop event descriptor with Klipper's
+reactor; events and restart notifications are dispatched there. The reactor
+owns printer actions, not the native drawing thread.
 
 Each draw frame is a newline-delimited batch protocol ending in `--end`, for example:
 
@@ -587,7 +584,7 @@ Frame transport and per-frame camera controls are unchanged.
 | `feather/screen/controls.py` | Move, heat, filament, live Z adjustment, screws, and mesh workflows | Network child processes and renderer lifecycle |
 | `feather/features/ui_test.py`, `feather_ui_test/` | Lazy command facade plus one-run lifecycle, page/action sequencing, reversible printer/context fixtures, exact operation-context traces, framebuffer artifact worker, stale-run cleanup, and bounded `/data` retention | Normal Feather startup, Headless, persistent calibration saves, or renderer ownership |
 | `feather/calibration/z.py` | Idle Z-calibration state, formula, zone aggregation, pressure hysteresis, pages, motion, and exact mesh/runtime restoration | Live-print Z adjustment or unrestricted G-code |
-| `feather_ui.py` | Layout primitives, frame construction, FIFO and Typer child lifecycle, generation-tagged hitboxes | Klipper state decisions and printer commands |
+| `ui/renderer.py`, `ui/engine.py`, `ui/layout.py` | Shared rendering, native FrameLoop transport, layout, and generation-tagged input | Klipper state decisions and printer commands |
 | `feather/control/joystick.py` | Touch normalization, ramps/braking, bounded motion queue planning | Rendering or direct touch-fd I/O |
 | `feather/settings/mod.py` | Mod-settings editor helpers | Persistence side effects |
 | `typer` | Framebuffer, batch parsing, hitboxes, touch-to-event transport | Klipper, Moonraker, G-code, or printer policy |
@@ -758,7 +755,7 @@ The update cycle remains at 1 Hz and the preview loader at 12.5 Hz.
 
 Primary implementation references in this repository:
 [`feather_screen.py`](../../.py/klipper/plugins/feather_screen.py),
-[`feather_ui.py`](../../.py/klipper/plugins/feather_ui.py), the published
+[`ui/renderer.py`](../../.py/klipper/plugins/ui/renderer.py), [`ui/engine.py`](../../.py/klipper/plugins/ui/engine.py), the published
 [`typer`](../../.bin/exec/typer) runtime, and
 [`S35tslib`](../../.root/S35tslib). Native source development is maintained
 separately from the public runtime repository.

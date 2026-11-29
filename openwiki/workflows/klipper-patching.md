@@ -82,9 +82,7 @@ Keep an explanation close to the changed behavior in the file or commit. The wik
 [`docs/klipper-ad5m-manifest.json`](../../docs/klipper-ad5m-manifest.json) pins
 the replacement sources to `d7da8a94eb9f4d464c5e98863d36f2387e8af4eb` in the
 [DrA1ex/klipper-ad5m](https://github.com/DrA1ex/klipper-ad5m) history. All 26 shipped
-Python replacements match that snapshot byte for byte. The template-cache
-snapshot is prepared locally; publish its corresponding history commit together
-with this overlay update before release. The manifest also
+Python replacements match that snapshot byte for byte. The template-cache patch is published in the fork and included in the manifest revision. The manifest also
 records the SHA-256 of the rebuilt `c_helper.so`; the fork stores its C sources,
 not the prebuilt binary.
 
@@ -96,7 +94,7 @@ status and action callbacks are evaluated on every invocation. `RESTART` reloads
 changed configuration using the existing interpreter; a hard process restart is
 required after deploying changed Python implementation files. Missing, truncated
 or unwritable cache data falls back to normal compilation. Cache files under the
-configuration directory's `.cache/gcode_macro/` are disposable derivative data.
+host cache directory `/root/.forge-x/cache/gcode_macro` are disposable derivative data.
 Compare this copied module with the supported stock Klipper version when updating
 Klipper, and rerun `tests/test_gcode_template_cache.py` on the supported runtime.
 
