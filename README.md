@@ -12,7 +12,7 @@
   </picture>
 </p>
 
-# Forge-X: Firmware Mod for Flashforge Adventurer 5M / 5M Pro
+# Firmware Mod for Flashforge Adventurer 5M (Pro)
 
 **Forge-X** is a free, _unofficial_ firmware mod for the **Flashforge Adventurer 5M and 5M Pro** (AD5M) 3D printers. It adds an adapted **Klipper** with **Moonraker**, **Fluidd**, and **Mainsail** on top of the stock firmware, together with a lightweight touchscreen (**Feather**), calibration tools, print-safety features, Power Loss Recovery, and recovery tools. The mod can be fully removed.
 
