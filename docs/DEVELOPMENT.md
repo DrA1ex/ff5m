@@ -56,11 +56,15 @@ The `tests/` directory contains dozens of host test modules for Forge-X's own co
 - network and Moonraker integration;
 - resource monitoring and the printer-regression tooling.
 
-GitHub Actions runs host tests on pushes and pull requests. Run them locally with:
+GitHub Actions runs two independent suites on pushes and pull requests. Host tests run without the private Feather Engine; Feather tests use the native host runtime and are skipped for external fork and Dependabot pull requests. Run them locally with:
 
 ```bash
-python tests/run_host_tests.py --verbose
+python tests/run_host_tests.py --verbose                 # all (default)
+python tests/run_host_tests.py --suite core --verbose    # no native runtime
+python tests/run_host_tests.py --suite feather --verbose # native runtime required
 ```
+
+New modules run in the core suite unless explicitly listed in `FEATHER_MODULES` in `tests/run_host_tests.py`. Keep independent tests in the core suite.
 
 Macros are not considered tested just because the template parses. The tests render them against Klipper status snapshots and check the generated commands.
 

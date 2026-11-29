@@ -117,7 +117,7 @@ class ScenarioController(FeatherZCalibrationMixin,
     system_shutdown_active = False
 
 
-from feather import files as FILES
+from tests.feather_file_test_helper import FILES, UsbEventSocket, UsbProcess
 from feather.control import motion as JOYSTICK_MOTION
 from feather.previews import PreviewCache
 from feather.screen import pages as PAGES
@@ -138,52 +138,6 @@ class VirtualSD:
 
     def file_path(self):
         return self.current_path
-
-
-class UsbProcess:
-    next_pid = 9000
-
-    def __init__(self, output, returncode=0, running=False):
-        self.output = output.encode("utf-8")
-        self.returncode = None if running else returncode
-        self.pid = UsbProcess.next_pid
-        UsbProcess.next_pid += 1
-
-    def poll(self):
-        return self.returncode
-
-    def communicate(self, timeout=None):
-        return (self.output, None)
-
-
-class UsbEventSocket:
-    def __init__(self):
-        self.messages = []
-        self.closed = False
-        self.bound = None
-
-    def setsockopt(self, *args):
-        pass
-
-    def bind(self, address):
-        self.bound = address
-
-    def setblocking(self, enabled):
-        pass
-
-    def fileno(self):
-        return 73
-
-    def recv(self, size):
-        if not self.messages:
-            raise BlockingIOError()
-        message = self.messages.pop(0)
-        if isinstance(message, BaseException):
-            raise message
-        return message
-
-    def close(self):
-        self.closed = True
 
 
 class ServiceWorker:

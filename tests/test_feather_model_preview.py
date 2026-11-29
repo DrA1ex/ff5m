@@ -11,8 +11,7 @@ import unittest
 from unittest import mock
 
 
-PLUGINS = pathlib.Path(__file__).parents[1] / ".py" / "klipper" / "plugins"
-sys.path.insert(0, str(PLUGINS))
+from tests.feather_file_test_helper import PLUGINS
 
 from tests.test_feather_screen import FEATHER
 from feather.screen.pages import model_preview as PAGE

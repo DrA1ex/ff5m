@@ -71,7 +71,38 @@ class Printer:
         return "\n".join(self.messages)
 
 
-class SystemTimeTest(unittest.TestCase):
+class SystemTimeFixture:
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        self.zoneinfo = self.root / "zoneinfo"
+        for name in ("Europe/Berlin", "Europe/Moscow", "America/Los_Angeles", "Asia/Kathmandu", "UTC"):
+            destination = self.zoneinfo / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(pathlib.Path("/usr/share/zoneinfo") / name, destination)
+        self.localtime = self.root / "localtime"
+        self.localtime.symlink_to(self.zoneinfo / "Europe/Berlin")
+        self.addCleanup(time.tzset)
+        for patch in (mock.patch.dict(os.environ, {"TZ": "UTC0"}),
+                      mock.patch.object(SYSTEM, "ZONEINFO_ROOT", self.zoneinfo),
+                      mock.patch.object(SYSTEM, "LOCALTIME_PATH", self.localtime)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        time.tzset()
+        self.printer = Printer()
+        self.service = SYSTEM.load_config(SimpleNamespace(get_printer=lambda: self.printer))
+        self.printer.send_event("klippy:ready")
+        self.notifications = []
+        self.printer.register_event_handler("system_time:timezone_changed", lambda: self.notifications.append(
+            (self.localtime.resolve(), self.wall_time(WINTER))))
+
+    @staticmethod
+    def wall_time(epoch):
+        return time.strftime("%H:%M %z", time.localtime(epoch))
+
+
+class SystemTimeTest(SystemTimeFixture, unittest.TestCase):
     def test_setup_choices_group_locations_and_canonicalize_fixed_selection(self):
         self.assertIn("Europe", SYSTEM.timezone_regions())
         self.assertNotIn("fixed", SYSTEM.timezone_regions())
@@ -141,35 +172,6 @@ class SystemTimeTest(unittest.TestCase):
             self.assertEqual(SYSTEM.zone_offsets(["Europe/Berlin", "America/Los_Angeles"]),
                              {"Europe/Berlin": "UTC+01:00", "America/Los_Angeles": "UTC-08:00"})
         self.assertEqual(self.wall_time(WINTER), "13:00 +0100")
-
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = pathlib.Path(directory.name)
-        self.zoneinfo = self.root / "zoneinfo"
-        for name in ("Europe/Berlin", "Europe/Moscow", "America/Los_Angeles", "Asia/Kathmandu", "UTC"):
-            destination = self.zoneinfo / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(pathlib.Path("/usr/share/zoneinfo") / name, destination)
-        self.localtime = self.root / "localtime"
-        self.localtime.symlink_to(self.zoneinfo / "Europe/Berlin")
-        self.addCleanup(time.tzset)
-        for patch in (mock.patch.dict(os.environ, {"TZ": "UTC0"}),
-                      mock.patch.object(SYSTEM, "ZONEINFO_ROOT", self.zoneinfo),
-                      mock.patch.object(SYSTEM, "LOCALTIME_PATH", self.localtime)):
-            patch.start()
-            self.addCleanup(patch.stop)
-        time.tzset()
-        self.printer = Printer()
-        self.service = SYSTEM.load_config(SimpleNamespace(get_printer=lambda: self.printer))
-        self.printer.send_event("klippy:ready")
-        self.notifications = []
-        self.printer.register_event_handler("system_time:timezone_changed", lambda: self.notifications.append(
-            (self.localtime.resolve(), self.wall_time(WINTER))))
-
-    @staticmethod
-    def wall_time(epoch):
-        return time.strftime("%H:%M %z", time.localtime(epoch))
 
     def test_named_zone_uses_the_database_identity_through_relative_and_alternate_paths(self):
         database = self.root / "shared-zoneinfo"
@@ -311,44 +313,3 @@ class SystemTimeTest(unittest.TestCase):
         self.printer.command("SET_TIMEZONE ZONE=UTC+5:30")
         self.assertEqual(self.wall_time(calendar.timegm((2040, 7, 15, 12, 0, 0))), "17:30 +0530")
 
-    def test_feather_clock_updates_on_the_event_without_waiting_for_a_timer(self):
-        from tests.test_feather_screen import FEATHER, DeferredReactor, StatusObject
-        from tests.feather_render_test_helper import RenderCapture, RenderFrame
-
-        reactor = self.printer.reactor = DeferredReactor()
-        reactor.mutex = threading.RLock
-        reactor.register_async_callback = reactor.register_callback
-        config = SimpleNamespace(
-            get_printer=lambda: self.printer,
-            get=lambda name, default=None: str(self.root / "history.json") if name == "print_history_path" else default,
-            getboolean=lambda name, default: default,
-            getfloat=lambda name, default, **kwargs: default)
-        screen = FEATHER.FeatherScreen(config)
-        self.addCleanup(screen.file_worker.stop)
-        screen.print_state = FEATHER.PrintState.IDLE
-        screen.extruder = StatusObject({"temperature": 20., "target": 0.})
-        screen.heater_bed = StatusObject({"temperature": 21., "target": 0.})
-        screen.toolhead = StatusObject({"homed_axes": ""})
-        screen.network_status = {}
-        screen.last_job_name = "NONE"
-        screen._current_material = lambda: "PLA"
-        screen._last_dashboard = None
-        capture = RenderCapture(screen.renderer)
-        real_strftime = time.strftime
-
-        # Only freeze the wall clock. libc performs the real zone conversion.
-        with mock.patch.object(time, "strftime", side_effect=lambda fmt, when=None: real_strftime(
-                fmt, time.localtime(WINTER) if when is None else when)):
-            screen._render_screen()
-            self.assertEqual(screen._last_dashboard.clock, "13:00")
-            self.printer.command('SET_TIMEZONE ZONE="America/Los_Angeles"')
-            self.assertEqual(screen._last_dashboard.clock, "04:00")
-            self.assertTrue(RenderFrame(capture.batches[-1], screen.renderer).has_text("04:00"))
-            self.printer.command("SET_TIMEZONE ZONE=UTC+5:30")
-            self.assertEqual(screen._last_dashboard.clock, "17:30")
-            self.assertTrue(RenderFrame(capture.batches[-1], screen.renderer).has_text("17:30"))
-
-            screen.page = FEATHER.ScreenPage.MAIN_MENU
-            frame_count = len(capture.batches)
-            self.printer.command("SET_TIMEZONE ZONE=Europe/Berlin")
-            self.assertEqual(len(capture.batches), frame_count)
