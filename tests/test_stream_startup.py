@@ -147,14 +147,15 @@ exec /usr/bin/sed "$@"
         self.assertEqual(command, 'webcams')
         return dict(zip(args[::2], args[1::2], strict=True))
 
-    def run_s99(self, action='start', migration_needed=False, **environment):
+    def run_s99(self, action='start', migration_needed=False, *, keep_touch=False, **environment):
         self.isolate_root_start(self.root / 'user.moonraker.conf')
         migration = self.command('migrate-db', '''if [ "$1" = --check ]; then
     exit "$TEST_MIGRATION_NEEDED"
 fi
 echo migrate >> "$TEST_EVENTS"
 ''')
-        return self.run_script(ROOT / '.shell/S99root', [action], (
+        args = [action, '--keep-touch'] if keep_touch else [action]
+        return self.run_script(ROOT / '.shell/S99root', args, (
             ('/opt/config/mod/.shell/migrate_db.sh', migration),
             ('/opt/config/mod/sql/version', self.root / 'sql-version'),
             ('/opt/ffmpeg-4.0.2', self.root / 'unavailable-encoder'),
@@ -205,6 +206,32 @@ echo migrate >> "$TEST_EVENTS"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         lifecycle = [call for call in self.calls() if call.startswith('touch ') or call == 'stop services']
         self.assertEqual(lifecycle, ['stop services', 'touch stop'])
+
+    def test_service_stop_preserves_touch(self):
+        for display in ('FEATHER', 'GUPPY', 'HEADLESS', 'STOCK'):
+            with self.subTest(display=display):
+                self.events.unlink(missing_ok=True)
+                self.variables.write_text(f"[Variables]\ndisplay='{display}'\n")
+                result = self.run_s99('stop', keep_touch=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                lifecycle = [call for call in self.calls()
+                             if call.startswith('touch ') or call == 'stop services']
+                self.assertEqual(lifecycle, ['stop services'])
+
+    def test_user_services_start_in_name_order_and_stop_in_reverse_order(self):
+        directory = self.root / 'user-init.d'
+        directory.mkdir()
+        for name in ('S90last', 'S10first', 'S50middle', 'ignored'):
+            script = directory / name
+            script.write_text('#!/bin/sh\necho "user ${0##*/} $1" >> "$TEST_EVENTS"\n')
+            script.chmod(0o755)
+        self.run_root_start(disable_moonraker=1)
+        result = self.run_s99('stop')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([call for call in self.calls() if call.startswith('user ')], [
+            'user S10first start', 'user S50middle start', 'user S90last start',
+            'user S90last stop', 'user S50middle stop', 'user S10first stop',
+        ])
 
     def test_restart_restarts_touch_with_the_services(self):
         self.variables.write_text("[Variables]\ndisplay='FEATHER'\n")
