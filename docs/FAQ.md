@@ -408,7 +408,7 @@ This error may result from memory limitations, MCU issues, or overheating.
 **Solutions**:
 - **Memory Issues**:
   - Run the `MEM` macro to check memory usage.
-  - Switch to the mod’s [Camera Implementation](https://github.com/DrA1ex/ff5m/blob/main/docs/CAMERA.md) for lower resource usage.
+  - Switch to the mod’s [Camera Implementation](CAMERA.md) for lower resource usage.
   - Follow [Reliability and resources](PRINTING.md#reducing-resource-usage).
 - **MCU Issues**:
   - Disable `weight_check`, `filament_switch_sensor`, or similar parameters.
@@ -429,7 +429,7 @@ This error occurs when the camera streamer encounters an invalid configuration o
 If the camera stream is unstable or stops working, you can restart the camera service without rebooting the printer.
 
 **Solutions**:
-- **Run CAMERA_RESTART Macro**: Execute the `CAMERA_RESTART` macro in Fluidd/Mainsail or add it to your slicer’s start G-code to reset the camera before printing. This resolves most camera issues without a reboot.
+- **Run CAMERA_RESTART Macro**: Execute `CAMERA_RESTART` in Fluidd or Mainsail if the camera does not recover automatically. There is no need to restart it before every print.
 - **Check Camera Configuration**: Ensure the `REDUCE_MEMORY` option is disabled in `camera.conf` to avoid compatibility issues (see [Camera settings](CAMERA.md#camera-settings)).
 
 ---
