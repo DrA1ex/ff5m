@@ -15,7 +15,16 @@ Stock firmware updates and factory images may reset printer configuration values
 
 ## Adventurer 5M and 5M Pro
 
-The two printers share the same platform, with differences in fans, enclosure panels, and the TVOC sensor. The Forge-X default `printer.base.cfg` and `printer.cfg` are byte-identical for the 5M and the 5M Pro (`.cfg/default/printer/Adventurer5M/` and `.cfg/default/printer/Adventurer5MPro/`).
+The Adventurer 5M and 5M Pro are essentially the same printer, sharing the same core hardware, motion system, and computing platform.
+
+The main hardware differences are:
+
+- Enclosure panels.
+- Additional fans and their corresponding power and control circuitry on the motherboard.
+- A power button with a dedicated MCU.
+- A TVOC sensor and an air filtration system with an adjustable airflow damper.
+
+From Forge-X's perspective, both models use the same underlying platform and share the same functionality.
 
 For installation, download the Forge-X image for your printer model: `Adventurer5M-ForgeX-x.x.x.tgz` for the 5M or `Adventurer5MPro-ForgeX-x.x.x.tgz` for the 5M Pro ([Installation](INSTALL.md#flashing-the-firmware-image)).
 
