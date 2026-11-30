@@ -25,7 +25,8 @@ engine and Typer runtime compatible when updating the framework subtree.
 commands are `text`, `fill`, `stroke`, `line`, `clear`, `flush`, and `batch`.
 Use `--list-fonts` to inspect installed fonts and `--font-manifest` to emit the
 machine-readable metrics used by Feather. `--double-buffered` requires an
-explicit `flush`.
+explicit `flush`. See the [Typer command documentation](../../docs/TYPER.md) for
+CLI options, FIFO examples, touch events, render receipts, and binary commands.
 
 `text` accepts a position, string, color, font, scale and alignment; it also
 supports width/height limits, wrapping and ellipsis truncation. The shape
@@ -38,9 +39,9 @@ line widths. Exact syntax is intentionally supplied by the deployed binary:
 ```
 
 `batch` accepts repeated `--batch <command> ...` entries or reads frames from a
-named `--pipe`. End each pipe frame with `--end`; only one owner may write the
-pipe. In double-buffered mode the renderer uses the non-visible framebuffer
-page where possible and falls back safely to a heap buffer.
+named `--pipe`. End each pipe frame with `--end`; the process remains resident.
+Only one owner may write the pipe. In double-buffered mode Typer uses the
+non-visible framebuffer page where possible and falls back to a heap buffer.
 
 Interactive mode uses `--touch-device /dev/input/fgx_touch` and
 `--event-pipe /tmp/feather-events`. A `hitbox` maps a rectangle to an opaque,
@@ -287,7 +288,7 @@ and process lifecycle work remain outside the printer-action path.
 
 | Path | Creator / type | Purpose and lifetime |
 |---|---|---|
-| `/dev/fb0` | kernel framebuffer | Typer's render target. `--double-buffered` uses the second framebuffer page as scratch storage when possible, otherwise a heap buffer; `flush` copies a dirty rectangle and does not page-flip. |
+| `/dev/fb0` | kernel framebuffer | Typer's render target. Double buffering uses a hidden framebuffer page where possible, otherwise a heap buffer. Publication can page-flip or copy changed pixels; automatic deferred publication follows VSync when supported, with synchronous fallback. |
 | `/dev/input/fgx_touch` | `S35tslib` symlink | Calibrated 800×480 touch device. Removed by `S35tslib stop`. |
 | `/dev/input/guppy` | `S35tslib` compatibility symlink | Alias of `/dev/input/fgx_touch` for Guppy. Removed by `S35tslib stop`. |
 | `/run/ts_uinput.pid` | `S35tslib` | PID file for the support process, not for Feather or Typer. |
@@ -337,11 +338,15 @@ Each draw frame is a newline-delimited batch protocol ending in `--end`, for exa
 --end
 ```
 
-Typer buffers data through `--end`, tokenizes it as an argument protocol rather than a shell command, and processes its `--batch` operations in sequence. `flush` makes accumulated changes visible.
+Typer buffers data through `--end`, tokenizes it as an argument protocol rather than a shell command, and processes its `--batch` operations in sequence. `--end` terminates the batch, not the resident process. `flush` publishes accumulated changes, possibly deferred until VSync. Binary records use a `--binary <payload_size> <command>` header followed by exactly that many raw bytes. Optional `flush --receipt <token>` results are returned on the event FIFO; see [Render Receipts](../../docs/TYPER.md#render-receipts).
 
 `FeatherRenderer.send()` converts commands to an immutable batch and performs
-only a non-blocking publication to a queue capped at 16 batches and a
-conservative 64 KiB weight per batch. Binary payloads remain immutable and are
+only a non-blocking publication to the frame loop. The renderer bounds each
+batch to 256 KiB (`MAX_BATCH_BYTES`) to accommodate a full-screen image and
+surrounding UI commands. Logical transport frames are bounded to 8 KiB
+(`MAX_ATOMIC_DRAW`); despite the historical name, this is not a Linux FIFO
+atomic-write guarantee and can exceed `PIPE_BUF`. Correctness depends on a sole
+writer completing partial writes. Binary payloads remain immutable and are
 measured without assembling or copying their transport frames on the caller.
 Complete surfaces supersede older generations, keyed animation is latest-wins,
 and critical restart/error/shutdown batches evict untouched ordinary work.
