@@ -147,6 +147,13 @@ class FirmwareImageInstallTest(unittest.TestCase):
             time.sleep(0.02)
         self.fail(message)
 
+    def _wait_for_entrypoint_result(self):
+        # The detached installer may create the file before writing its result.
+        self._wait_for(
+            lambda: self.result.exists()
+            and self.result.read_text(encoding="utf-8").endswith("\n"),
+            "firmware entrypoint did not finish writing its result")
+
     def _write_runner(self, *, fast_startup=False):
         self.runner_staging.mkdir(exist_ok=True)
         source = INSTALL_IMAGE_RUNNER.read_text(encoding="utf-8")
@@ -211,7 +218,7 @@ printf '%s|%s|%s\\n' "$1" "$2" "$PWD" > "$RESULT_PATH"
         result = self._run(image)
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        self._wait_for(self.result.exists, "firmware entrypoint did not run")
+        self._wait_for_entrypoint_result()
         self.assertEqual(
             self.result.read_text(encoding="utf-8").strip(),
             "Adventurer5M|0023|%s" % self.staging,
@@ -354,7 +361,7 @@ exit %d
         ])
         result = self._run(image)
         self.assertEqual(result.returncode, 0, result.stdout)
-        self._wait_for(self.result.exists, "firmware entrypoint did not run")
+        self._wait_for_entrypoint_result()
         self.assertEqual(self.result.read_text(), "launched\n")
 
     def test_accepted_image_stops_supplied_stock_parent(self):
@@ -471,7 +478,7 @@ fail_firmware_image "test failure"
         result = self._run(self.root)
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        self._wait_for(self.result.exists, "firmware entrypoint did not run")
+        self._wait_for_entrypoint_result()
         self.assertEqual(
             self.result.read_text(encoding="utf-8").strip(), "directory")
 
@@ -492,7 +499,7 @@ echo clean > "$RESULT_PATH"
         result = self._run(image)
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        self._wait_for(self.result.exists, "firmware entrypoint did not run")
+        self._wait_for_entrypoint_result()
         self.assertEqual(self.result.read_text(encoding="utf-8").strip(), "clean")
         self.assertFalse(stale_package_file.exists())
         self.assertFalse(stale_runner_file.exists())
@@ -509,7 +516,7 @@ printf 'forge-x|%s|%s\\n' "$1" "$2" > "$RESULT_PATH"
         result = self._run(image)
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        self._wait_for(self.result.exists, "firmware entrypoint did not run")
+        self._wait_for_entrypoint_result()
         self.assertEqual(
             self.result.read_text(encoding="utf-8").strip(),
             "forge-x|Adventurer5MPro|0024",
@@ -663,7 +670,7 @@ echo unexpected-flashforge > "$RESULT_PATH"
         result = self._run(image)
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        self._wait_for(self.result.exists, "firmware entrypoint did not run")
+        self._wait_for_entrypoint_result()
         self.assertEqual(
             self.result.read_text(encoding="utf-8").strip(), "custom-shell")
 

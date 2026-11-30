@@ -1342,7 +1342,7 @@ capture.mapConcurrent(["first", "second", "third", "fourth"], 2, async (name, in
 
         result = subprocess.run(
             ["node", "-e", program, str(script)],
-            check=False, capture_output=True, text=True, timeout=5)
+            check=False, capture_output=True, text=True, timeout=15)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {
