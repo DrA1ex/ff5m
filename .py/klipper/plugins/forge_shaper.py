@@ -449,7 +449,7 @@ class ForgeShaper:
         axes = gcmd.get("AXIS", "xy").lower()
         if axes not in ("x", "y", "xy"):
             raise gcmd.error("AXIS must be x, y or xy")
-        sweep_enabled = gcmd.get_int("SWEEP", 1, minval=0, maxval=1)
+        sweep_enabled = gcmd.get_int("SWEEP", 0, minval=0, maxval=1)
         self._require_idle(gcmd)
         tester = self.printer.lookup_object("resonance_tester")
         points = tester.test.get_start_test_points()

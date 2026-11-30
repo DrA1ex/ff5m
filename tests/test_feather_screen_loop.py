@@ -11,7 +11,7 @@ import select
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from types import SimpleNamespace
 
@@ -1118,9 +1118,13 @@ class ScreenLoopTest(unittest.TestCase):
         controller._show_page(FEATHER.ScreenPage.CALIBRATION_HOME)
         self.assertTrue(typer.drew("BED SCREWS"))
 
-        run.scenarios._render_calibration_variants()
+        with patch.object(controller.renderer, "button", wraps=controller.renderer.button) as button:
+            run.scenarios._render_calibration_variants()
 
         self.assertEqual(feature.calibration_page, 1)
+        actions = [call.args[0] for call in button.call_args_list
+                   if call.args and call.args[0] in ("cal.shaper", "cal.extruder", "cal.axes")]
+        self.assertEqual(actions, ["cal.shaper", "cal.extruder", "cal.axes"])
         self.assertTrue(typer.drew("EXTRUDER"))
         feature.calibration_page = 2  # the last page has no next one
         controller._show_page(FEATHER.ScreenPage.CALIBRATION_HOME)
