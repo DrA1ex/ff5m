@@ -291,7 +291,7 @@ This table lists how Forge-X handles the risky parts of changing a printer's fir
 | Power Loss Recovery | The implementation is Python source in the repository, with host tests and a physical regression check. | [`.py/klipper/plugins/resurrection.py`](/.py/klipper/plugins/resurrection.py), [`recovery/state.py`](/.py/klipper/plugins/recovery/state.py), [`tests/test_resurrection.py`](/tests/test_resurrection.py) |
 | Automated tests | Dozens of host test modules cover boot recovery, installation, Klipper patches, macros, Feather, and Power Loss Recovery. GitHub Actions runs `python tests/run_host_tests.py`. | [`tests/`](/tests/), [`.github/workflows/tests.yml`](/.github/workflows/tests.yml) |
 | Real-printer tests | A regression runner executes real workflows on an AD5M. It runs before every release and for pull requests that touch hardware-related code, not as a cloud CI job. | [`tests/printer_regression.py`](/tests/printer_regression.py), [Release validation](#release-validation) |
-| Firmware download (updater) | Download over HTTPS with the standard certificate checks, into a `.part` file, with a size check against the release asset, a check that the file is a valid firmware tar, and an atomic replace. | [`.py/zupdate.py`](/.py/zupdate.py) |
+| Firmware download | Both the USB updater and Recovery flashing download over HTTPS with standard certificate checks, use a `.part` file, validate the asset size and firmware archive, and atomically replace the destination. Recovery flashing additionally verifies SHA-256 when the release asset provides a digest. | [`.py/zupdate.py`](/.py/zupdate.py), [`.py/zflash.py`](/.py/zflash.py), [`.py/firmware_download.py`](/.py/firmware_download.py), [`.py/firmware_catalog.py`](/.py/firmware_catalog.py) |
 
 ## Release policy
 
@@ -310,7 +310,7 @@ A Forge-X release is published when Forge-X itself changes: fixes, new features,
 - Feather covers the main local workflows. Unrestricted G-code, file deletion, static or enterprise Wi-Fi, and detailed diagnostics still need Fluidd or Mainsail.
 - Stock-screen `SAVE_CONFIG`, `RESTART`, and `FIRMWARE_RESTART` work in Forge-X **1.4.1-29+ / 1.4.2-beta-3-101+**. On older builds, update Forge-X before using these standard commands. A hard Klipper process restart still closes the Stock connection.
 - Power Loss Recovery is a salvage feature. It does not guarantee a seamless print.
-- The firmware updater checks the download size and the archive format. It does not verify a SHA-256 digest or a signature.
+- Firmware downloads are checked for size and archive format. `FLASH_FIRMWARE` and Recovery also check SHA-256 when a digest is published for the release asset; older assets may lack a digest. The USB downloader (`DOWNLOAD_FIRMWARE_UPDATE`) does not check SHA-256. Neither path verifies a cryptographic signature.
 - Real-printer testing is done by the maintainer before releases. Not every combination of printer, stock firmware version, and configuration can be covered.
 
 ## Related engineering documentation
