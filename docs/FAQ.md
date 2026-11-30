@@ -248,7 +248,7 @@ Issues accessing Mainsail or Fluidd on the Flashforge Adventurer 5M (AD5M) with 
 - **Verify IP Address**: Check the printer’s current IP address on the touchscreen or in your router’s device list. Update your browser’s URL or router’s static IP settings if the address has changed.
 - **Clear Browser Cache***: Clear your browser’s cache to resolve issues caused by outdated or corrupted cache data (refer to your browser’s documentation for instructions). Alternatively, try accessing Mainsail/Fluidd using a different browser.   
 - **Configure Wi-Fi Manually**:  If your router uses the same SSID for 5GHz and 2.4GHz bands, manually edit `/etc/wpa_supplicant.conf` to [force 2.4 GHz network](#the-mod-isnt-loading-and-is-stuck-at-the-network-connection-step). Restart the printer after editing.   
-- **Monitor Resources**: Run the `MEM` macro in Fluidd/Mainsail to check memory usage. If usage is high (e.g., >75%), reduce resource-intensive features like camera streaming or Spoolman (see [Reliability and resources](PRINTING.md#reducing-resource-usage)).
+- **Monitor Resources**: Run the `MEM` macro in Fluidd/Mainsail to check memory usage. If memory pressure is high, reduce resource-intensive features like camera streaming or Spoolman (see [Reliability and resources](PRINTING.md#reducing-resource-usage)).
 - **Ensure Mod Installation**: Confirm Forge-X is fully installed and running (e.g., GuppyScreen or Feather screen is active). Re-flash the mod if necessary (see [Installation Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/INSTALL.md)).
 - **Restart Printer**: Reboot the printer to reset network services and clear potential resource bottlenecks.
 
@@ -375,7 +375,7 @@ trigger_value: 700
 
 Be careful: setting values greater than weight_check_max will increase the actual weight value when the error is triggered.
 
-For more information, refer to the [Printing Page](https://github.com/DrA1ex/ff5m/blob/main/docs/PRINTING.md) and the [Configuration Page](https://github.com/DrA1ex/ff5m/blob/main/docs/CONFIGURATION.md).  
+For more information, refer to the [Printing Page](PRINTING.md) and the [Configuration Page](CONFIGURATION.md).  
 
 
 #### Possible causes of this error include:  
@@ -501,7 +501,7 @@ Nozzle gouging, where the nozzle scrapes or digs into the build plate during the
 - **Run Bed Mesh Calibration**: Perform a full bed mesh calibration with `AUTO_FULL_BED_LEVEL` to ensure the bed mesh reflects the current plate and printer state. Save the mesh with `SAVE_CONFIG`.
 - **Check Weight Sensor**: Recalibrate the load cell following Flashforge’s guide.
 - **Verify Settings**: Ensure no old settings (e.g., Stock bed mesh) are being used. Flash the Factory firmware to reset all configurations if needed (see Uninstall Guide).
-- Refer to the [Printing Page](/docs/PRINTING.md) for calibration details.
+- Refer to the [Calibration Guide](CALIBRATION.md) for calibration details.
 
 ### How do I disable nozzle wiping to prevent scratching the build plate?
 

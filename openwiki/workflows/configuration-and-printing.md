@@ -141,6 +141,12 @@ actual and skipped homing, partial and clearance homing, preserved calibration
 and modal state, repeated calls, transformed coordinates, invalid selections
 and homing failure. Run it with `.venv/bin/python -m unittest tests.test_gcode_origin`.
 
+## Operation contexts and cancellation
+
+Preparation and related workflows expose nested operation contexts such as `PRINT -> BED MESH -> HEATING BED` to supported UIs. `interruptible` work stops at the next managed boundary, while `cancelable` contexts additionally own cleanup domains; homing, probing, and other atomic commands finish first. `non_interruptible` work offers only Continue or the immediate emergency stop `M112`.
+
+Forge-X routes controllable nozzle/bed waits—including loading, Cold Pull, and resume reheating—through `_WAIT_TEMPERATURE`; `M108` still interrupts an active managed wait. The wait has no `CONTEXT`, `STAGE`, or `ON_CANCEL` parameter. It derives a temporary heating/cooling state and restores the operation's previous state; cleanup belongs to the operation-context registry.
+
 ## Practical change checklist
 
 - Update `mod_params.json` when a supported setting changes; do not introduce an undocumented mutable key.

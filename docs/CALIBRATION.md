@@ -259,7 +259,7 @@ The value above is an example, not a universal recommendation.
 
 Print another first-layer test to verify the result.
 
-The Stock screen manages its own Z offset. For additional settings, including applying Z offset during nozzle cleaning, see [Z-Offset](/docs/PRINTING.md#z-offset).
+The Stock screen manages its own Z offset. For additional settings, see [Z-Offset](/docs/PRINTING.md#z-offset) and [Nozzle Cleaning](/docs/PRINTING.md#nozzle-cleaning).
 
 ## Extruder Calibration
 

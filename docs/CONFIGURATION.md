@@ -46,9 +46,9 @@ The mod supports a wide range of parameters to customize printer behavior. Below
 - **`klipper_rt`**: Runs Klipper with real-time scheduling (`SCHED_RR`, priority 5). Disabled by default. Can reduce CPU scheduling delays, but does not resolve memory-pressure stalls or guarantee responsiveness.
 
 - **`use_swap`**: Selects the swap backend.  
-  - `OFF`: Disables swap.  
-  - `MMC`: Uses a swap file on the internal eMMC. This remains the predictable option for memory-intensive or latency-sensitive Klipper operations.  
-  - `USB`: Uses a swap file on a connected USB storage device.  
+  - `OFF`: Disables swap. Not recommended for normal use: printing may work without swap while calibration, camera use, or recovery runs out of memory.  
+  - `MMC` (default): Uses a swap file on the internal eMMC. This remains the predictable option for memory-intensive or latency-sensitive Klipper operations.  
+  - `USB`: Uses a swap file on a connected USB storage device. See [USB preparation](MACROS.md#usb-and-firmware-updates) for the destructive `PREPARE_USB` workflow.  
   - `ZRAM`: Uses compressed RAM-backed swap with a 64 MB logical size by default and a 64MB low-priority eMMC overflow swap. It may help with rarely used, latency-insensitive secondary software. See the [ZRAM validation report](/.shell/boot/zram/README.md) for test results.  
 
 - **`zram_algo`**: Selects the compression algorithm used when `use_swap=ZRAM`. `zstd` provides the best compression ratio, while `lzo-rle` and `lzo` reduce compression CPU cost.  
@@ -83,7 +83,7 @@ The mod supports a wide range of parameters to customize printer behavior. Below
 
 - **`nozzle_contact_check`**: Cancels the print at start if the parked nozzle already presses on the bed. On by default; set to `0` to disable. See [Printing](PRINTING.md#nozzle-contact-check-before-printing).  
 
-- **`seal_nozzle_on_heat`**: Reduces oozing during the final nozzle heating. The nozzle probes the bed at its parked position, stays in contact during the final temperature wait.
+- **`seal_nozzle_on_heat`**: Reduces oozing during the final nozzle heating. The nozzle probes the bed and stays close to its surface during the final temperature wait. Disabled by default; see [Nozzle sealing](PRINTING.md#nozzle-sealing-during-heating) for coating-damage precautions.
 
 - **`bed_mesh_validation`**: Enables bed mesh validation protection if set to `1`.  
 
