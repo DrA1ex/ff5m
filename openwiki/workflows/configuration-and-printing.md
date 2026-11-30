@@ -76,7 +76,7 @@ All consume shared macro behavior. In non-stock modes, [`.shell/boot/boot.sh`](.
 5a. **Nozzle contact is checked right after parking.** `_START_PRINT` waits one second after the park move, then `_CHECK_NOZZLE_CONTACT` reads `weightValue` without taring and cancels the print through `_RAISE_WITH_PRINT_CANCEL` when the load reaches `weight_check_max`. The check is gated by `nozzle_contact_check` (default on) and is independent of `weight_check`. It deliberately does not tare: taring would accept a nozzle already pressing on the bed as zero. This catches a Z reference that is wrong after homing before any heating wait or first layer (see the 2026-09-28 bed-scratch review).
 6. **End-of-print flow stops/repositions and optionally schedules motor stop/reboot.** This behavior relies on mod parameters and delayed macros.
 
-The exact slicer configuration, upload route, and checksum post-processing requirements are maintained in [`docs/SLICING.md`](../../docs/SLICING.md). MD5 checking defaults on in metadata but requires the supplied slicer post-processing script; enabling it without that integration will not validate files as intended.
+The exact slicer configuration, upload route, and checksum post-processing requirements are maintained in [`docs/SLICING.md`](../../docs/SLICING.md). For plain G-code, print-time MD5 checking defaults on in metadata but requires the supplied slicer post-processing script. Supported OrcaSlicer 3MF files are verified during import and need no additional script.
 
 ## Calibration and safety
 

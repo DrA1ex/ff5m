@@ -87,7 +87,7 @@ Timelapse is off by default. Enable the Forge-X camera, then turn on `timelapse`
 SET_MOD PARAM=timelapse VALUE=1
 ```
 
-- **Interval:** choose **layers** (default, one photo per layer), **time**, or **progress** (default 0.5%, decimals allowed). Layer mode needs [OrcaSlicer setup](SLICING.md#timelapse); the other modes do not.
+- **Interval:** choose **layers** (default, one photo per layer), **time**, or **progress** (default 0.5%, decimals allowed). Layer mode needs [OrcaSlicer setup](SLICING.md#layer-tracking); the other modes do not.
 - **First photo:** taken at the end of `START_PRINT`, in any mode.
 - **Park for photos:** off by default. When enabled, the head moves aside for each photo.
 - **Final photo:** on by default. Adds a photo of the finished print with the head parked.

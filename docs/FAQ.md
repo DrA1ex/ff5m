@@ -467,7 +467,7 @@ Forge-X provides various macros for calibration and management, accessible via F
 For a complete list, see the [Macro Documentation](MACROS.md). Use the latest Forge-X release to make sure all macros are available in both Fluidd and Mainsail.
 
 ### What changes are needed to the G-code start and end commands when migrating from the old Klipper mod?
-For the Stock screen, update the G-code start commands as outlined in [Slicing Documentation](https://github.com/DrA1ex/ff5m/blob/main/docs/SLICING.md):
+For the Stock screen, update the G-code start commands as outlined in [Slicing Documentation](SLICING.md#for-stock-screen-legacy):
 ```gcode
 START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single]
 M190 S[bed_temperature_initial_layer_single]

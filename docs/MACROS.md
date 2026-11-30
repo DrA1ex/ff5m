@@ -592,7 +592,7 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
 
 ### Layer Pauses
 
-Available with Feather, Guppy, and Headless. They need the layer information from the slicer (see [Slicing → Timelapse](SLICING.md#timelapse)).
+Available with Feather, Guppy, and Headless. They need the layer information from the slicer (see [Slicing → Layer tracking](SLICING.md#layer-tracking)).
 
 - **SET_PAUSE_AT_LAYER**
   - **Description**: Pauses the print when the given layer is reached.

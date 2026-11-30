@@ -70,7 +70,7 @@ CHECK_MD5 DELETE=False
 
 Without `FILENAME`, it checks the current virtual-SD file. The expected checksum is the first line in the format `; MD5:<digest>`; the plugin hashes the rest of the file. A file with no MD5 header is allowed with a warning. On a mismatch, the default behavior deletes the G-code and same-basename `.bmp`, cancels the current print, and raises an error. `DELETE=False` is useful for diagnosis when preserving the invalid file is intentional.
 
-The shared `START_PRINT` flow invokes `CHECK_MD5` before preparation when the `check_md5` parameter is enabled (default enabled) and preparation has not already completed. It is effective only for G-code whose checksum was added by the slicer post-processing helper. Configure `addMD5.sh` or `addMD5.bat` as documented in [`docs/SLICING.md`](../../docs/SLICING.md#md5-checksum-validation); see [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md) for the setting.
+The shared `START_PRINT` flow invokes `CHECK_MD5` before preparation when the `check_md5` parameter is enabled (default enabled) and preparation has not already completed. For plain G-code, it is effective only when a checksum was added by the slicer post-processing helper. Supported OrcaSlicer 3MF files are verified during import and do not require this integration. For plain G-code, configure `addMD5.sh` or `addMD5.bat` as documented in [`docs/SLICING.md`](../../docs/SLICING.md#md5-checksum-validation); see [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md) for the setting.
 
 ## `tone_player`: PWM sound
 

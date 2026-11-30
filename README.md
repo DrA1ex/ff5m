@@ -45,7 +45,7 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 3. Complete the [Setup Wizard](/docs/FEATHER.md#initial-setup) and apply the recommended settings.
 4. Update slicer [Start and End G-code](/docs/SLICING.md#for-feather-guppy-or-headless).
 5. Configure slicer [Host Type](/docs/SLICING.md#configuring-moonraker--klipper-connection).
-6. Enable **Use 3MF instead of G-code** in OrcaSlicer 2.4.0+ (includes MD5), or configure [MD5 validation](/docs/SLICING.md#enabling-md5-checksum-validation) for plain G-code.
+6. Enable [**Use 3MF instead of G-code**](/docs/SLICING.md#3mf-support-recommended) in OrcaSlicer 2.4.0+ (includes MD5), or configure [MD5 validation](/docs/SLICING.md#enabling-md5-checksum-validation) for plain G-code.
 7. **Mandatory:** Read [how bed meshing works](/docs/CALIBRATION.md#before-you-start).
 8. **Mandatory:** Complete [bed leveling](/docs/CALIBRATION.md#bed-leveling-screws) and save a new [bed mesh](/docs/CALIBRATION.md#bed-mesh-calibration) before printing.
 9. Complete the wizard's Safe Z and Input Shaper calibrations and check the Z offset. All other [calibrations](/docs/CALIBRATION.md) are recommended.
@@ -95,7 +95,7 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 - **[Klipper fixes and backports](/docs/KLIPPER.md)** (E0017, E0011, `Timer too close`).
 - **[Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md)**.
 - [Bed collision protection](/docs/PRINTING.md#bed-collision-protection) and [mesh validation](/docs/PRINTING.md#bed-mesh-validation).
-- [3MF support](/docs/SLICING.md#configuring-moonraker--klipper-connection) and [MD5 validation](/docs/SLICING.md#md5-checksum-validation).
+- [3MF support](/docs/SLICING.md#3mf-support-recommended) and [MD5 validation](/docs/SLICING.md#md5-checksum-validation).
 - [Automatic fallback and recovery tools](/docs/RECOVERY.md), plus [dual boot](/docs/DUAL_BOOT.md).
 - [Configuration backup and restore](/docs/CONFIGURATION.md#backup-management).
 
