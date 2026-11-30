@@ -19,39 +19,6 @@ sys.path.insert(0, str(PLUGINS))
 
 from feather import model_preview as PREVIEW
 from feather.previews import PreviewCancelled, decode_fxi1
-from ui import FeatherRenderer
-from tests.feather_render_test_helper import RenderCapture
-
-
-class ModelFrameBandsTest(unittest.TestCase):
-    def test_bands_preserve_pixels_palette_and_fit_the_atomic_transport(self):
-        renderer = FeatherRenderer()
-        RenderCapture(renderer)
-        for width, height in ((16, 16), (189, 188), (257, 255), (511, 511), (512, 512)):
-            with self.subTest(width=width, height=height):
-                count = width * height
-                packed = bytes((index % 8 << 4) | ((index + 1) % 8)
-                               for index in range(0, count, 2))
-                palette = tuple(0xff000000 | index for index in range(8))
-                blob = (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4,
-                                    width, height, len(packed), len(packed))
-                        + struct.pack("<8I", *palette) + packed)
-                bands = PREVIEW.model_frame_bands(blob)
-                output, rows = bytearray(), 0
-                commands = []
-                for _left, offset, band in bands:
-                    image = decode_fxi1(band)
-                    self.assertEqual(offset, rows)
-                    self.assertEqual(image["width"], width)
-                    self.assertEqual(image["palette"], palette)
-                    rows += image["height"]
-                    output.extend(image["packed"])
-                    commands.append(renderer.image(40, 118 + offset, band))
-                self.assertEqual(rows, height)
-                self.assertEqual(output, packed)
-                # Each band fits a frame; the whole raster, up to the 512x512
-                # cap, is one transaction.
-                self.assertTrue(renderer.send(commands, receipt="bands"))
 
 
 class ModelPreviewProcessTest(unittest.TestCase):

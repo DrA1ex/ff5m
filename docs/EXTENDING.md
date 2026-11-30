@@ -30,7 +30,7 @@ Files in `mod_data` are kept when you update Forge-X. Make a copy with `TAR_BACK
 
 ## Add or override settings and macros (`user.cfg`)
 
-`user.cfg` is loaded **last**, after the Forge-X configuration and after the optional `tune_config` settings. Klipper merges sections that appear more than once:
+`user.cfg` is loaded after the Forge-X configuration and the optional `tune_config` settings. Forge-X adds a generated `plugins.cfg` include at the end of `user.cfg`, so user plugin package configuration can override settings defined earlier in that file. Klipper merges sections that appear more than once:
 
 - an option you write in `user.cfg` replaces the earlier value of the same option;
 - options you do not write keep their original values;

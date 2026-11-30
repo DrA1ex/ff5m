@@ -207,13 +207,11 @@ frame completes, before frame export or rendering. If axes are unhomed, the
 parking move is skipped. A relative Z lift at or above the safe ceiling does
 not reverse direction or move the bed.
 
-The common start macro sets the per-print `TIMELAPSE_PRINT` override from the
-`START_PRINT` parameter (enabled by default), starts the time/progress poller
-after print preparation, requests an initial frame at the end of `START_PRINT`
-in every mode, and cancels the poller on stop. `START_PRINT TIMELAPSE=0`
-skips that frame and the rest of the print; disabling with
-`TIMELAPSE_PRINT ENABLE=0` after `START_PRINT` skips
-only later frames. Time intervals are measured from the initial frame's
+The common start macro initializes timelapse capture, starts the time/progress
+poller after print preparation, requests an initial frame at the end of
+`START_PRINT` when capture is enabled, and cancels the poller on stop.
+Disabling capture with `TIMELAPSE_PRINT ENABLE=0` after `START_PRINT` skips
+later frames. Time intervals are measured from the initial frame's
 scheduled start. The `SET_PRINT_STATS_INFO` wrappers in stock.cfg and
 client.cfg forward layer updates only when layer timelapse is enabled; stock
 does not include client.cfg. The layer capture macro ignores the first-layer
@@ -280,7 +278,7 @@ is absent and rendering starts immediately. [`S99root`](../.shell/S99root) binds
 x264, loader and library directories into separate paths in the Moonraker
 chroot. The wrapper invokes the stock ARM loader with an explicit library path;
 the chroot's own libraries remain unchanged. The bind mounts are prepared on
-every Forge-X start, independent of the timelapse parameter.
+every Forge-X start, even when timelapse capture is disabled.
 
 Optional frame ZIP export is disabled by default. A manual export starts only
 when printing has stopped and sufficient disk space remains; ZIP writing runs

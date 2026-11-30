@@ -15,9 +15,9 @@ git subtree pull --prefix .py/klipper/plugins/ui <feather-ui-designer-repository
 ```
 
 Product pages/controllers belong in `.py/klipper/plugins/ff5m_ui`, not in the
-framework subtree. The Typer transport is framework-owned in `ui/renderer.py`
-and `ui/render_worker.py`; after a subtree update, explicitly preserve or
-reconcile the matching renderer-worker implementation.
+framework subtree. The Typer transport is framework-owned in `ui/renderer.py` and the native
+`FrameLoop` exposed through `ui/engine.py`. Keep the Python framework, native
+engine and Typer runtime compatible when updating the framework subtree.
 
 ## Typer command reference
 
@@ -25,7 +25,8 @@ reconcile the matching renderer-worker implementation.
 commands are `text`, `fill`, `stroke`, `line`, `clear`, `flush`, and `batch`.
 Use `--list-fonts` to inspect installed fonts and `--font-manifest` to emit the
 machine-readable metrics used by Feather. `--double-buffered` requires an
-explicit `flush`.
+explicit `flush`. See the [Typer command documentation](../../docs/TYPER.md) for
+CLI options, FIFO examples, touch events, render receipts, and binary commands.
 
 `text` accepts a position, string, color, font, scale and alignment; it also
 supports width/height limits, wrapping and ellipsis truncation. The shape
@@ -38,9 +39,9 @@ line widths. Exact syntax is intentionally supplied by the deployed binary:
 ```
 
 `batch` accepts repeated `--batch <command> ...` entries or reads frames from a
-named `--pipe`. End each pipe frame with `--end`; only one owner may write the
-pipe. In double-buffered mode the renderer uses the non-visible framebuffer
-page where possible and falls back safely to a heap buffer.
+named `--pipe`. End each pipe frame with `--end`; the process remains resident.
+Only one owner may write the pipe. In double-buffered mode Typer uses the
+non-visible framebuffer page where possible and falls back to a heap buffer.
 
 Interactive mode uses `--touch-device /dev/input/fgx_touch` and
 `--event-pipe /tmp/feather-events`. A `hitbox` maps a rectangle to an opaque,
@@ -234,10 +235,9 @@ A switch to `display=FEATHER` reaches the same state through `zdisplay.sh feathe
 
 ## Klippy and Typer lifecycle
 
-When Klipper constructs `[feather_screen]`, it builds the frontend first and
-defers `TyperRenderWorker` startup to a reactor callback. The daemon worker then
-executes Typer as a Klippy child; the reactor never launches or waits for the
-process:
+When Klipper constructs `[feather_screen]`, it builds the frontend first.
+The renderer starts after the reactor can accept callbacks. Its native `FrameLoop`
+launches Typer as a Klippy child on its own thread:
 
 ```sh
 /root/printer_data/bin/typer \
@@ -265,32 +265,30 @@ renderer teardown — it copies the currently visible frame into the boot page
 writers such as the boot `logged` renderer and raw `/dev/fb0` writes always
 stay visible after Typer exits.
 
-The worker hands the event FIFO to Klipper's reactor through
-`register_async_callback`; touch remains a direct reactor FD for low-latency
-emergency and joystick input. Before `klippy:ready`, a short reactor timer
+The renderer registers the native frame-loop event descriptor with Klipper's
+reactor. Touch actions and renderer notifications are dispatched there. Before `klippy:ready`, a short reactor timer
 publishes a modal startup panel and keyed pulse frames without allowing printer
 actions.
 
 At `klippy:ready`, `FeatherScreen._init()` resolves Klipper objects (toolhead,
 heaters, virtual SD, print statistics, pause state, display status, optional
 resurrection, and others), stops the startup animation, creates the normal
-timers, and publishes an initial recovery or home page. If Typer exits or its
-draw FIFO stalls, the worker performs TERM/KILL, bounded backoff, FIFO handoff,
-restart, and requests a current-surface redraw through the thread-safe reactor
-callback. The periodic UI timer does not own renderer recovery.
+timers, and publishes an initial recovery or home page. Typer lifecycle and transport recovery belong to the native frame loop. The
+renderer handles restart notifications and requests a current-surface redraw.
+The periodic UI timer does not own renderer recovery.
 
 Pipe-mode Typer configures Linux `PR_SET_PDEATHSIG=SIGTERM`, so it exits if the
 Klippy process actually dies. A Klippy shutdown or disconnect event does not
 necessarily end that process, so Feather stops operational producers, submits
 one final critical error batch, freezes the frontend, and deliberately leaves
-the worker alive to deliver that screen and recovery hitbox. Process waiting
-and the two-second TERM/KILL escalation occur only in the worker.
+the renderer active to deliver that screen and recovery hitbox. Native transport
+and process lifecycle work remain outside the printer-action path.
 
 ## Runtime files and devices
 
 | Path | Creator / type | Purpose and lifetime |
 |---|---|---|
-| `/dev/fb0` | kernel framebuffer | Typer's render target. `--double-buffered` uses the second framebuffer page as scratch storage when possible, otherwise a heap buffer; `flush` copies a dirty rectangle and does not page-flip. |
+| `/dev/fb0` | kernel framebuffer | Typer's render target. Double buffering uses a hidden framebuffer page where possible, otherwise a heap buffer. Publication can page-flip or copy changed pixels; automatic deferred publication follows VSync when supported, with synchronous fallback. |
 | `/dev/input/fgx_touch` | `S35tslib` symlink | Calibrated 800×480 touch device. Removed by `S35tslib stop`. |
 | `/dev/input/guppy` | `S35tslib` compatibility symlink | Alias of `/dev/input/fgx_touch` for Guppy. Removed by `S35tslib stop`. |
 | `/run/ts_uinput.pid` | `S35tslib` | PID file for the support process, not for Feather or Typer. |
@@ -325,12 +323,10 @@ Formatting, swap initialization, and browser attach share the atomic `/tmp/forge
 
 ## FIFO protocol and concurrency
 
-Before a start, `TyperRenderWorker` terminates any owned or orphaned `typer` and
-waits for exit off-reactor. On restart it first posts an unregister request for
-the old event FD and waits for reactor acknowledgement; only then does it close
-the descriptor, unlink both FIFO paths, recreate them with mode `0666`, spawn
-Typer, and hand the new event FD back to the reactor. This prevents the Python
-and C++ sides opening different FIFO inodes and prevents a stale registered FD.
+The native `FrameLoop` owns the draw/event transport and Typer lifecycle.
+The Python renderer registers the frame-loop event descriptor with Klipper's
+reactor; events and restart notifications are dispatched there. The reactor
+owns printer actions, not the native drawing thread.
 
 Each draw frame is a newline-delimited batch protocol ending in `--end`, for example:
 
@@ -342,11 +338,15 @@ Each draw frame is a newline-delimited batch protocol ending in `--end`, for exa
 --end
 ```
 
-Typer buffers data through `--end`, tokenizes it as an argument protocol rather than a shell command, and processes its `--batch` operations in sequence. `flush` makes accumulated changes visible.
+Typer buffers data through `--end`, tokenizes it as an argument protocol rather than a shell command, and processes its `--batch` operations in sequence. `--end` terminates the batch, not the resident process. `flush` publishes accumulated changes, possibly deferred until VSync. Binary records use a `--binary <payload_size> <command>` header followed by exactly that many raw bytes. Optional `flush --receipt <token>` results are returned on the event FIFO; see [Render Receipts](../../docs/TYPER.md#render-receipts).
 
 `FeatherRenderer.send()` converts commands to an immutable batch and performs
-only a non-blocking publication to a queue capped at 16 batches and a
-conservative 64 KiB weight per batch. Binary payloads remain immutable and are
+only a non-blocking publication to the frame loop. The renderer bounds each
+batch to 256 KiB (`MAX_BATCH_BYTES`) to accommodate a full-screen image and
+surrounding UI commands. Logical transport frames are bounded to 8 KiB
+(`MAX_ATOMIC_DRAW`); despite the historical name, this is not a Linux FIFO
+atomic-write guarantee and can exceed `PIPE_BUF`. Correctness depends on a sole
+writer completing partial writes. Binary payloads remain immutable and are
 measured without assembling or copying their transport frames on the caller.
 Complete surfaces supersede older generations, keyed animation is latest-wins,
 and critical restart/error/shutdown batches evict untouched ordinary work.
@@ -587,7 +587,7 @@ Frame transport and per-frame camera controls are unchanged.
 | `feather/screen/controls.py` | Move, heat, filament, live Z adjustment, screws, and mesh workflows | Network child processes and renderer lifecycle |
 | `feather/features/ui_test.py`, `feather_ui_test/` | Lazy command facade plus one-run lifecycle, page/action sequencing, reversible printer/context fixtures, exact operation-context traces, framebuffer artifact worker, stale-run cleanup, and bounded `/data` retention | Normal Feather startup, Headless, persistent calibration saves, or renderer ownership |
 | `feather/calibration/z.py` | Idle Z-calibration state, formula, zone aggregation, pressure hysteresis, pages, motion, and exact mesh/runtime restoration | Live-print Z adjustment or unrestricted G-code |
-| `feather_ui.py` | Layout primitives, frame construction, FIFO and Typer child lifecycle, generation-tagged hitboxes | Klipper state decisions and printer commands |
+| `ui/renderer.py`, `ui/engine.py`, `ui/layout.py` | Shared rendering, native FrameLoop transport, layout, and generation-tagged input | Klipper state decisions and printer commands |
 | `feather/control/joystick.py` | Touch normalization, ramps/braking, bounded motion queue planning | Rendering or direct touch-fd I/O |
 | `feather/settings/mod.py` | Mod-settings editor helpers | Persistence side effects |
 | `typer` | Framebuffer, batch parsing, hitboxes, touch-to-event transport | Klipper, Moonraker, G-code, or printer policy |
@@ -758,7 +758,7 @@ The update cycle remains at 1 Hz and the preview loader at 12.5 Hz.
 
 Primary implementation references in this repository:
 [`feather_screen.py`](../../.py/klipper/plugins/feather_screen.py),
-[`feather_ui.py`](../../.py/klipper/plugins/feather_ui.py), the published
+[`ui/renderer.py`](../../.py/klipper/plugins/ui/renderer.py), [`ui/engine.py`](../../.py/klipper/plugins/ui/engine.py), the published
 [`typer`](../../.bin/exec/typer) runtime, and
 [`S35tslib`](../../.root/S35tslib). Native source development is maintained
 separately from the public runtime repository.

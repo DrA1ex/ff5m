@@ -79,14 +79,7 @@ Keep an explanation close to the changed behavior in the file or commit. The wik
 
 ## Patch provenance and verification
 
-[`docs/klipper-ad5m-manifest.json`](../../docs/klipper-ad5m-manifest.json) pins
-the replacement sources to `d7da8a94eb9f4d464c5e98863d36f2387e8af4eb` in the
-[DrA1ex/klipper-ad5m](https://github.com/DrA1ex/klipper-ad5m) history. All 26 shipped
-Python replacements match that snapshot byte for byte. The template-cache
-snapshot is prepared locally; publish its corresponding history commit together
-with this overlay update before release. The manifest also
-records the SHA-256 of the rebuilt `c_helper.so`; the fork stores its C sources,
-not the prebuilt binary.
+[`docs/klipper-ad5m-manifest.json`](../../docs/klipper-ad5m-manifest.json) records the exact source revision and SHA-256 checksums of the shipped replacements in the [DrA1ex/klipper-ad5m](https://github.com/DrA1ex/klipper-ad5m) history. It also records the SHA-256 of the rebuilt `c_helper.so`; the fork stores its C sources, not the prebuilt binary.
 
 The `extras/gcode_macro.py` replacement persists compiled Jinja templates using
 Jinja's filesystem bytecode cache. Its source checksum detects changed macros
@@ -96,7 +89,7 @@ status and action callbacks are evaluated on every invocation. `RESTART` reloads
 changed configuration using the existing interpreter; a hard process restart is
 required after deploying changed Python implementation files. Missing, truncated
 or unwritable cache data falls back to normal compilation. Cache files under the
-configuration directory's `.cache/gcode_macro/` are disposable derivative data.
+host cache directory `/root/.forge-x/cache/gcode_macro` are disposable derivative data.
 Compare this copied module with the supported stock Klipper version when updating
 Klipper, and rerun `tests/test_gcode_template_cache.py` on the supported runtime.
 
@@ -127,14 +120,11 @@ fallbacks apply only to sessions marked as UART (`serial_fd_type == b'u'`),
 and each fallback is logged. CAN frequency selection remains unchanged.
 These changes are unconditional host fixes, independent of `tune_klipper`.
 
-The snapshot is on `opt/lazy-multiprocessing-imports`, two commits after
-`main` at `4375de3`. Both are shipped:
-
-- [`219e99c`](https://github.com/DrA1ex/klipper-ad5m/commit/219e99c435d80e1fe0733349fc350d944ef49f3a)
-  moves the `adxl345.py` multiprocessing import into accelerometer CSV export.
-- [`6ea380d`](https://github.com/DrA1ex/klipper-ad5m/commit/6ea380d0e082a7ad6cae1bb97c0a5b540d340e2f)
-  moves the `shaper_calibrate.py` import into background calculation, after
-  the direct-call path for offline tools.
+The deferred-import changes are published together on main in
+[`15957dd`](https://github.com/DrA1ex/klipper-ad5m/commit/15957dd34a675daa93630afd2dd2dc85d76108a0).
+They move the `adxl345.py` multiprocessing import into accelerometer CSV
+export and the `shaper_calibrate.py` import into background calculation,
+after the direct-call path for offline tools.
 
 The fork measured about 706 KiB additional PSS for importing multiprocessing
 alone on ARMv7/Python 3.7 (ten-run mean). This is import overhead, not a measured
@@ -145,12 +135,12 @@ calculation results, errors, and CSV formatting are unchanged.
 offline calls, CSV export, and a real forked calculation with a result larger
 than the pipe buffer and a child error.
 
-The host patch inventory was compared against the fork's stock commit across
-`main` and the deferred-import branch. The startup GC and immutable-config
-changes from `experimental-gc` are already included through `1c21f43`; its
-older tree must not replace the newer host fixes. `garbage_collection.py` is
-shipped separately as a plugin. The MCU sources on `mcu-v0.11` are a separate
-firmware development branch, not a host overlay update.
+The host patch inventory is verified against the exact manifest revision in
+[klipper-ad5m/main](https://github.com/DrA1ex/klipper-ad5m/tree/main). The startup
+GC and immutable-config changes are published together in
+[`1c21f43`](https://github.com/DrA1ex/klipper-ad5m/commit/1c21f43b9938345b70efcbb66f6ec4b27eee3f23).
+`garbage_collection.py` is shipped separately as a plugin. The MCU sources on
+`mcu-v0.11` are a separate firmware development branch, not a host overlay update.
 
 Adaptive Pressure Advance is already published in
 [`4f41d5d`](https://github.com/DrA1ex/klipper-ad5m/commit/4f41d5df9c9fc6b4105b61633224d8f4dae95ff3),

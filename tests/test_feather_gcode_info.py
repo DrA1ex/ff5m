@@ -9,7 +9,7 @@ import tempfile
 import threading
 import unittest
 
-from tests.test_feather_model_preview import PLUGINS
+from tests.feather_file_test_helper import PLUGINS
 from feather.gcode_info import read_gcode_info
 from feather.previews import PreviewCancelled
 

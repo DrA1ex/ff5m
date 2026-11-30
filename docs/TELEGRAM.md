@@ -1,145 +1,203 @@
 # Telegram Bot Setup
 
-The Telegram bot lets you control the printer remotely and create timelapse videos. If you only need timelapses, use Forge-X's built-in [`timelapse` setting](CAMERA.md#timelapse).
+The [Moonraker Telegram Bot](https://github.com/nlef/moonraker-telegram-bot) provides remote printer control, print notifications, camera access, and timelapse videos.
 
-The Flashforge AD5M (Pro) mod has limited hardware resources, making it impractical to run the bot directly on the printer. Instead, run it on an external server. It can connect over the local network or through an SSH tunnel.
+Due to the limited hardware resources of the AD5M, the bot should run on an external server rather than on the printer. It can connect directly over the local network or through a reverse SSH tunnel.
+
+If you only need timelapse videos, use Forge-X's [built-in timelapse feature](CAMERA.md#timelapse) instead.
 
 ## Bot Registration
-To register your Telegram bot:
 
-1. Visit [BotFather](https://t.me/BotFather) on Telegram.
-2. Use the `/newbot` command to create a new bot.
-3. Choose a name for your bot.
-4. Set a username ending with _bot (e.g., ff5m_super_bot).
-5. Receive a bot token (a long string) and save it for later use.
+1. Open [BotFather](https://t.me/BotFather) in Telegram and run `/newbot`.
+2. Choose a name and a username ending in `bot` (e.g. `ff5m_super_bot`).
+3. Save the generated bot token. Keep it private.
 
-## SSH-tunnel setup
+<a id="host-configuration"></a>
 
-### Local Network Setup
+## Server setup
 
-If the printer and server are on the same network, SSH is not required. Instead, configure the bot using the telegram.conf file.
-You can download this file from the printer or from the repository: [telegram.conf](/telegram/telegram.conf).
+### Automatic Setup
 
-### Remote Host Setup
+The installation script supports Ubuntu and Debian. It installs Docker, creates a dedicated user, and guides you through the bot configuration.
 
-The mod automatically generates SSH keys for passwordless authentication. These keys are located at: **Configuration -> mod_data -> ssh.pub.txt**.  
-This is a public key, you need to add its contents to the `~/.ssh/authorized_keys file` on your server.
+> [!IMPORTANT]
+> The script upgrades system packages and may replace existing Docker packages. Review the [installation script](/telegram/telegram.sh) before running it on a server with existing workloads.
 
-#### Printer configuration
-
-To configure the printer for SSH access, edit the configuration file located in Fluidd under: **Configuration -> mod_data -> ssh.conf**
-
-```cfg
-# Remote SSH server
-SSH_SERVER=your_server_host
-
-# SSH server port (default is 22)
-SSH_PORT=22
-
-# Username for authorization
-SSH_USER=user
-
-# Video streaming port on the remote server (default is 8080)
-VIDEO_PORT=8080
-
-# Moonraker port on the remote server (default is 7125)
-MOON_PORT=7125
-
-# Command to run on the remote server when the tunnel is established (e.g., docker restart <container_id>)
-REMOTE_RUN=""
-```
-
-## Host configuration
-
-#### Automatic Setup
-
-Note that the installation script is written for Ubuntu/Debian and won't work with non-Debian distributions.
+Run the following commands on the server:
 
 ```bash
 sudo su
-apt update && apt install wget -y  # Ensure wget is installed
+apt update && apt install wget -y
 bash <(wget --cache=off -q -O - https://raw.githubusercontent.com/DrA1ex/ff5m/refs/heads/main/telegram/telegram.sh)
 ```
 
-**For remote network**: After running the script, you will need to manually add the SSH public key to the server.
+Follow the on-screen instructions. Once finished, configure the connection to your printer as described below.
 
-#### Manual setup
+### Manual setup
 
-##### 1. Install Requirements
-Install Docker by following the [official documentation](https://docs.docker.com/engine/install/ubuntu/#install-using-the-repository).
+Run the setup commands on the server with the necessary permissions (use a root shell if required).
 
-##### 2. Create Directory for Bot
+1. <a id="1-install-requirements"></a> Install Docker and Docker Compose using the [official documentation](https://docs.docker.com/engine/install/ubuntu/#install-using-the-repository).
+
+2. <a id="2-create-directory-for-bot"></a><a id="3-create-required-additional-directories"></a> Create the bot directory:
+
+   ```bash
+   mkdir -p /opt/telegram-moonraker-bot
+   cd /opt/telegram-moonraker-bot
+
+   mkdir -p config log timelapse_finished timelapse
+   chmod 777 config log timelapse_finished timelapse
+   ```
+
+3. <a id="4-download-docker-composeyml"></a><a id="5-download-telegramconf"></a> Download the configuration files:
+
+   ```bash
+   wget --cache=off -q -O docker-compose.yml https://raw.githubusercontent.com/DrA1ex/ff5m/refs/heads/main/telegram/docker-compose.yml
+
+   wget --cache=off -q -O config/telegram.conf https://raw.githubusercontent.com/DrA1ex/ff5m/refs/heads/main/telegram/telegram.conf
+   ```
+
+4. Review `docker-compose.yml`, set your timezone, and configure `telegram.conf` with your bot token and printer connection settings as described below.
+
+5. <a id="6-set-up-container-and-run"></a> Start the bot:
+
+   ```bash
+   docker compose up -d
+   ```
+
+6. Open the bot in Telegram. It will report an unauthorized access attempt containing your chat ID. Enter this ID in `telegram.conf` and restart the bot:
+
+   ```bash
+   docker compose restart
+   ```
+
+<a id="ssh-tunnel-setup"></a>
+
+## Connecting the server to the printer
+
+<a id="local-network-setup"></a>
+
+### Local network
+
+If the printer and server are on the same local network, no SSH tunnel is required.
+
+Set the printer's IP address in [telegram.conf](/telegram/telegram.conf):
+
+```ini
+[bot]
+server: PRINTER_IP:7125
+
+[camera]
+host: http://PRINTER_IP:8080/?action=stream
+host_snapshot: http://PRINTER_IP:8080/?action=snapshot
+```
+
+Replace `PRINTER_IP` with the actual printer address and restart the bot.
+
+Use this configuration only on a trusted network. Do not expose Moonraker or the camera directly to the Internet.
+
+<a id="remote-host-setup"></a>
+
+### Remote server through SSH tunnel
+
+Forge-X can establish a reverse SSH tunnel from the printer to a remote server, forwarding Moonraker and camera connections.
+
+#### Server configuration
+
+Forge-X automatically generates an SSH key pair. The printer's public key is available in Fluidd or Mainsail:
+
+**Configuration → mod_data → ssh.pub.txt**
+
+<a id="7-create-a-new-user"></a>
+
+If you used the automatic installer, the `ff5m` user already exists. Otherwise, create it on the server:
+
 ```bash
-mkdir -p /opt/telegram-moonraker-bot
-cd /opt/telegram-moonraker-bot
+sudo useradd -m -s /bin/bash -G docker ff5m
 ```
 
-##### 3. Create Required Additional Directories
+<a id="8-switch-to-the-new-user"></a>
+<a id="9-configure-ssh-access"></a>
+
+Switch to this user and configure SSH access:
+
 ```bash
-mkdir config log timelapse_finished timelapse
-chmod 777 config log timelapse_finished timelapse
+sudo -iu ff5m
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+cat >> ~/.ssh/authorized_keys
 ```
 
-##### 4. Download `docker-compose.yml`
+Paste the contents of `ssh.pub.txt`, press `Ctrl+D`, and set the file permissions:
+
 ```bash
-wget --cache=off -q -O docker-compose.yml https://raw.githubusercontent.com/dra1ex/ff5m/refs/heads/main/telegram/docker-compose.yml
+chmod 600 ~/.ssh/authorized_keys
 ```
-- **Note:** Review `docker-compose.yml` and apply any necessary changes.
 
-##### 5. Download `telegram.conf`
+#### Printer configuration
+
+Open **Configuration → mod_data → ssh.conf** in Fluidd or Mainsail.
+
 ```bash
-wget --cache=off -q -O config/telegram.conf https://github.com/dra1ex/ff5m/raw/refs/heads/main/telegram/telegram.conf
+# Remote SSH server
+SSH_SERVER=your_server_host
+
+# SSH server port
+SSH_PORT=22
+
+# Server username
+SSH_USER=ff5m
+
+# Camera port on the remote server
+VIDEO_PORT=8080
+
+# Moonraker port on the remote server
+MOON_PORT=7125
+
+# Optional command to run when the tunnel is established
+REMOTE_RUN=""
 ```
-- **Note:** Review `telegram.conf` and apply any necessary changes.
 
-##### 6. Set Up Container and Run
-```bash
-docker compose up -d
-```
+<a id="printer-configuration-1"></a>
+<a id="enable-the-ssh-tunnel-remote-server-only"></a>
 
-##### 7. Create a New User
-```bash
-useradd ff5m
-usermod -a -G docker ff5m
-```
+Enable the SSH tunnel from the Klipper console:
 
-##### 8. Switch to the New User
-```bash
-su - ff5m
-```
-
-##### 9. Configure SSH Access
-- Create the `.ssh` directory:
-  ```bash
-  mkdir .ssh
-  ```
-
-- Add your SSH public key to `authorized_keys`:
-  ```bash
-  cat > .ssh/authorized_keys
-  ```
-
-  (Paste the contents of your public key file and press `Ctrl + D` to save.)
-
-## Printer configuration
-
-To enable SSH tunneling, modify the mod parameter:
-
-```
+```gcode
 SET_MOD PARAM="zssh" VALUE=1
 ```
 
-The mod will automatically manage the SSH tunnel and restart it if needed. It is recommended to set the `REMOTE_RUN` parameter in `ssh.conf` to restart the bot container when the SSH tunnel is established.
+Forge-X automatically maintains the connection and restarts the tunnel if it disconnects.
 
-For example:
+#### Bot configuration
+
+Configure the bot to use the forwarded ports in `telegram.conf`:
+
+```ini
+[bot]
+server: 127.0.0.1:7125
+
+[camera]
+host: http://127.0.0.1:8080/?action=stream
+host_snapshot: http://127.0.0.1:8080/?action=snapshot
 ```
+
+If you changed `MOON_PORT` or `VIDEO_PORT`, use the corresponding values here.
+
+Keep the forwarded ports accessible only from the remote server itself.
+
+#### Automatic bot restart (optional)
+
+You can restart the bot automatically whenever the SSH tunnel is established by setting `REMOTE_RUN` in `ssh.conf`:
+
+```bash
 REMOTE_RUN="docker restart <container_id>"
 ```
 
-You can obtain the container ID by running `docker ps` on the server.
+Use `docker ps` on the server to find the container ID or name.
+
+<a id="telegram-bot-confuguration"></a>
 
 ## Telegram bot configuration
 
-For additional configuration options and advanced settings for the Telegram bot, refer to the official moonraker-telegram-bot [GitHub repository](https://github.com/nlef/moonraker-telegram-bot)
-
-This repository provides detailed documentation on configuring the bot, including custom commands, notifications, and timelapse settings.
+See the [Moonraker Telegram Bot documentation](https://github.com/nlef/moonraker-telegram-bot) for notification settings, custom commands, camera options, timelapse recording, and other features.

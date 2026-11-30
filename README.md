@@ -12,127 +12,119 @@
   </picture>
 </p>
 
-# Forge-X: Firmware Mod for Flashforge Adventurer 5M / 5M Pro
+# Firmware Mod for Flashforge Adventurer 5M (Pro)
 
-**Forge-X** is a free, _unofficial_ firmware mod for the **Flashforge Adventurer 5M and 5M Pro** (AD5M) 3D printers. It adds an adapted **Klipper** with **Moonraker**, **Fluidd**, and **Mainsail** on top of the stock firmware, together with a lightweight touchscreen (**Feather**), calibration tools, print-safety features, Power Loss Recovery, and recovery tools. The mod can be fully removed.
+**Forge-X** is a free, _unofficial_ firmware mod for the **Flashforge Adventurer 5M and 5M Pro** (AD5M). It adds an adapted **Klipper**, **Moonraker**, **Fluidd**, **Mainsail**, and a lightweight **Feather** touchscreen on top of the stock firmware.
+
+The mod includes advanced calibration, print safety, Power Loss Recovery, and recovery tools, and can be fully uninstalled.
+
+**Stock firmware compatibility:** 2.6.5–5.2.0 (latest tested). No stock firmware update or downgrade is required within this range. See [Compatibility](/docs/COMPATIBILITY.md).
 
 > [!CAUTION]
-> *If you install this mod on your AD5M (Pro), you risk voiding your warranty or damaging your printer.*
+> *Installing this mod may void your warranty or damage your printer.*
 > *After installation or uninstallation, check all printer parameters and perform a full recalibration. Skipping this step may damage your printer.*
 > *Proceed at your own risk!*
 
 ## Before you install
 
-The printer runs vendor firmware on a Linux kernel. It is **not** a general-purpose computer and not Ubuntu, Debian, or any other desktop or server distribution.
+The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux distribution like Ubuntu or Debian.
 
-**Read the documentation** before changing anything. A mistake can leave the printer unable to boot. It can be restored, but in rare cases that **requires additional hardware** or soldering.
+**Read the documentation** before changing anything. A mistake can leave the printer unable to boot; in rare cases, recovery requires additional hardware or soldering.
 
-- Do not flash another mod's firmware over Forge-X (or Forge-X over another mod) unless you clearly understand what you are doing.
-- Do not delete installation, uninstallation, or recovery logs. They can help you restore the printer.
+- Do not flash another mod over Forge-X (or Forge-X over another mod).
+- Do not install additional software unless you fully understand what you are doing.
+- Keep installation, uninstallation, and recovery logs.
 
-## Quick facts
-
-- **Printers**: Flashforge Adventurer 5M and Adventurer 5M Pro.
-- **Stock firmware**: every version from 2.6.5 up to 5.1.7 (the newest checked). The version does not matter unless you use the Stock screen; see [Compatibility](/docs/COMPATIBILITY.md).
-- **What it is**: a reversible mod on top of the stock firmware, not a replacement of the whole system.
-- **Klipper**: the FlashForge host Klipper (0.11 generation) with [fixes and backports from newer upstream Klipper](/docs/KLIPPER.md). The stock MCU firmware is not reflashed.
-- **Web interfaces**: Fluidd (`http://<printer_ip>/fluidd/`), Mainsail (`http://<printer_ip>/mainsail/`), and the Moonraker API on port `7125`. SSH: `root` / `root`.
-- **Local screen**: Feather (default), Stock, Guppy Screen, or Headless. [HelixScreen](/docs/SCREEN.md) is available as an external option.
-- **Recovery**: if the mod fails to start, the next boot starts the stock firmware; plus a recovery menu, uninstaller, and recovery images ([details](/docs/RECOVERY.md#automatic-fallback-to-stock-firmware)).
-- **License**: GPL-3.0 for Forge-X and its Klipper components. The native binary components have a [separate license](/LICENSE-BINARIES.md).
-
-## Quick start
+## TL;DR
 
 > [!CAUTION]
-> Releases before **1.4.1-11** have a Smart Park / `MOVE_SAFE` bug. Do not use KAMP, and do not use `MOVE_SAFE` while relative positioning (`G91`) is active. Upgrade to **1.4.1-11 or later** first.
+> Releases before **1.4.1-11** contain a Smart Park / `MOVE_SAFE` bug. Do not enable or use KAMP, or call `MOVE_SAFE`, while relative positioning (`G91`) is active. Upgrade to **1.4.1-11 or later** first.
 
-**Required**
+1. Uninstall any other installed mods (make a backup!).
+2. [Install Forge-X](/docs/INSTALL.md#flashing-the-firmware-image).
+3. Complete the [Setup Wizard](/docs/FEATHER.md#initial-setup) and apply the recommended settings.
+4. Update slicer [Start and End G-code](/docs/SLICING.md#for-feather-guppy-or-headless).
+5. Configure slicer [Host Type](/docs/SLICING.md#configuring-moonraker--klipper-connection).
+6. Enable [**Use 3MF instead of G-code**](/docs/SLICING.md#3mf-support-recommended) in OrcaSlicer 2.4.0+ (includes MD5), or configure [MD5 validation](/docs/SLICING.md#enabling-md5-checksum-validation) for plain G-code.
+7. **Mandatory:** Read [how bed meshing works](/docs/CALIBRATION.md#before-you-start).
+8. **Mandatory:** Complete [bed leveling](/docs/CALIBRATION.md#bed-leveling-screws) and save a valid [bed mesh](/docs/CALIBRATION.md#bed-mesh-calibration) after the last screw adjustment.
+9. Verify the [Z offset](/docs/CALIBRATION.md#z-offset-calibration). Input Shaper and all other [calibrations](/docs/CALIBRATION.md) are recommended.
+10. Keep Forge-X up to date using [OTA updates](/docs/INSTALL.md#ota-updates).
 
-1. Uninstall any other installed mods first (⚠️ make a backup).
-2. [Install](/docs/INSTALL.md#flashing-the-firmware-image) the mod.
-3. In the slicer, update the [Start and End G-code](/docs/SLICING.md#start-and-end-g-code) and the [Host Type](/docs/SLICING.md#configuring-moonraker--klipper-connection).
-4. Stock screen only: enable [LAN-mode](/docs/PRINTING.md#using-stock-firmware-with-mod).
-5. Enable the [MD5 check](/docs/SLICING.md#enabling-md5-checksum-validation) for G-code files.
-6. ⚠️ Read about [bed mesh calibration](/docs/CALIBRATION.md#before-you-start), then [recalibrate](/docs/PRINTING.md#calibration) the bed mesh, input shaper, and Z offset. Some settings change during installation, and printing without recalibration can damage the printer.
+**Optional:** [Camera](/docs/CAMERA.md#quick-start) · [Timelapse](/docs/CAMERA.md#timelapse) · [Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md) · [Bed Collision Protection](/docs/PRINTING.md#bed-collision-protection) · [Bed Mesh Validation](/docs/PRINTING.md#bed-mesh-validation) · [LED lighting](/docs/PRINTING.md#led-light-control).
 
-**Recommended**
+**Reading next:** [Printing](/docs/PRINTING.md) · [Configuration](/docs/CONFIGURATION.md) · [Feather](/docs/FEATHER.md).
 
-- `SET_MOD PARAM=tune_config VALUE=1`: [config tuning](/docs/CONFIGURATION.md#configuration-macros) for a better first layer (⚠️ recalibrate afterward).
+## Connecting to the printer
 
-**Optional**
-
-- [Z-Offset](/docs/PRINTING.md#z-offset), [LED lighting](/docs/PRINTING.md#led-light-control), [Bed Collision Protection](/docs/PRINTING.md#bed-collision-protection), [Bed Mesh Validation](/docs/PRINTING.md#bed-mesh-validation).
-- The mod's [camera](/docs/CAMERA.md#quick-start).
-- The [Feather or Guppy screen](/docs/SCREEN.md#switching-commands).
-- [Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md) is enabled by default; review its settings.
-
-**Updates.** Forge-X, Fluidd, Mainsail, and Guppy Screen update over the air ([OTA](/docs/INSTALL.md#ota-updates)).
-
-**Reading next.** The [Printing](/docs/PRINTING.md) and [Configuration](/docs/CONFIGURATION.md) pages cover the features beyond the basic setup. If the printer works reliably, do not change resource settings. If you see recurring memory pressure, E0011/E0017, or *Timer too close* errors, read [Reducing resource usage](/docs/PRINTING.md#reducing-resource-usage).
-
-**If you run into problems:** check the [F.A.Q.](/docs/FAQ.md), then ask in the [Telegram support group](https://t.me/+ihE2Ry8kBNkwYzhi) or on the [Discord server](https://discord.gg/K7MH4hAfeX) (Forums → mods-and-projects → Forge-X). Open a [GitHub issue](https://github.com/DrA1ex/ff5m/issues) only if you are certain it is a bug.
+- **Fluidd**: `http://<printer_ip>/fluidd/`
+- **Mainsail**: `http://<printer_ip>/mainsail/`
+- **Moonraker**: `http://<printer_ip>:7125/`
+- **SSH**: `root` / `root`
 
 ## Features
 
 <p align="center">
-<img width="400" src="https://github.com/user-attachments/assets/7837ec81-6a88-4a1b-81d1-2266a87025bf" />
-<img width="400" src="https://github.com/user-attachments/assets/48b40175-1928-439c-baa6-78ae157efaf3" />
-<img width="400" src="https://github.com/user-attachments/assets/51d381fd-e98c-44c4-9518-c4a64c88bcf4" />
-<img width="400" src="https://github.com/user-attachments/assets/2e0fafd5-15b3-4e7e-ad26-6cf7c67613fe" />
-<img width="400" src="https://github.com/user-attachments/assets/28a0ef3f-e7cf-4648-aff8-7f273d2b055b" />
+<img width="250" src="https://github.com/user-attachments/assets/7837ec81-6a88-4a1b-81d1-2266a87025bf" />
+<img width="250" src="https://github.com/user-attachments/assets/7767b54c-1438-4029-a345-9b46563e4bb5" />
+<img width="250" src="https://github.com/user-attachments/assets/216f003c-6223-4812-b2f0-bd419211c46e" />
+<img width="250" src="https://github.com/user-attachments/assets/7580aa3a-01e6-4758-98e1-c2263d18c808" />
+<img width="250" src="https://github.com/user-attachments/assets/51d381fd-e98c-44c4-9518-c4a64c88bcf4" />
+<img width="250" src="https://github.com/user-attachments/assets/28a0ef3f-e7cf-4648-aff8-7f273d2b055b" />
+<img width="250" src="https://github.com/user-attachments/assets/8dbce423-3991-43d6-a6dd-4907ce692b4c" />
+<img width="250" src="https://github.com/user-attachments/assets/18db119a-917a-4557-a859-74209ad9f77d" />
 </p>
 
-### Screens and interface
+### Screen and interfaces
 
-- **Feather**: local touchscreen with G-code browsing (local and USB) and print control
-- **Stock** screen, which can be switched off in favor of a lighter one to save memory
-- Adapted **Guppy Screen**
-- **Fluidd** and **Mainsail** web interfaces, **Moonraker** API
-
-### Klipper and reliability
-
-- [Fixes and hardening for the AD5M](/docs/KLIPPER.md), including the E0017 (move queue overflow) and E0011 (communication timeout) mitigations and a fix for the `Timer too close` shutdowns caused by dense G-code
-- [Dual boot](/docs/DUAL_BOOT.md) with the stock FlashForge software
-- Backup and restore of the printer configuration
+- **[Feather](/docs/FEATHER.md)** — lightweight touchscreen with Setup Wizard.
+- **Fluidd**, **Mainsail**, and **Moonraker**.
+- Local and USB printing with model previews.
+- [Remote screen mirroring and control](/docs/CAMERA.md#viewing-the-printer-screen).
 
 ### Calibration and print quality
 
-- Guided Z-offset, bed mesh, extruder, PID, and input shaper calibration, with plots for shaper calibration
-- Bed level screw tuning
-- Adaptive bed meshing with **KAMP**, including Smart Park
-- Revised Clear Nozzle algorithm
+- [Guided calibration](/docs/CALIBRATION.md) — Safe Z, Z offset, bed mesh, extruder, and PID.
+- [Input Shaper](/docs/CALIBRATION.md#input-shaper-calibration) with automatic graphs.
+- [Guided bed leveling screw tuning](/docs/CALIBRATION.md#bed-leveling-screws).
+- **[KAMP](/docs/PRINTING.md#kamp)** adaptive meshing and Smart Park.
+- Improved [nozzle cleaning and priming](/docs/PRINTING.md#nozzle-cleaning).
 
-### Print safety
+### Reliability and print safety
 
-- Bed collision protection and a nozzle contact check based on the load cell
-- Bed mesh validation before printing
-- MD5 checks for G-code files
-- [Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md), written for the AD5M
+- **[Klipper fixes and backports](/docs/KLIPPER.md)** (E0017, E0011, `Timer too close`).
+- **[Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md)**.
+- [Bed collision protection](/docs/PRINTING.md#bed-collision-protection) and [mesh validation](/docs/PRINTING.md#bed-mesh-validation).
+- [3MF support](/docs/SLICING.md#3mf-support-recommended) and [MD5 validation](/docs/SLICING.md#md5-checksum-validation).
+- [Automatic fallback and recovery tools](/docs/RECOVERY.md), plus [dual boot](/docs/DUAL_BOOT.md).
+- [Configuration backup and restore](/docs/CONFIGURATION.md#backup-management).
 
-### Connectivity and extras
+### Additional features
 
-- **[forge-x-streamer](/docs/CAMERA.md)**: a low-memory camera and screen streaming service with device autodetection, automatic reconnect, and live image controls
-- Built-in **Timelapse**: photos during printing and a finished video ([setup](/docs/CAMERA.md#timelapse)).
-- **Telegram bot** for remote printer control and timelapse videos ([setup](/docs/TELEGRAM.md)); runs on a separate computer or server.
-- Root access with zsh and oh-my-zsh, and the Entware package manager
-- Buzzer support, including melodies from MIDI files or notes
-- Your own macros, dialogs, Klipper packages, shell commands, and startup services ([details](/docs/EXTENDING.md))
+- [Low-memory camera streaming](/docs/CAMERA.md) with forge-x-streamer.
+- Built-in [timelapse](/docs/CAMERA.md#timelapse) and [Telegram bot integration](/docs/TELEGRAM.md).
+- [OTA updates](/docs/INSTALL.md#ota-updates) for Forge-X, Fluidd, and Mainsail.
+- [Custom macros, modules, dialogs, and services](/docs/EXTENDING.md).
+- Root access, zsh, oh-my-zsh, and Entware.
+- [Buzzer and MIDI melodies](/docs/PRINTING.md#sound).
 
-## Why Forge-X and how it is built
+## Why Forge-X
 
-The AD5M hardware can produce good prints, but its software limits it. The host has only **128 MiB of RAM**, the bundled Klipper is from the older 0.11 generation, and the stock firmware exposes only a small part of what users expect from a Klipper-based printer.
+The AD5M has capable hardware and can produce excellent prints, but its host system is severely resource-constrained, with only **128 MiB of RAM** and limited processing power.
 
-Forge-X is built around these limits instead of assuming the resources of a newer printer. Memory, CPU load, background services, the screen, the camera, and Klipper timing are treated as one reliability problem: a service that takes too much memory or CPU can stop a print just as a Klipper bug can. Newer software is adapted to fit the hardware rather than added as it is.
+Forge-X is built around these limitations rather than assuming the resources of a modern Klipper-based printer. Instead of replacing existing software with the latest versions, it focuses on fixing underlying problems, backporting important features and improvements, and retaining lightweight, proven software where possible.
 
-Other problems are not about performance: missing Klipper workflows, long-standing AD5M-specific bugs, few ways to recover a printer that fails to boot, little diagnostic information, and no clean way to extend the system. Forge-X treats testing, failure handling, recovery, and documentation as part of the work itself. The goal is a system that can be maintained over time, where every change can be undone, and where others can add integrations or ports without relying on undocumented internals.
+System services, the touchscreen, camera streaming, and Klipper itself are adapted and optimized specifically for the AD5M. Memory usage, CPU load, and timing are treated as parts of the same reliability problem: even a background service consuming too many resources can compromise an otherwise successful print.
 
-In practice:
+The goal is not simply to bring more features to the printer, but to make it more capable, reliable, and maintainable without exceeding the limits of its hardware.
 
-- **Klipper.** Fixes and features from newer upstream Klipper are backported into the FlashForge host code instead of moving to Klipper 0.13. See [Klipper fixes](/docs/KLIPPER.md) and [Why doesn't Forge-X use Klipper 0.13?](/docs/FAQ.md#why-doesnt-forge-x-use-klipper-013)
-- **Failure handling.** If an update or configuration change fails, the next boot starts the stock firmware instead of repeating the failed start, and the recovery menu is available. Every patched Klipper file keeps a `.bak` original, and uninstall restores them. See [Stock firmware integration and lifecycle safety](/docs/DEVELOPMENT.md#stock-firmware-integration-and-lifecycle-safety).
-- **Memory.** Feather uses roughly 1–2 MB, compared with roughly 10–20 MB for the Stock screen, and the camera service is written for the same limit. See [Reducing resource usage](/docs/PRINTING.md#reducing-resource-usage).
-- **Testing.** Each release goes through automated host tests, visual UI tests, and physical tests on a printer. The tests are in [`tests/`](/tests), and the process is in [Development, testing, and release validation](/docs/DEVELOPMENT.md).
-- **Extensibility.** Your own macros, dialogs, Klipper modules, shell commands, and startup services can be added without editing Forge-X files, so they survive updates. See [Customizing and extending Forge-X](/docs/EXTENDING.md).
+- **Compatibility** — Klipper fixes and backports without reflashing the stock MCU firmware.
+- **Performance** — lightweight and hardware-specific optimizations.
+- **Reliability** — automatic fallback, reversible changes, and recovery tools.
+- **Testing** — automated host and UI tests, plus validation on real hardware.
+- **Extensibility** — custom integrations that survive updates.
+
+Learn more about [Klipper fixes](/docs/KLIPPER.md), [development and testing](/docs/DEVELOPMENT.md), and [extending Forge-X](/docs/EXTENDING.md).
 
 ## Documentation
 
@@ -142,7 +134,7 @@ In practice:
 
 **Using the printer**
 
-- [Printing](/docs/PRINTING.md) · [Calibration](/docs/CALIBRATION.md) · [Macros](/docs/MACROS.md) · [Screens](/docs/SCREEN.md) · [Feather](/docs/FEATHER.md) · [Camera](/docs/CAMERA.md) · [Telegram bot and timelapse](/docs/TELEGRAM.md) · [Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md)
+- [Printing](/docs/PRINTING.md) · [Calibration](/docs/CALIBRATION.md) · [Macros](/docs/MACROS.md) · [Feather](/docs/FEATHER.md) · [Screens](/docs/SCREEN.md) · [Camera](/docs/CAMERA.md) · [Telegram bot](/docs/TELEGRAM.md) · [Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md)
 
 **Maintenance and recovery**
 
@@ -154,13 +146,16 @@ In practice:
 
 **For contributors**
 
-- [Development, testing, and release validation](/docs/DEVELOPMENT.md) · [Contributor guidelines](CONTRIBUTING.md)
+- [Development, testing, and release validation](/docs/DEVELOPMENT.md) · [Contributor guidelines](CONTRIBUTING.md) · [Typer command reference](/docs/TYPER.md)
 - [OpenWiki](openwiki/quickstart.md): a code-oriented guide ([architecture](openwiki/architecture.md), [source map](openwiki/source-map.md), [testing and change guide](openwiki/testing-and-change-guide.md)). For installation, calibration, and recovery, use the guides above.
 
 ## Community and support
 
-- [Telegram support group](https://t.me/+ihE2Ry8kBNkwYzhi)
-- [Discord](https://discord.gg/K7MH4hAfeX) (Forums → mods-and-projects → Forge-X)
+If you run into problems:
+
+- Check the [F.A.Q.](/docs/FAQ.md) for known issues and solutions.
+- Ask for help in the [Telegram support group](https://t.me/+ihE2Ry8kBNkwYzhi) or on [Discord](https://discord.gg/K7MH4hAfeX) (Forums → mods-and-projects → Forge-X).
+- Report confirmed bugs on [GitHub Issues](https://github.com/DrA1ex/ff5m/issues). Include your Forge-X version, printer model, steps to reproduce the problem, and relevant logs.
 
 ## Support Forge-X
 
@@ -177,8 +172,8 @@ Forge-X builds on the work of many people and projects:
 - Thanks to the [Klipper Mod](https://github.com/xblax/flashforge_ad5m_klipper_mod) developers for their excellent work.
 - The integration with the Stock screen is based on the implementation from [ZMod](https://github.com/ghzserg/zmod) by [ghzserg](https://github.com/ghzserg).
 - Thanks to the Klipper and Moonraker communities for their ongoing development.
-- Thanks to the Russian-speaking FlashForge Adventurer 5M Telegram community: [@FF_5M_5M_Pro](https://t.me/FF_5M_5M_Pro).
-- Thanks to [@Zero](https://www.youtube.com/@zerodotcmd) for the logo.
+- Thanks to everyone who helped test the Forge-X 1.4.2 beta and reported issues.
+- Thanks to everyone who contributed fixes through pull requests.
 
 Thanks to the authors of these open-source fonts:
 - [Roboto Font](https://fonts.google.com/specimen/Roboto)
@@ -195,3 +190,7 @@ Supporters:
 #### Anonymous donations
 
 Thank you also to everyone who supported the project anonymously with cryptocurrency.
+
+## License
+
+Forge-X source code is licensed under [GPL-3.0](/LICENSE), unless otherwise indicated. The listed native binary components and Feather UI engine are covered by a [separate license](/LICENSE-BINARIES.md).

@@ -9,7 +9,7 @@ import threading
 import time
 import unittest
 
-from tests.test_feather_workflows import FILES, UsbEventSocket, UsbProcess
+from tests.feather_file_test_helper import FILES, UsbEventSocket, UsbProcess
 
 
 class UsbWorkerTest(unittest.TestCase):

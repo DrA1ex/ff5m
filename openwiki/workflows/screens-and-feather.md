@@ -51,7 +51,7 @@ The operator-facing configuration implications also change: use an `auto` bed me
 
 ### Design goal and boundaries
 
-Feather deliberately limits interaction to operations that can reuse reviewed Forge-X paths: browsing/starting virtual-SD files, pause/resume/cancel, guided filament handling, idle homing and bounded movement, heater/fan control, safe Z/screws/mesh workflows, local power-loss recovery, and DHCP network setup. File deletion, PID/input-shaper tuning, and unrestricted G-code remain in Fluidd/Mainsail or documented console workflows.
+Feather deliberately limits interaction to operations that can reuse reviewed Forge-X paths: browsing/starting virtual-SD files, pause/resume/cancel, guided filament handling, idle homing and bounded movement, heater/fan control, safe Z/screws/mesh workflows, local power-loss recovery, and DHCP network setup. Guided PID and input-shaper calibration are available in Feather. File deletion, advanced networking, and unrestricted G-code remain in Fluidd/Mainsail or documented console workflows.
 
 The feature consists of three repository-owned pieces:
 
@@ -59,15 +59,16 @@ The feature consists of three repository-owned pieces:
 config/feather.cfg
   └─ [feather_screen] enables the Forge-X Klipper extension
        ├─ feather_screen.py owns pages, validation, and actions
-       ├─ feather_ui.py owns drawing and fixed 800x480 layout primitives
-       ├─ feather/control/joystick.py owns touch normalization and motion ramps
+       ├─ ff5m_ui/ owns product pages and UI state
+       ├─ ui/ owns shared layout, rendering and native FrameLoop integration
        │    ├─ draw FIFO /tmp/typer → typer → framebuffer
        │    └─ event FIFO /tmp/feather-events ← tap or held-pointer actions
+       ├─ feather/control/joystick.py owns touch normalization and motion ramps
        └─ /dev/input/fgx_touch ← ts_uinput ← physical touchscreen
 ```
 
 1. [`config/feather.cfg`](../../config/feather.cfg) includes common/headless/client macro layers and declares `[feather_screen]`.
-2. [`feather_screen.py`](../../.py/klipper/plugins/feather_screen.py) is installed as a Forge-X-added Klipper `extras` plugin. A deferred reactor callback starts the daemon render worker; that worker owns Typer, draw-FIFO backpressure and recovery, while the nonblocking touch FIFO stays registered directly with the Klipper reactor. Feather shows an animated loading modal until Klippy is ready and then redraws complete pages only on navigation/state changes.
+2. [`feather_screen.py`](../../.py/klipper/plugins/feather_screen.py) is installed as a Forge-X-added Klipper `extras` plugin. Feather starts its renderer after the reactor can accept callbacks. The renderer uses the native `FrameLoop` in `ui/engine.py` to launch Typer on its own thread; the reactor registers the frame-loop event descriptor and handles printer actions. Feather shows an animated loading modal until Klippy is ready and then redraws complete pages only on navigation/state changes.
 3. The bundled `typer` executable is exposed as `/root/printer_data/bin/typer`. Its interactive module polls the draw FIFO and calibrated Linux input fd in one thread, maintains only the current page’s hitboxes, and emits opaque action IDs rather than executing printer commands.
 4. `netd` owns every network decision for the non-Stock paths — desired mode, association, continuous reconnect, DHCP, explicit 4-way recovery, process supervision and the authoritative published snapshot. The plugin holds one `AF_UNIX` stream connection to `/run/netd.sock` registered with the Klipper reactor, so network state arrives as an event rather than being polled: it spawns no child process, parses no log text, and keeps no retry policy of its own. The standalone `netd-cli` is another thin socket client over the same protocol and never starts or discovers the daemon. Closing a client socket never cancels daemon-owned work; cancellation is the explicit `CANCEL` command. A clear `AUTH_FAILED` terminates an explicit Wi-Fi change immediately. Only an explicit connection operation watches for a timeout in the exact `4WAY_HANDSHAKE` state. A timeout on attempts 1 or 2 asynchronously replaces `wpa_supplicant` and creates a fresh candidate; a timeout on attempt 3 terminates the operation as `WRONG_KEY`. A `WRONG_KEY` event is diagnostic and does not itself trigger recovery. Outside an explicit operation there is no netd 4-way watchdog, so `wpa_supplicant` retains ownership of normal recovery. Transient `ASSOC_REJECT`/`NOT_FOUND` conditions remain retryable. A failed user-requested switch does not restore the previous network and may finish `DISCONNECTED`. Normal desired-network recovery has no retry quota; only external callers such as non-Feather boot may stop waiting after a timeout.
 

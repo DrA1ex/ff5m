@@ -22,7 +22,7 @@ Managed operations such as `START_PRINT`, `CLEAR_NOZZLE`, bed-mesh validation, f
   - **Parameters**:
     - `EXTRUDER_TEMP` (float, default: 230): Target extruder temperature used by `CLEAR_NOZZLE` (°C).
     - `BED_TEMP` (float, default: 80): Target bed temperature used by `CLEAR_NOZZLE` (°C).
-    - `CLEAN` (int, default: 1): Run `CLEAR_NOZZLE` before probing. With `CLEAN=0`, the macro skips cleaning, ignores `EXTRUDER_TEMP` and `BED_TEMP`, leaves the existing bed temperature target unchanged, homes the printer, and heats only the nozzle to `clear_cooldown_temp` (120°C by default).
+    - `CLEAN` (int, default: 1): Run `CLEAR_NOZZLE` before probing. With `CLEAN=0`, the macro skips cleaning, ignores `EXTRUDER_TEMP` and `BED_TEMP`, leaves the existing bed temperature target unchanged, homes the printer, and heats only the nozzle to `clear_cooldown_temp` (150°C by default).
   - **Defaults**: Clears the active bed mesh, prepares the printer, then calls `BED_LEVEL_SCREWS_PROBE`.
 
 - **BED_LEVEL_SCREWS_PROBE**
@@ -50,7 +50,7 @@ Managed operations such as `START_PRINT`, `CLEAR_NOZZLE`, bed-mesh validation, f
 - **FORGE_SHAPER**
   - **Description**: Calibrates input shapers, selects recommended settings, and generates PNG graphs. Run while the printer is idle.
   - **Parameters**: `AXIS=x|y|xy` (default: `xy`); `MAX_SMOOTHING` (default: resonance tester setting). Optional test parameters: `FREQ_START`, `FREQ_END`, `HZ_PER_SEC`, `INPUT_SHAPING`.
-  - `SWEEP=1` (default) uses sweeping vibrations, the Klipper 0.13 method. `SWEEP=0` uses standard vibrations, the older Klipper 0.11 method.
+  - `SWEEP=0` (default) uses standard vibrations, the Klipper 0.11 method. `SWEEP=1` uses sweeping vibrations, the newer Klipper 0.13 method.
   - **Saving**: Review the results, then run `SAVE_CONFIG` to save the settings and restart Klipper.
 
 - **FORGE_SHAPER_CALIBRATE**
@@ -309,12 +309,12 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
   - **Defaults**: Sets `SKIP_MOD_SOFT` flag and reboots.
 
 - **STOP_MOD**
-  - **Description**: Stops Fluidd/Mainsail and Moonraker services.
+  - **Description**: Stops Forge-X chroot services, including Moonraker and the web interfaces, without stopping the touch-input interface. Klipper and Feather remain active.
   - **Parameters**: None.
-  - **Defaults**: Runs `S99root stop` command.
+  - **Behavior**: Use `START_MOD` to start the services again.
 
 - **START_MOD**
-  - **Description**: Starts Fluidd/Mainsail and Moonraker services.
+  - **Description**: Starts Forge-X chroot services after `STOP_MOD`.
   - **Parameters**: None.
   - **Defaults**: Runs `S99root start` command.
 
@@ -412,7 +412,6 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
     - `SKIP_ZOFFSET` (int, default: 0): Do not apply a Z offset at print start (1 = yes).
     - `Z_OFFSET` (float, default: 0.0): Z offset (mm). Ignored when `load_zoffset` is enabled.
     - `MESH` (string, default: ""): Bed mesh profile name.
-    - `TIMELAPSE` (`0` or `1`, default: 1): Set `0` to skip timelapse photos for this print.
   - **Defaults**: Validates parameters and calls `_START_PRINT`.
 
 - **END_PRINT (stock.cfg)**
@@ -470,11 +469,6 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
     - `TIME` (float, default: 1): Pause duration (ms).
   - **Defaults**: Waits 1 ms if no time is specified.
 
-- **SHELL**
-  - **Description**: Runs a shell command via bash.
-  - **Parameters**:
-    - `CMD` (string, required): Command to execute.
-  - **Defaults**: Executes command in bash.
 
 - **M108**
   - **Description**: Cancels an active heating wait created by the mod.
@@ -598,7 +592,7 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
 
 ### Layer Pauses
 
-Available with Feather, Guppy, and Headless. They need the layer information from the slicer (see [Slicing → Timelapse](SLICING.md#timelapse)).
+Available with Feather, Guppy, and Headless. They need the layer information from the slicer (see [Slicing → Layer tracking](SLICING.md#layer-tracking)).
 
 - **SET_PAUSE_AT_LAYER**
   - **Description**: Pauses the print when the given layer is reached.

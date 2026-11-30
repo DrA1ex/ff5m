@@ -2,6 +2,12 @@
 
 Feather is the default touchscreen interface of Forge-X. To switch from another display mode, see [Screens](SCREEN.md#switching-commands).
 
+## Initial setup
+
+On the first startup, Feather guides you through network configuration, theme selection, time zone, recommended settings, and essential calibrations. The setup wizard saves your progress and can resume after a restart. Complete and save the bed mesh before printing.
+
+You can reopen the wizard from **CONTROL → SETTINGS → SETUP WIZARD**.
+
 ## Getting started
 
 Press **MENU** on the home screen to open **PRINT FILES**, **CONTROL**, **FILAMENT**, or **NETWORK**. Settings and calibration are under **CONTROL**.
@@ -13,6 +19,9 @@ The first touch after the panel dims only wakes the display. Touch again to use 
 1. Open **MENU → PRINT FILES** and select a G-code file from the printer or a connected USB drive. Use refresh if a newly uploaded file is missing.
 2. On the confirmation screen, select **PREVIEW** to inspect the model. Enable **REBUILD BED MESH** if you want a fresh full-bed mesh for this print; this also replaces adaptive meshing when KAMP is enabled.
 3. Select **START PRINT** on the confirmation screen or **PRINT** in the model preview.
+
+> [!IMPORTANT]
+> Do not disconnect a USB drive while Feather is accessing its files or while printing directly from it.
 
 Back from the model preview returns to the file browser. To return to print confirmation instead, disable **Preview back to files** under **CONTROL → SETTINGS → MOD PARAMETERS → USABILITY**.
 
@@ -59,4 +68,4 @@ When an update notification appears while the printer is idle, select **UPDATE**
 
 Use Fluidd or Mainsail for file deletion, unrestricted G-code, and detailed diagnostics. Static IP addresses and enterprise Wi-Fi require configuration outside Feather.
 
-For recovery after an interrupted print, see [Power Loss Recovery](POWER_LOSS_RECOVERY.md). For changing display modes and the bed-mesh profile used by each mode, see [Screens](SCREEN.md#switching-to-alternative-screens--headless).
+For recovery after an interrupted print, see [Power Loss Recovery](POWER_LOSS_RECOVERY.md). For changing display modes and the bed-mesh profile used by each mode, see [Screens](SCREEN.md#switching-display-modes).
