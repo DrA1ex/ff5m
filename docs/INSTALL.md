@@ -1,55 +1,84 @@
-## Installation
+# Installation
 
-Forge-X can be removed at any time, and the stock firmware stays available:
-
-- [Uninstall](/docs/UNINSTALL.md) restores the original Klipper files and printer configuration.
-- [Dual Boot](/docs/DUAL_BOOT.md) starts the stock firmware without the mod.
-- If the mod fails to start, the next boot falls back to the stock firmware.
-- For harder cases there are recovery and uninstall images and a [recovery guide](/docs/RECOVERY.md).
-
+Forge-X is designed to be fully reversible. You can switch back to the stock firmware using [Dual Boot](/docs/DUAL_BOOT.md) or completely [uninstall the mod](/docs/UNINSTALL.md). If the mod fails to start, the next boot automatically falls back to the stock firmware. For more difficult cases, recovery images and a [Recovery Guide](/docs/RECOVERY.md) are available.
 
 > [!CAUTION]
-> - Uninstall any other mod before installing Forge-X, and make a backup first. Installing over another mod can cause conflicts, so this is not supported.
-> - After installing or uninstalling, run all calibrations again. The mod changes some parameters, so the previous calibration may no longer be valid. Printing without recalibration can damage the printer or the bed surface, or reduce print quality.
-> - Proceed at your own risk.
-
-
-> [!TIP]
-> When upgrading Forge-X to a new release series (for example, 1.3.x to 1.4.x), flash the new image over the existing installation. There is no need to uninstall Forge-X first.
+> After installing or uninstalling Forge-X, check all printer settings and perform a full recalibration. Previous calibration results may no longer be valid. Printing without recalibration may damage the printer or the build plate.
+>
+> Proceed at your own risk!
 
 ## Prerequisites
 
-* Stock firmware version: **2.6.5 to 5.2.0** (the newest checked). There is no need to update or downgrade stock firmware within this range; see [Compatibility](COMPATIBILITY.md).
-* A USB flash drive formatted to FAT32.
-* At least 512MB free space in the `/data` partition.
-* At least 128MB free space in the `/` partition.
+- Stock firmware: **2.6.5–5.2.0** (latest tested). No stock firmware update or downgrade is required within this range. See [Compatibility](/docs/COMPATIBILITY.md).
+- A USB flash drive formatted to FAT32 (for USB installation).
+- At least 512 MB of free space in `/data`.
+- At least 128 MB of free space in `/`.
 
+## Flashing the firmware image
 
-### Flashing the firmware image
+Forge-X uses the same installation mechanism as the stock firmware.
 
-The mod uses the same installation mechanism as the stock firmware:   
-1. Uninstall other mods first - if you have any.
-2. Download the Forge-X image from the Release [page](https://github.com/drA1ex/ff5m/releases) onto a USB flash drive (⚠️ **Do NOT unpack it!**).  
-3. Rename the file to match your printer version. For Pro, rename the file to `Adventurer5MPro-ForgeX-x.x.x.tgz`. For non-Pro, it should remain named `Adventurer5M-ForgeX-x.x.x.tgz`.  
-4. Insert the USB flash drive into the printer before powering it on.  
-5. The printer will automatically install the update. After the installation is finished, you will see a message at the end of the screen.  
-6. Eject the USB drive and reboot the printer.  
+1. Uninstall any other installed mods first (make a backup!). Installing over another mod is not supported.
+2. Download the Forge-X image for your printer model from [Releases](https://github.com/DrA1ex/ff5m/releases):
+   - **AD5M:** `Adventurer5M-ForgeX-x.x.x.tgz`
+   - **AD5M Pro:** `Adventurer5MPro-ForgeX-x.x.x.tgz`
+3. Copy the image to the USB drive. **Do not unpack it!**
+4. Insert the USB drive before powering on the printer.
+5. Wait until the installation is complete and a completion message appears on the screen. Do not power off the printer during installation.
+6. Remove the USB drive and reboot the printer.
 
-After a fresh installation, the printer will boot into Feather. Follow the initial setup wizard and complete the required calibrations before printing.
+> [!TIP]
+> If you are updating an existing Forge-X installation, there is no need to uninstall it first.
 
-From this point onward, you will receive OTA updates from this repository.
+## After installation
 
-You can reach services using these addresses:  
-- **Moonraker**: `http://<printer_ip>:7125/`  
-- **Fluidd**: `http://<printer_ip>/fluidd/`  
-- **Mainsail**: `http://<printer_ip>/mainsail/`  
+After a fresh installation, the printer boots into Feather.
 
-### OTA Updates
+1. Complete the [Setup Wizard](/docs/FEATHER.md#initial-setup).
+2. Configure your [slicer](/docs/SLICING.md).
+3. Complete the required [calibrations](/docs/CALIBRATION.md) before printing.
 
-Updates within the same release series (for example, 1.4.x) can be installed over the air. Moving to a new release series requires flashing the corresponding firmware image.
+**Do not start printing until you have completed bed leveling and saved a valid bed mesh.**
 
-Feather automatically offers Forge-X updates when the printer is idle. You can also install updates through **Configuration → Software Update** in Fluidd or Mainsail.
+You can access the printer using the following addresses:
 
-Forge-X, Fluidd, and Mainsail support OTA updates. Fluidd and Mainsail can be updated independently of Forge-X releases.
+- **Fluidd:** `http://<printer_ip>/fluidd/`
+- **Mainsail:** `http://<printer_ip>/mainsail/`
+- **Moonraker:** `http://<printer_ip>:7125/`
+- **SSH:** `root` / `root`
 
-A new release series is installed by flashing its image over the existing installation, as described above; settings and calibration are kept. The printer can download the image itself: insert a FAT32 USB drive, run `DOWNLOAD_FIRMWARE_UPDATE` in the console, choose the printer model, and reboot with the drive inserted when the download finishes.
+## OTA Updates
+
+Updates within the same release series (e.g. 1.4.x) can be installed over the air.
+
+- **Feather:** updates are offered automatically when the printer is idle.
+- **Fluidd / Mainsail:** open **Configuration → Software Update**.
+
+OTA updates are available for Forge-X, Fluidd, and Mainsail. The web interfaces can be updated independently.
+
+## Updating to a new release series
+
+Upgrading between release series (e.g. 1.3.x → 1.4.x) requires installing a full firmware image.
+
+There is no need to uninstall Forge-X first. Existing Forge-X settings and calibration are preserved.
+
+### Self-update (without USB)
+
+Starting with **Forge-X 1.4.2**, you can install full firmware images directly from the printer without a USB drive.
+
+Run `FLASH_FIRMWARE` in the Klipper console, select the firmware type and version, and confirm. The printer automatically downloads, verifies, and installs the image.
+
+This also supports flashing stock firmware, factory firmware, and recovery images. See [Firmware update macros](/docs/MACROS.md#usb-and-firmware-updates) for details and precautions.
+
+### Manual update with USB drive
+
+Follow the [flashing instructions](#flashing-the-firmware-image) above, skipping the uninstallation step.
+
+Alternatively, you can download the Forge-X image directly to a USB drive without using a computer:
+
+1. Insert a FAT32 USB drive.
+2. Run `DOWNLOAD_FIRMWARE_UPDATE` in the Klipper console.
+3. Select your printer model.
+4. Once the download is complete, reboot with the USB drive inserted.
+
+See [Firmware update macros](/docs/MACROS.md#usb-and-firmware-updates) for details.
