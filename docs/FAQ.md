@@ -36,7 +36,7 @@ Forge-X is a free, unofficial firmware mod for the **Flashforge Adventurer 5M an
 - [forge-x-streamer](CAMERA.md), a camera service designed for the printer's 128 MiB of RAM;
 - OTA updates, backup and restore, and a [recovery system](RECOVERY.md) with a boot guard, a recovery menu, and fallback to the stock firmware.
 
-The project focuses on reliability on limited hardware: memory and CPU use, handling of failures, recovery, and regression testing. See [Why Forge-X and how it is built](../README.md#why-forge-x-and-how-it-is-built) and [Development, testing, and release validation](DEVELOPMENT.md).
+The project focuses on reliability on limited hardware: memory and CPU use, handling of failures, recovery, and regression testing. See [Why Forge-X](../README.md#why-forge-x) and [Development, testing, and release validation](DEVELOPMENT.md).
 
 ### Which printers and firmware versions does Forge-X support?
 Forge-X supports only the **Flashforge Adventurer 5M** and **Adventurer 5M Pro**. Other Flashforge models are not supported.
@@ -169,7 +169,7 @@ Stock firmware updates for the Flashforge Adventurer 5M (AD5M) can be performed 
 
 **Updating via OTA**:
 
-1. Temporarily switch to the Stock screen if using Feather or Headless mode (refer to Screen Switching Guide).
+1. Temporarily switch to the Stock screen if using Feather or Headless mode (see [switching display modes](SCREEN.md#switching-display-modes)).
 2. Navigate to **Settings** &gt; **Check for Updates** on the Stock screen and follow the prompts to download and install the update.
 3. After the update, boot into the stock firmware at least once to ensure the update is applied correctly.
 4. Switch back to Feather or Headless mode if desired.
@@ -191,7 +191,7 @@ This issue is likely caused by a bug in the Flashforge firmware (seen in `3.1.*`
 This indicates a boot failure that may be caused by hardware, stock firmware, or modified system files. Try the [Recovery Menu](RECOVERY.md#forge-x-recovery-menu) if available. If USB flashing still works, follow the [Recovery guide](RECOVERY.md#recovery-using-flashing-image), including the dry-run and full recovery images, then try the [factory firmware](UNINSTALL.md#flashing-factory-firmware) if necessary. If the issue persists, contact FlashForge support.
 
 ### My printer is stuck on the screen with the Forge-X logo. How can I fix it?
-If the printer displays loading information and is stuck, it may be a Wi-Fi issue or a mod-related problem. Skip the mod during boot using the [Dual Boot instructions](https://github.com/DrA1ex/ff5m/blob/main/docs/DUAL_BOOT.md) or uninstall the mod following the [Uninstall guide](https://github.com/DrA1ex/ff5m/blob/main/docs/UNINSTALL.md). Avoid flashing over a different firmware version without removing the mod to prevent bricking. Refer to the [Recovery Guide](RECOVERY.md) if needed.
+If the printer displays loading information and is stuck, it may be a Wi-Fi issue or a mod-related problem. Skip the mod during boot using the [Dual Boot instructions](DUAL_BOOT.md) or uninstall the mod following the [Uninstall guide](UNINSTALL.md). Avoid flashing over a different firmware version without removing the mod to prevent bricking. Refer to the [Recovery Guide](RECOVERY.md) if needed.
 
 ### My printer won’t boot. I can’t skip the mod, flash firmware, or do anything.
 This indicates a severe boot issue. Follow the [Recovery guide](RECOVERY.md) for the available recovery methods. If USB flashing is unavailable, see [Recovery using UART](RECOVERY.md#recovery-using-uart). If recovery fails, contact FlashForge support.
@@ -249,7 +249,7 @@ Issues accessing Mainsail or Fluidd on the Flashforge Adventurer 5M (AD5M) with 
 - **Clear Browser Cache***: Clear your browser’s cache to resolve issues caused by outdated or corrupted cache data (refer to your browser’s documentation for instructions). Alternatively, try accessing Mainsail/Fluidd using a different browser.   
 - **Configure Wi-Fi Manually**:  If your router uses the same SSID for 5GHz and 2.4GHz bands, manually edit `/etc/wpa_supplicant.conf` to [force 2.4 GHz network](#the-mod-isnt-loading-and-is-stuck-at-the-network-connection-step). Restart the printer after editing.   
 - **Monitor Resources**: Run the `MEM` macro in Fluidd/Mainsail to check memory usage. If memory pressure is high, reduce resource-intensive features like camera streaming or Spoolman (see [Reliability and resources](PRINTING.md#reducing-resource-usage)).
-- **Ensure Mod Installation**: Confirm Forge-X is fully installed and running (e.g., GuppyScreen or Feather screen is active). Re-flash the mod if necessary (see [Installation Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/INSTALL.md)).
+- **Ensure Mod Installation**: Confirm Forge-X is fully installed and running (e.g., GuppyScreen or Feather screen is active). Re-flash the mod if necessary (see [Installation Guide](INSTALL.md)).
 - **Restart Printer**: Reboot the printer to reset network services and clear potential resource bottlenecks.
 
 **Note**: If issues persist, consider testing with a different router or Wi-Fi channel to rule out interference. For hardware-related Wi-Fi module problems, contact FlashForge support.
@@ -304,25 +304,25 @@ The **Feather Screen** behaves differently. A saved network is marked in its sca
 ### What causes “Timer Too Close” or MCU errors (E0011)?
 `Timer too close` is a generic Klipper shutdown reason: the MCU received work scheduled too close to its current clock because the host or the MCU connection fell behind.
 
-**The most common cause is fixed in Forge-X 1.4.2.** Very dense G-code (for example gyroid infill or fuzzy skin) could keep the Klipper host busy for so long that it did not talk to the MCU in time. This is a host scheduling problem, and Forge-X 1.4.2 and newer fix it in Klipper itself (see [Klipper fixes and AD5M-specific hardening](KLIPPER.md#the-timer-too-close-problem)). The reproducer from [issue #40](https://github.com/DrA1ex/ff5m/issues/40) was marked fixed in 1.4.2 Beta 3. Avoiding these infill patterns is no longer the recommended workaround.
+**A known common cause is fixed in Forge-X 1.4.2.** Very dense G-code (for example gyroid infill or fuzzy skin) could keep the Klipper host busy for so long that it did not talk to the MCU in time. This is a host scheduling problem, and Forge-X 1.4.2 and newer fix it in Klipper itself (see [Klipper fixes and AD5M-specific hardening](KLIPPER.md#the-timer-too-close-problem)). The reproducer from [issue #40](https://github.com/DrA1ex/ff5m/issues/40) was marked fixed in 1.4.2 Beta 3. Avoiding these infill patterns is no longer the recommended workaround.
 
-If you see the error on an older Forge-X version, update first. The stock firmware version does not matter for this error: the MCU firmware is the same in all supported versions ([Compatibility](COMPATIBILITY.md)).
+If you see the error on an older Forge-X version, update first. Changing the stock firmware is not the recommended fix for this host scheduling problem (see [Compatibility](COMPATIBILITY.md)).
 
-**If the error still happens on 1.4.2 or newer**, the cause is something else. Typical causes:
+**If the error still happens on 1.4.2 or newer**, investigate other possible causes:
 - **MCU or hardware issues**: loose wiring (especially the toolhead), internal sensor read or write problems, or a malfunctioning driver fan on the motherboard. Some units have defective components (such as the toolhead electronics), and then the only fixes are replacing the toolhead board or the motherboard, and even that is not guaranteed to help.
 - **Resource exhaustion**: high memory or CPU usage, often from resource-intensive features such as Spoolman, or KAMP with “exclude objects” in the slicer. The mod (especially Moonraker) adds some overhead, which matters on a printer that is already close to its limits.
 
 **What to check:**
-- **Hardware**: Reattach the wiring, especially for the toolhead. Verify that the driver fan works by removing the printer’s back plate.
+- **Hardware**: Inspect the wiring, especially for the toolhead, with the printer powered off and disconnected. Check whether the motherboard driver fan operates correctly; follow the manufacturer's service instructions.
 - **Memory usage**: Run the `MEM` macro after boot and while reproducing the problem. Aim for usage below 75–80%.
 - **`tune_klipper`**: This [mod parameter](/docs/CONFIGURATION.md#system-tuning) adjusts Klipper timing for E0011 and E0017 and is on by default. Updates preserve an existing saved value; check it if you previously disabled the option.
-- **Resource usage**: Disable features like `weight_check`, `filament_switch_sensor`, or camera streaming. Switch to the Feather screen or Headless mode (Feather typically needs around a tenth of the memory of the Stock screen).
+- **Resource usage**: Reduce nonessential background load first: use Feather or Headless, and reduce camera resolution or frame rate if needed. Do not disable collision protection or the filament sensor merely to save resources.
 - **Isolate the print**: Only if the error persists, try a simpler infill or print a single object to see whether a particular file causes it.
 
 ### How can I reduce memory usage on my printer?
 To reduce memory usage:
 - **Run the `MEM` Macro**: Execute the `MEM` macro in the console after boot to check memory usage.
-- **Switch to Feather or Headless Mode**: The Stock screen normally uses roughly 10–20 MB of RAM, while Feather uses roughly 1–2 MB and Headless mode uses none. See [Reducing resource usage](PRINTING.md#reducing-resource-usage).
+- **Switch to Feather or Headless Mode**: The Stock screen normally uses roughly 10–20 MB of RAM, while Feather uses roughly 1–2 MB and Headless mode does not run a touchscreen UI. See [Reducing resource usage](PRINTING.md#reducing-resource-usage).
 - **Disable Resource-Intensive Features**: Spoolman, or KAMP’s “exclude objects” feature.
 - **Optimize Camera Settings**: Use the mod’s camera implementation for lower resource usage.
 - **Follow the Resource Guide**: Refer to [Reliability and resources](PRINTING.md#reducing-resource-usage).
@@ -400,7 +400,7 @@ SET_MOD PARAM="weight_check_max" VALUE=1800
 SET_MOD PARAM="weight_check" VALUE=0
 ```
 
-*Note:* It is strongly advised to investigate and fix any underlying hardware or kinematic issues after implementing these changes.
+*Note:* Raising the threshold or disabling collision protection reduces protection against bed damage. Use these changes only for controlled troubleshooting, address the underlying problem, and restore appropriate protection before normal printing.
 
 ### Print/Shaper calibration stops with “MCU ‘mcu’ Shutdown: Timer Too Close”
 This error may result from memory limitations, MCU issues, or overheating.
@@ -490,7 +490,7 @@ If the screen is already frozen, wait until the current print finishes and then 
 This occurs if Klipper or the MCU fails to become ready, often due to a broken configuration or an unreset MCU after a `reboot` command. Run `FIRMWARE_RESTART` or power cycle the printer. Access Fluidd or SSH to diagnose the issue.
 
 ### Why does the printer boot in Failsafe mode but still show Feather?
-Failsafe mode skips all mod code execution to prevent bricking but may still display Feather if the mod partially loads. Use [Dual Boot](https://github.com/DrA1ex/ff5m/blob/main/docs/DUAL_BOOT.md) to skip the mod gracefully and boot into the stock system.
+The stock boot path normally restores the stock display configuration before Klipper starts. If restoration fails or times out, boot may continue with the previous display configuration. Use the **STOCK ONLY** option in the [Recovery Menu](DUAL_BOOT.md), and collect boot logs if the problem persists.
 
 ### Why is my nozzle gouging the build plate during the first layer?
 
@@ -534,7 +534,7 @@ The KAMP purge line length can be adjusted to suit your preferences, such as inc
   ```gcode
   SET_GCODE_VARIABLE MACRO='_KAMP_Settings' VARIABLE='purge_amount' VALUE=60
   ```
-- Refer to the [KAMP Configuration](https://github.com/DrA1ex/ff5m/blob/main/KAMP/KAMP_Settings.cfg#L27) for additional parameters.
+- Refer to the [KAMP Configuration](../KAMP/KAMP_Settings.cfg) for additional parameters.
 
 ---
 
@@ -559,9 +559,8 @@ Here’s how to update your configuration (example for a 20mm longer nozzle):
 2. **Update Slicer Settings**  
    Reduce the maximum printable height in your slicer by the same amount as the nozzle length increase: from 220 mm to 200 mm in this example. Do not use `position_max` as the printable height. The original 230 mm travel limit is 10 mm above the nominal 220 mm build height; after the adjustment, the corresponding values are 210 mm and 200 mm.
 
-3. **Recalibrate the Bed Mesh**  
-  After updating the configuration, home the Z-axis and verify the new zero point. Ensure the nozzle is at the correct height above the bed to avoid collisions during printing.   
-  Clear all existing bed meshes first (as they are now invalid). Then perform a new bed mesh calibration.
+3. **Recalibrate the printer**  
+   After updating the configuration, verify the new Z travel limits and zero point. Recalibrate [Safe Z](CALIBRATION.md#safe-z-calibration) before lateral travel or bed probing. The old bed meshes are no longer valid: clear them, perform [bed mesh calibration](CALIBRATION.md#bed-mesh-calibration), and verify the [Z offset](CALIBRATION.md#z-offset-calibration) before printing.
 
 ---
 
@@ -575,7 +574,7 @@ The older community script from the support group is no longer needed.
 ### How do I stay updated on new Forge-X releases?
 - Watch the [Forge-X GitHub releases page](https://github.com/DrA1ex/ff5m/releases) for new versions.
 - Join the Forge-X Telegram support group for announcements and help.
-- Check the [Macro Documentation](https://github.com/DrA1ex/ff5m/blob/main/docs/MACROS.md) and [Feather Drawing Utility Documentation](https://github.com/DrA1ex/ff5m/blob/main/docs/TYPER.md) for new features.
+- Check the [Macro Documentation](MACROS.md) and [Feather Drawing Utility Documentation](TYPER.md) for new features.
 
 ### Can I use third-party tools like Obico with Forge-X?
 Obico, a Python-based tool, may work as a standalone application (not as a Moonraker plugin), but it uses 5–10 MB of memory. Test it with the `MEM` macro to ensure it doesn’t cause resource issues. Consider using Feather or Headless mode to free up resources.

@@ -35,23 +35,25 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 - Do not install additional software unless you fully understand what you are doing.
 - Keep installation, uninstallation, and recovery logs.
 
+<a id="quick-start"></a>
+
 ## TL;DR
 
 > [!CAUTION]
-> Releases before **1.4.1-11** contain a Smart Park / `MOVE_SAFE` bug. Do not use KAMP, and do not call `MOVE_SAFE` while relative positioning (`G91`) is active. Upgrade to **1.4.1-11 or later** first.
+> Releases before **1.4.1-11** contain a Smart Park / `MOVE_SAFE` bug. Do not enable or use KAMP, or call `MOVE_SAFE`, while relative positioning (`G91`) is active. Upgrade to **1.4.1-11 or later** first.
 
-1. Uninstall any previously installed mods (make a backup!).
+1. Uninstall any other installed mods (make a backup!).
 2. [Install Forge-X](/docs/INSTALL.md#flashing-the-firmware-image).
-3. Complete the [Setup Wizard](/docs/FEATHER.md#initial-setup) and apply the recommended settings.
-4. Update slicer [Start and End G-code](/docs/SLICING.md#for-feather-guppy-or-headless).
-5. Configure slicer [Host Type](/docs/SLICING.md#configuring-moonraker--klipper-connection).
-6. Enable [**Use 3MF instead of G-code**](/docs/SLICING.md#3mf-support-recommended) in OrcaSlicer 2.4.0+ (includes MD5), or configure [MD5 validation](/docs/SLICING.md#enabling-md5-checksum-validation) for plain G-code.
-7. **Mandatory:** Read [how bed meshing works](/docs/CALIBRATION.md#before-you-start).
-8. **Mandatory:** Complete [bed leveling](/docs/CALIBRATION.md#bed-leveling-screws) and save a new [bed mesh](/docs/CALIBRATION.md#bed-mesh-calibration) before printing.
-9. Complete the wizard's Safe Z and Input Shaper calibrations and check the Z offset. All other [calibrations](/docs/CALIBRATION.md) are recommended.
+3. **Mandatory:** Read [how bed meshing works](/docs/CALIBRATION.md#before-you-start) before calibration.
+4. Complete the [Setup Wizard](/docs/FEATHER.md#initial-setup) and apply the recommended settings. Verify [Safe Z](/docs/CALIBRATION.md#safe-z-calibration) before probing.
+5. Update slicer [Start and End G-code](/docs/SLICING.md#for-feather-guppy-or-headless).
+6. Configure slicer [Host Type](/docs/SLICING.md#configuring-moonraker--klipper-connection).
+7. Enable [**Use 3MF instead of G-code**](/docs/SLICING.md#3mf-support-recommended) in OrcaSlicer 2.4.0+ (includes MD5), or configure [MD5 validation](/docs/SLICING.md#enabling-md5-checksum-validation) for plain G-code.
+8. **Mandatory:** Complete [bed leveling](/docs/CALIBRATION.md#bed-leveling-screws) and save a valid [bed mesh](/docs/CALIBRATION.md#bed-mesh-calibration) after the last screw adjustment.
+9. Verify the [Z offset](/docs/CALIBRATION.md#z-offset-calibration). Input Shaper and all other [calibrations](/docs/CALIBRATION.md) are recommended.
 10. Keep Forge-X up to date using [OTA updates](/docs/INSTALL.md#ota-updates).
 
-**Optional:** [Z-Offset](/docs/PRINTING.md#z-offset) · [Camera](/docs/CAMERA.md#quick-start) · [Timelapse](/docs/CAMERA.md#timelapse) · [Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md) · [Bed Collision Protection](/docs/PRINTING.md#bed-collision-protection) · [Bed Mesh Validation](/docs/PRINTING.md#bed-mesh-validation) · [LED lighting](/docs/PRINTING.md#led-light-control).
+**Optional:** [Camera](/docs/CAMERA.md#quick-start) · [Timelapse](/docs/CAMERA.md#timelapse) · [Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md) · [Bed Collision Protection](/docs/PRINTING.md#bed-collision-protection) · [Bed Mesh Validation](/docs/PRINTING.md#bed-mesh-validation) · [LED lighting](/docs/PRINTING.md#led-light-control).
 
 **Reading next:** [Printing](/docs/PRINTING.md) · [Configuration](/docs/CONFIGURATION.md) · [Feather](/docs/FEATHER.md).
 
@@ -108,6 +110,8 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 - Root access, zsh, oh-my-zsh, and Entware.
 - [Buzzer and MIDI melodies](/docs/PRINTING.md#sound).
 
+<a id="why-forge-x-and-how-it-is-built"></a>
+
 ## Why Forge-X
 
 The AD5M has capable hardware and can produce excellent prints, but its host system is severely resource-constrained, with only **128 MiB of RAM** and limited processing power.
@@ -134,7 +138,7 @@ Learn more about [Klipper fixes](/docs/KLIPPER.md), [development and testing](/d
 
 **Using the printer**
 
-- [Printing](/docs/PRINTING.md) · [Calibration](/docs/CALIBRATION.md) · [Macros](/docs/MACROS.md) · [Feather](/docs/FEATHER.md) · [Camera](/docs/CAMERA.md) · [Telegram bot](/docs/TELEGRAM.md) · [Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md)
+- [Printing](/docs/PRINTING.md) · [Calibration](/docs/CALIBRATION.md) · [Macros](/docs/MACROS.md) · [Feather](/docs/FEATHER.md) · [Screens](/docs/SCREEN.md) · [Camera](/docs/CAMERA.md) · [Telegram bot](/docs/TELEGRAM.md) · [Power Loss Recovery](/docs/POWER_LOSS_RECOVERY.md)
 
 **Maintenance and recovery**
 
@@ -193,4 +197,4 @@ Thank you also to everyone who supported the project anonymously with cryptocurr
 
 ## License
 
-Forge-X and its Klipper components are licensed under [GPL-3.0](/LICENSE). Native binary components are covered by a [separate license](/LICENSE-BINARIES.md).
+Forge-X source code is licensed under [GPL-3.0](/LICENSE), unless otherwise indicated. The listed native binary components and Feather UI engine are covered by a [separate license](/LICENSE-BINARIES.md).
