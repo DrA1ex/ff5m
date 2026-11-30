@@ -65,4 +65,4 @@ When an update notification appears while the printer is idle, select **UPDATE**
 
 Use Fluidd or Mainsail for file deletion, unrestricted G-code, and detailed diagnostics. Static IP addresses and enterprise Wi-Fi require configuration outside Feather.
 
-For recovery after an interrupted print, see [Power Loss Recovery](POWER_LOSS_RECOVERY.md). For changing display modes and the bed-mesh profile used by each mode, see [Screens](SCREEN.md#switching-to-alternative-screens--headless).
+For recovery after an interrupted print, see [Power Loss Recovery](POWER_LOSS_RECOVERY.md). For changing display modes and the bed-mesh profile used by each mode, see [Screens](SCREEN.md#switching-display-modes).
