@@ -322,7 +322,7 @@ If you see the error on an older Forge-X version, update first. Changing the sto
 ### How can I reduce memory usage on my printer?
 To reduce memory usage:
 - **Run the `MEM` Macro**: Execute the `MEM` macro in the console after boot to check memory usage.
-- **Switch to Feather or Headless Mode**: The Stock screen normally uses roughly 10–20 MB of RAM, while Feather uses roughly 1–2 MB and Headless mode does not run a touchscreen UI. See [Reducing resource usage](PRINTING.md#reducing-resource-usage).
+- **Switch to Feather or Headless Mode**: Feather uses less memory than the Stock screen, while Headless mode does not run a touchscreen UI. See [Reducing resource usage](PRINTING.md#reducing-resource-usage).
 - **Disable Resource-Intensive Features**: Spoolman, or KAMP’s “exclude objects” feature.
 - **Optimize Camera Settings**: Use the mod’s camera implementation for lower resource usage.
 - **Follow the Resource Guide**: Refer to [Reliability and resources](PRINTING.md#reducing-resource-usage).

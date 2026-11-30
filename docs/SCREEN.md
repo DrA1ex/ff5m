@@ -12,7 +12,7 @@ Feather is the native touchscreen interface of Forge-X, designed specifically fo
 
 Unlike conventional touchscreen applications, Feather runs as a Klipper extension and uses the lightweight [Typer](TYPER.md) renderer. It does not need a separate UI application, FlashForge services, or a duplicate copy of the printer state.
 
-Feather uses approximately **1–2 MiB of RAM**, compared to 10–20 MiB for the Stock screen. With only 128 MiB of RAM available on the printer, this leaves more resources for Klipper, camera streaming, and other services.
+Feather uses less memory than the Stock screen. On a printer with only 128 MiB of RAM, this leaves more resources for Klipper, camera streaming, and other services.
 
 Feather is directly integrated with Forge-X and supports:
 
