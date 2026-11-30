@@ -18,7 +18,7 @@ The goal is to improve reliability, performance, and print quality without repla
 
 All patches are applied automatically. No additional configuration is required, and the original Klipper files are restored when Forge-X is uninstalled.
 
-The `tune_klipper` setting defaults to `1`; updates preserve an existing saved value. Disabling it restores the stock FlashForge TRSYNC timeout and lookahead flush time only. Other fixes remain active. See [Configuration](CONFIGURATION.md#key-parameters).
+The `tune_klipper` setting defaults to `1`; updates preserve an existing saved value. Disabling it restores the stock FlashForge TRSYNC timeout and lookahead flush time only. Other fixes remain active. See [Configuration](CONFIGURATION.md#system-tuning).
 
 ## Approach
 
