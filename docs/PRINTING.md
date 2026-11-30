@@ -323,4 +323,4 @@ Use `MEM` to inspect memory usage.
 <a id="do-not-disable-swap-to-save-resources"></a>
 <a id="swap-and-compressed-memory"></a>
 
-See [Configuration](CONFIGURATION.md#key-parameters) for system tuning and memory management.
+See [Configuration](CONFIGURATION.md#system-tuning) for system tuning and memory management.
