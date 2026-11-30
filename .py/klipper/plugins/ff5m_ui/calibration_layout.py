@@ -1,16 +1,11 @@
-"""Common geometry and briefing card for calibration pages."""
+"""Shared calibration briefing card."""
 
 # Copyright (C) 2026, Alexander K <https://github.com/drA1ex>
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
-from ui import Column, Frame, Rect, Text
+from ui import Column, Frame, Text
 
 from .styles import UiStyle
-
-
-CONTENT = Rect(0, 56, 800, 386)
-SIDE_INSET = 40
-VERTICAL_INSET = 18
 
 
 def briefing(heading, text, *, height=108):

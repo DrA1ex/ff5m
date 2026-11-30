@@ -1864,7 +1864,7 @@
             "required":
             [
                 "selected file context",
-                "confirmation and cancellation actions"
+                "PREVIEW and START PRINT buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -1887,7 +1887,7 @@
                 "enabled bed mesh rebuild switch",
                 "SAVE MESH FOR FUTURE PRINTS switch in its off state",
                 "YOU'LL BE ASKED AFTER PRINT notice",
-                "confirmation and cancellation actions"
+                "PREVIEW and START PRINT buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -1911,7 +1911,7 @@
                 "enabled bed mesh rebuild switch",
                 "enabled SAVE MESH FOR FUTURE PRINTS switch",
                 "save-after-print notice",
-                "confirmation and cancellation actions"
+                "PREVIEW and START PRINT buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -1934,7 +1934,7 @@
                 "selected file context",
                 "repeat-print title and action",
                 "bed mesh rebuild switch in its off state",
-                "confirmation and cancellation actions"
+                "PREVIEW and PRINT AGAIN buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -1959,7 +1959,7 @@
                 "enabled bed mesh rebuild switch",
                 "enabled SAVE MESH FOR FUTURE PRINTS switch",
                 "save-after-print notice",
-                "confirmation and cancellation actions"
+                "PREVIEW and PRINT AGAIN buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -2569,9 +2569,9 @@
         },
         "printer:ui-operation-context": {"description": "Runtime operation-context state rendered on its owning Feather workflow surface.", "required": ["readable workflow title or operation stage", "screen appropriate to the active operation", "clear current progress or available action"], "forbidden": ["blank frame", "stale unrelated workflow", "overlapping controls", "clipped important content"], "allowed_variations": ["operation and stage text", "progress state", "available safe controls", "theme colors"]},
         "printer:ui-context-coverage-complete": {"description": "Idle home page proving the complete operation-context visual sequence finished.", "required": ["complete idle home dashboard", "main navigation and persistent footer"], "forbidden": ["operation progress left open", "blank frame", "overlapping controls", "clipped important content"], "allowed_variations": ["live status values", "theme colors"]},
-        "printer:ui-cancel-normal": {"description": "Normal cooperative cancellation page.", "required": ["Cancel Bed mesh question", "safe-point explanation", "GO BACK and CANCEL actions", "full page background"], "forbidden": ["dimmed dialog background", "pending progress state", "overlapping controls", "clipped important content"], "allowed_variations": ["operation name", "theme colors"]},
-        "printer:ui-cancel-pending": {"description": "Cooperative cancellation page waiting for a safe point.", "required": ["CANCELLING BED MESH title", "next-safe-step progress", "continue and emergency abort actions", "full page background"], "forbidden": ["dimmed dialog background", "initial confirmation question", "overlapping controls", "clipped important content"], "allowed_variations": ["progress phase", "theme colors"]},
-        "printer:ui-cancel-not-cancelable": {"description": "Operation with no safe cancellation point.", "required": ["CANNOT CANCEL SAFELY page title", "safe-cancel explanation clearly separated from the title", "M112 consequence warning clearly separated from the explanation and actions", "CONTINUE and ABORT NOW actions", "full page background"], "forbidden": ["dimmed dialog background", "ordinary safe cancel claim", "overlapping text or controls", "clipped important content"], "allowed_variations": ["theme colors"]},
+        "printer:ui-cancel-normal": {"description": "Normal cooperative cancellation page.", "required": ["Cancel Bed mesh question", "safe-point explanation", "GO BACK and CANCEL actions with matching label sizes", "full page background"], "forbidden": ["dimmed dialog background", "pending progress state", "overlapping controls", "clipped important content"], "allowed_variations": ["operation name", "theme colors"]},
+        "printer:ui-cancel-pending": {"description": "Cooperative cancellation page waiting for a safe point.", "required": ["CANCELLING BED MESH title", "next-safe-step progress", "continue and emergency abort actions with matching label sizes", "full page background"], "forbidden": ["dimmed dialog background", "initial confirmation question", "overlapping controls", "clipped important content"], "allowed_variations": ["progress phase", "theme colors"]},
+        "printer:ui-cancel-not-cancelable": {"description": "Operation with no safe cancellation point.", "required": ["CANNOT CANCEL SAFELY page title", "safe-cancel explanation clearly separated from the title", "M112 consequence warning clearly separated from the explanation and actions", "CONTINUE and ABORT NOW actions with matching label sizes", "full page background"], "forbidden": ["dimmed dialog background", "ordinary safe cancel claim", "overlapping text or controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-recovery-cleanup": {"description": "Power-loss recovery cleanup confirmation.", "required": ["cleanup permanence warning", "CLEANUP danger action", "back navigation"], "forbidden": ["RESTORE confirmation label", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-error-restart": {"description": "Recoverable Klipper host error.", "required": ["KLIPPER ERROR dialog", "configuration failure message", "centered RESTART danger action with compact width and comfortable touch height"], "forbidden": ["firmware restart action", "full-width restart action", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-error-firmware-restart": {"description": "MCU shutdown requiring firmware restart.", "required": ["MCU RESTART REQUIRED dialog", "shutdown reason", "centered FIRMWARE RESTART danger action with compact width and comfortable touch height"], "forbidden": ["ordinary restart action", "full-width firmware restart action", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},

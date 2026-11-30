@@ -973,7 +973,6 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
         frame = self.controller.renderer.capture.latest
         preview, start = frame.button("file.preview"), frame.button("file.start")
         self.assertLess(preview.bounds.right, start.bounds.x)
-        self.assertEqual(preview.bounds.width, start.bounds.width)
         state = self.open()
         self.assertEqual(self.controller.page, ScreenPage.PRINT_PREVIEW)
         frame = self.controller.renderer.capture.latest

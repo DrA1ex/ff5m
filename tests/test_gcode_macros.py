@@ -530,6 +530,15 @@ class BedCollisionProtectionTest(unittest.TestCase):
 
 
 class WorkflowMacroTest(unittest.TestCase):
+    def test_stop_mod_preserves_touch_input(self):
+        commands = render_macro(BASE, "STOP_MOD").commands
+        self.assertEqual(len(commands), 1)
+        command, *arguments = shlex.split(commands[0])
+        self.assertEqual(command, "RUN_SHELL_COMMAND")
+        options = dict(argument.split("=", 1) for argument in arguments)
+        self.assertEqual(options["CMD"], "S99root")
+        self.assertEqual(shlex.split(options["PARAMS"]), ["stop", "--keep-touch"])
+
     def test_resurrect_starts_recovery(self):
         self.assertEqual(render_macro(HEADLESS, "RESURRECT").commands,
                          ("RESURRECT_BASE",))

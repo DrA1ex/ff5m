@@ -20,6 +20,7 @@ class UiStyle(Enum):
     VALUE = "ui.text.value"
     VALUE_LEFT = "ui.text.value.left"
     BRIGHT_BOLD_12 = "ui.text.bright.bold12"
+    WARNING = "ui.text.warning"
     BUTTON = "ui.button"
     BUTTON_BOLD_8 = "ui.button.bold8"
     BUTTON_BOLD_11 = "ui.button.bold11"
@@ -37,6 +38,7 @@ UI_STYLES = StyleSheet(
     Style(UiStyle.VALUE, target=Text, color=ThemeColor.TEXT, font="JetBrainsMono 12pt"),
     Style(UiStyle.VALUE_LEFT, target=Text, based_on=UiStyle.VALUE, horizontal="left"),
     Style(UiStyle.BRIGHT_BOLD_12, target=Text, color=ThemeColor.BRIGHT, font="JetBrainsMono Bold 12pt"),
+    Style(UiStyle.WARNING, target=Text, color=ThemeColor.WARNING, font="JetBrainsMono Bold 12pt"),
     Style(UiStyle.BUTTON, target=Button, font="JetBrainsMono 8pt"),
     Style(UiStyle.BUTTON_BOLD_8, target=Button, font="JetBrainsMono Bold 8pt"),
     Style(UiStyle.BUTTON_BOLD_11, target=Button, font="JetBrainsMono Bold 11pt"),

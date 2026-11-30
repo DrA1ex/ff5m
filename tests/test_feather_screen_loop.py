@@ -11,6 +11,7 @@ import select
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from types import SimpleNamespace
 
@@ -18,11 +19,13 @@ from types import SimpleNamespace
 from tests.test_feather_screen import FEATHER, GCodeRecorder, Reactor, StatusObject
 from tests.test_feather_screen_controller import ScenarioController
 from ff5m_ui import state_screens as state_ui
-from tests.feather_render_test_helper import prompt_wire, refresh_prompt, shown_actions, touchable_actions
+from tests.feather_render_test_helper import RenderFrame, prompt_wire, refresh_prompt, shown_actions, touchable_actions
 from tests.feather_typer_loop import TyperLoop, wait_for
 from tests.feather_exclude_test_helper import make_screen, tap
 from feather.screen.pages.exclude_objects import object_action
+from feather.control.joystick import JoystickPlanner
 from ff5m_ui.move import runtime as MOVE_UI
+from ff5m_ui.move.joystick.page import create_page as create_joystick_page
 from feather_ui_test import runner as UI_TEST
 from ff5m_ui import dialogs as dialog_ui
 from ff5m_ui.benchmark.actions import NEXT_MODE
@@ -145,17 +148,70 @@ class MoveAndExcludeOnTheLoopTest(unittest.TestCase):
                     with self.subTest(mode=mode, **state):
                         self._show_move(controller, typer, **state)
 
+    def _joystick_region_center(self, controller, action):
+        region = next(region for region in controller._screen_root.shown_input()["base"] if region[0] == action)
+        return Rect(*region[1:5]).center
+
     def test_the_joystick_draws_a_cursor_on_each_axis_at_and_past_its_ends(self):
         controller, typer = self._move("joystick")
         xy, z = MOVE_UI.JOYSTICK_XY.wire_id, MOVE_UI.JOYSTICK_Z.wire_id
-        pad_x, pad_y = FEATHER.JOYSTICK_XY_CENTER
-        rail_x, rail_y = FEATHER.JOYSTICK_Z_CENTER
+        self._show_move(controller, typer, 40.0, "xyz")
+        pad_x, pad_y = self._joystick_region_center(controller, xy)
+        rail_x, rail_y = self._joystick_region_center(controller, z)
         cursors = ((xy, pad_x + 20, pad_y - 20), (xy, 0, 0), (xy, 799, 479),
                    (z, rail_x, rail_y + 30), (z, rail_x, 0), (z, rail_x, 479), None)
         with self.assertNoLogs(level="WARNING"):
             for index, cursor in enumerate(cursors):
                 with self.subTest(cursor=cursor):
                     self._show_move(controller, typer, 40.1 + index, "xyz", cursor=cursor)
+
+    def test_z_joystick_uses_the_visible_rail_for_a_gesture(self):
+        controller, typer = self._move("joystick")
+        page = create_joystick_page()
+        page.node(MOVE_UI.JoystickRef.Z_PANEL).padding(top=48)
+        controller._move_page = lambda: page
+        controller.print_state = PrintState.IDLE
+        controller.command_depth = 0
+        controller.dimmed = False
+        controller.joystick_suppressed = None
+        controller.joystick_action = None
+        controller._start_joystick_timer = lambda: None
+        controller._update_joystick_feedback = lambda *args, **kwargs: None
+        self._show_move(controller, typer, 40.0, "xyz")
+        action = MOVE_UI.JOYSTICK_Z.wire_id
+        region = next(box for box in controller._screen_root.shown_input()["base"] if box[0] == action)
+        touch = Rect(*region[1:5])
+        frame = RenderFrame(typer.history()[0], controller.renderer)
+        rail = next(shape.bounds for shape in frame.shapes
+                    if shape.kind == "stroke" and touch.x <= shape.bounds.x and shape.bounds.right <= touch.right
+                    and touch.y <= shape.bounds.y and shape.bounds.bottom <= touch.bottom
+                    and shape.bounds.height > touch.height // 2 and shape.bounds.width < touch.width // 2)
+        x, y = rail.x + rail.width // 2, rail.y + rail.height // 2
+        planner = controller.joystick = JoystickPlanner(600, 500, 25, 30, ((0, 200),) * 3)
+
+        wire = typer.wire(action)
+
+        def touch_rail(phase, vertical):
+            typer.tell("touch %s %s %d %d" % (wire, phase, x, vertical))
+
+            def delivered():
+                controller._process_touch_events(controller.reactor.now)
+                cursor = None if phase == "end" else (action, x, vertical)
+                return controller.joystick_cursor == cursor
+
+            self.assertTrue(wait_for(delivered))
+
+        touch_rail("begin", y)
+        self.assertTrue(planner.held)
+        self.assertEqual(planner.target, [0.0, 0.0, 0.0])
+        touch_rail("move", rail.y)
+        self.assertLess(planner.target[2], 0.0)
+        touch_rail("move", rail.bottom - 1)
+        self.assertGreater(planner.target[2], 0.0)
+        touch_rail("end", y)
+        self.assertFalse(planner.held)
+        self.assertEqual(planner.target, [0.0, 0.0, 0.0])
+        self.assertIsNone(controller.joystick_action)
 
     def test_status_and_feedback_write_values_on_the_loop(self):
         for mode in ("step", "joystick"):
@@ -1062,9 +1118,13 @@ class ScreenLoopTest(unittest.TestCase):
         controller._show_page(FEATHER.ScreenPage.CALIBRATION_HOME)
         self.assertTrue(typer.drew("BED SCREWS"))
 
-        run.scenarios._render_calibration_variants()
+        with patch.object(controller.renderer, "button", wraps=controller.renderer.button) as button:
+            run.scenarios._render_calibration_variants()
 
         self.assertEqual(feature.calibration_page, 1)
+        actions = [call.args[0] for call in button.call_args_list
+                   if call.args and call.args[0] in ("cal.shaper", "cal.extruder", "cal.axes")]
+        self.assertEqual(actions, ["cal.shaper", "cal.extruder", "cal.axes"])
         self.assertTrue(typer.drew("EXTRUDER"))
         feature.calibration_page = 2  # the last page has no next one
         controller._show_page(FEATHER.ScreenPage.CALIBRATION_HOME)

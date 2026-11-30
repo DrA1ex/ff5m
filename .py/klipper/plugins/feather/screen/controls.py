@@ -19,10 +19,6 @@ from ff5m_ui.print_state import PrintState
 from ff5m_ui.printing.actions import PrintingAction, PrintingRoute
 from ff5m_ui.screen import ScreenDialog, ScreenPage
 from ff5m_ui.home.actions import HomeNavigate, HomeRoute
-from ff5m_ui.move.geometry import (
-        JOYSTICK_XY_CENTER, JOYSTICK_XY_RADIUS,
-        JOYSTICK_Z_CENTER, JOYSTICK_Z_RADIUS,
-    )
 from ff5m_ui.heat import runtime as heat_ui
 from ff5m_ui.heat.actions import HeatCommand
 from ff5m_ui.z_offset.constants import Z_WEIGHT_DANGER
@@ -66,10 +62,10 @@ CALIBRATION_ITEMS = (
      ("LEVEL BED USING", "ADJUSTMENT SCREWS")),
     ("cal.mesh", "BED MESH",
      ("PROBE BED AND CREATE", "PROFILE AUTO")),
-    ("cal.extruder", "EXTRUDER",
-     ("MEASURE FILAMENT FEED", "AND CORRECT IT")),
     ("cal.shaper", "SHAPER",
      ("MEASURE X/Y RESONANCE", "COMPARE COMPENSATION")),
+    ("cal.extruder", "EXTRUDER",
+     ("MEASURE FILAMENT FEED", "AND CORRECT IT")),
     ("cal.axes", "AXIS",
      ("PRINT, MEASURE AND", "UPDATE USER.CFG")),
     ("cal.pid_bed", "BED PID",
@@ -166,6 +162,7 @@ class FeatherControlsMixin:
         if planner is not None:
             planner.stop()
         self.joystick_action = None
+        self._joystick_geometry = None
         self.joystick_suppressed = None
         self.joystick_timer_active = False
         self.joystick_busy_since = None

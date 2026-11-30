@@ -115,7 +115,7 @@ class SweepingVibrationsTest(unittest.TestCase):
                     finish=mock.Mock(side_effect=RuntimeError("Capture complete")))
                 with mock.patch.object(plugin, "CaptureClient", return_value=capture):
                     with self.assertRaisesRegex(RuntimeError, "Capture complete"):
-                        self.instance.cmd_CALIBRATE(Command(AXIS="x"))
+                        self.instance.cmd_CALIBRATE(Command(AXIS="x", SWEEP="1"))
                 self.assertAlmostEqual(self.machine.moves[-3][-1], first_acceleration)
                 self.assertAlmostEqual(self.machine.moves[-3][1], .05)
                 self.assertEqual(self.standard.accel_per_hz, 75.)
@@ -163,7 +163,7 @@ class SweepingVibrationsTest(unittest.TestCase):
                         self.bounds[key] = overrides[key]
                 with mock.patch.object(plugin, "CaptureClient") as capture:
                     with self.assertRaisesRegex(RuntimeError, error):
-                        self.instance.cmd_CALIBRATE(Command(**params))
+                        self.instance.cmd_CALIBRATE(Command(**({"SWEEP": "1"} | params)))
                 capture.assert_not_called()
                 self.assertEqual(self.machine.moves, [])
                 # A rejected parameter never starts a job; any later rejection
@@ -178,7 +178,7 @@ class SweepingVibrationsTest(unittest.TestCase):
         self.head.max_velocity, self.head.max_accel = 300., 5000.
         with mock.patch.object(plugin, "CaptureClient", side_effect=RuntimeError("Capture reached")):
             with self.assertRaisesRegex(RuntimeError, "Capture reached"):
-                self.instance.cmd_CALIBRATE(Command(AXIS="x"))
+                self.instance.cmd_CALIBRATE(Command(AXIS="x", SWEEP="1"))
         self.assertEqual(self.head.get_max_velocity(), (300., 5000.))
 
         start, end = self.run_sweep()
@@ -217,7 +217,7 @@ class SweepingVibrationsTest(unittest.TestCase):
         self.standard.freq_end = 5.
         self.bounds["axis_maximum"] = (3.5, 125., 230.)
         with self.assertRaisesRegex(RuntimeError, "Not enough travel"):
-            self.instance.cmd_CALIBRATE(Command(AXIS="x"))
+            self.instance.cmd_CALIBRATE(Command(AXIS="x", SWEEP="1"))
         self.assertEqual(self.machine.moves, [])
 
     def test_invalid_sweep_settings_name_the_offending_setting(self):
@@ -229,7 +229,7 @@ class SweepingVibrationsTest(unittest.TestCase):
                 setattr(self.standard, name, value)
                 with mock.patch.object(plugin, "CaptureClient") as capture:
                     with self.assertRaisesRegex(RuntimeError, error):
-                        self.instance.cmd_CALIBRATE(Command())
+                        self.instance.cmd_CALIBRATE(Command(SWEEP="1"))
                 setattr(self.standard, name, original)
                 capture.assert_not_called()
                 self.assertEqual(self.machine.moves, [])
@@ -240,7 +240,7 @@ class SweepingVibrationsTest(unittest.TestCase):
         self.resonance_config["accel_per_hz"] = "nan"
         with mock.patch.object(plugin, "CaptureClient") as capture:
             with self.assertRaisesRegex(RuntimeError, "accel_per_hz"):
-                self.instance.cmd_CALIBRATE(Command())
+                self.instance.cmd_CALIBRATE(Command(SWEEP="1"))
         capture.assert_not_called()
         self.assertEqual(self.machine.moves, [])
 
@@ -248,7 +248,7 @@ class SweepingVibrationsTest(unittest.TestCase):
         self.standard.get_start_test_points = lambda: [(0., 0., 15.)]
         self.objects["mod_params"] = types.SimpleNamespace(variables={"safe_z": 20.})
         with self.assertRaisesRegex(RuntimeError, "at or above Safe Z"):
-            self.instance.cmd_CALIBRATE(Command())
+            self.instance.cmd_CALIBRATE(Command(SWEEP="1"))
         self.assertEqual(self.machine.moves, [])
 
     def test_toolhead_travels_sideways_only_at_the_higher_of_current_and_test_heights(self):
@@ -305,21 +305,23 @@ class SweepingVibrationsTest(unittest.TestCase):
             self.run_sweep()
         self.assertTrue(self.shaper.enabled)
 
-    def test_both_macros_use_sweeping_vibrations_by_default_and_accept_opt_out(self):
+    def test_both_macros_use_standard_by_default_and_accept_explicit_sweep(self):
         self.standard.get_start_test_points = lambda: [(0., 0., 0.)]
         macro, _ = shaper_macros(self.instance, self.gcode, self.objects)
         for name in ("FORGE_SHAPER", "FORGE_SHAPER_CALIBRATE"):
-            with self.subTest(command=name), mock.patch.object(plugin, "CaptureClient") as capture:
+            for suffix in ("", " SWEEP=0"):
+                command = name + suffix + " AXIS=x"
+                with self.subTest(command=command), mock.patch.object(
+                        plugin, "CaptureClient", side_effect=RuntimeError("Standard capture reached")) as capture:
+                    with self.assertRaisesRegex(RuntimeError, "Standard capture reached"):
+                        macro.run(command)
+                    self.instance.printer.send_event("gcode:command_error")
+                    capture.assert_called_once()
+            with self.subTest(command=name + " SWEEP=1"), mock.patch.object(plugin, "CaptureClient") as capture:
                 with self.assertRaisesRegex(RuntimeError, "at or above Safe Z"):
-                    macro.run(name)
+                    macro.run(name + " SWEEP=1")
                 self.instance.printer.send_event("gcode:command_error")
                 capture.assert_not_called()
-            with self.subTest(command=name + " SWEEP=0"), mock.patch.object(
-                    plugin, "CaptureClient", side_effect=RuntimeError("Standard capture reached")) as capture:
-                with self.assertRaisesRegex(RuntimeError, "Standard capture reached"):
-                    macro.run(name + " SWEEP=0 AXIS=x")
-                self.instance.printer.send_event("gcode:command_error")
-                capture.assert_called_once()
 
     @unittest.skipUnless(os.environ.get("FORGE_SHAPER_HELPER"), "Set FORGE_SHAPER_HELPER for native analysis")
     def test_console_macro_saves_a_sweeping_result_and_applies_its_recommendation(self):
@@ -338,7 +340,7 @@ class SweepingVibrationsTest(unittest.TestCase):
 
         self.shaper.enable_shaping = finish_sensor_read
         macro, messages = shaper_macros(self.instance, self.gcode, self.objects)
-        macro.run("FORGE_SHAPER_CALIBRATE AXIS=y")
+        macro.run("FORGE_SHAPER_CALIBRATE AXIS=y SWEEP=1")
         first_xy = next(i for i, move in enumerate(self.machine.moves) if move[7] or move[8])
         self.assertGreater(first_xy, 0)
         self.assertTrue(all(move[9] > 0. for move in self.machine.moves[:first_xy]))

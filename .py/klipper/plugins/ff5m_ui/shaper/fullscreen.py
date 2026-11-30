@@ -7,7 +7,7 @@ from ui import FLEX, Button, Column, Equal, Flex, Frame, Grid, PageTree, Rect, T
 from ui.actions import Back
 from ui.bindings import bind, derived
 
-from ..calibration_layout import SIDE_INSET
+from ..page_layout import SIDE_INSET
 from ..keys import AppPage
 from .actions import ShaperAction
 from .page import FONT, ShaperRef, axes, chart, scale_button, x_ticks

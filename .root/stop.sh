@@ -11,7 +11,7 @@ if [ -d /etc/init.d ]; then
     
     while read -r file; do
         "$file" stop
-    done < <(find ./etc/init.d/ -type f -name "S*" | sort -r)
+    done < <(find /etc/init.d/ -type f -name "S*" | LC_ALL=C sort -r)
 
     echo "Done"
 fi

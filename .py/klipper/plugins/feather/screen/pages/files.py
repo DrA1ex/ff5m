@@ -10,6 +10,7 @@ import time
 import threading
 
 from ui import ThemeColor
+from ui.layout_helpers import SCREEN_WIDTH
 from ui.lazy import LazyModule
 from ff5m_ui.screen import ScreenPage
 
@@ -35,8 +36,14 @@ class FileBrowserPagesMixin:
         view = str(self._setting("feather_file_view", "list")).strip().lower()
         return view if view in ("list", "tiles") else "list"
 
+    def _file_browser_width(self):
+        screen = getattr(self, "_screen_root", None)
+        return SCREEN_WIDTH if screen is None else screen.bounds.width
+
     def _file_page_size(self):
-        return len(file_browser_ui.TILES if self.file_view == "tiles" else file_browser_ui.ROWS)
+        if self.file_view == "tiles":
+            return file_browser_ui.tile_count(self._file_browser_width(), PREVIEW_MASK_SIZE[0])
+        return len(file_browser_ui.ROWS)
 
     def _normalize_file_source(self):
         source = self.file_source
@@ -242,15 +249,25 @@ class FileBrowserPagesMixin:
 
     def _file_browser_page(self):
         pages = self.__dict__.setdefault("_file_pages", {})
-        if self.file_view not in pages:
-            pages[self.file_view] = (file_browser_ui.create_tile_page(PREVIEW_MASK_SIZE) if self.file_view == "tiles"
-                                     else file_browser_ui.create_list_page())
-        return pages[self.file_view]
+        width = self._file_browser_width()
+        page = pages.get(self.file_view)
+        if page is None or page.bounds.width != width:
+            page = (file_browser_ui.create_tile_page(PREVIEW_MASK_SIZE, width) if self.file_view == "tiles"
+                    else file_browser_ui.create_list_page(width))
+            pages[self.file_view] = page
+        return page
 
     def _file_browser_content(self):
-        title = ("Preview files" if getattr(self, "model_preview_file_select", False)
-                 else "USB files" if self.file_source == "usb" else "Print files")
-        return self._file_browser_page(), title, True
+        page = self._file_browser_page()
+        # Keep the centered title clear of the view controls in a compact header.
+        compact = page.bounds.width <= 720
+        if getattr(self, "model_preview_file_select", False):
+            title = "Preview" if compact else "Preview files"
+        elif self.file_source == "usb":
+            title = "USB" if compact else "USB files"
+        else:
+            title = "Files" if compact else "Print files"
+        return page, title, True
 
     def _write_file_browser_values(self):
         pagination = Pagination(self.file_entries, self.file_page, self._file_page_size())
@@ -495,7 +512,7 @@ class FileBrowserPagesMixin:
         repeat = bool(getattr(self, "file_confirm_repeat", False))
         pages = self.__dict__.setdefault("_file_confirm_pages", {})
         if repeat not in pages:
-            pages[repeat] = file_confirm_ui.create_page(self.renderer, repeat)
+            pages[repeat] = file_confirm_ui.create_page(repeat)
         return pages[repeat]
 
     def _file_confirm_content(self):

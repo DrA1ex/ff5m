@@ -8,14 +8,13 @@ import struct
 import unittest
 
 from tests.test_feather_workflows import FEATHER, FILES, base_controller
-from tests.feather_render_test_helper import shown_actions
+from tests.feather_render_test_helper import RenderFrame, shown_actions, shown_hitboxes
 from tests.feather_typer_loop import TyperLoop, wait_for
 from feather_ui_test import runner as UI_TEST
 
 from feather.previews import PREVIEW_MASK_SIZE
 from ff5m_ui import file_browser as file_browser_ui
-from ff5m_ui.file_browser import TILE_HEIGHT, TILE_WIDTH, TILE_X, TILE_Y
-from ui.theme import ThemeRole
+from ui import Rect
 
 
 WIDTH, HEIGHT = PREVIEW_MASK_SIZE
@@ -94,6 +93,55 @@ class FileBrowserOnTheLoopTest(unittest.TestCase):
             self.assertTrue(typer.drew("part-1"))
         self.assertEqual(len(controller.file_worker.callbacks), 2)
 
+    def test_narrow_grid_pages_keep_every_file_selectable(self):
+        for width in (720, 640):
+            with self.subTest(width=width):
+                controller, typer = self.browser("tiles")
+                root = controller._ensure_screen_root()
+                # Shrink the file page within the host screen's fixed chrome.
+                root.bounds = Rect(0, 0, width, root.bounds.height)
+                controller._show_page(FEATHER.ScreenPage.FILE_BROWSER)
+                self.assertTrue(typer.drew("part-1"))
+                self.assertTrue(typer.drew("FILES"))
+                actions = shown_actions(root)
+                self.assertIn("file.next", actions)
+                self.assertNotIn("file.item2", actions)
+                controller._handle_file_action("file.next")
+                self.assertTrue(typer.drew("part-3"))
+                self.assertIn("file.prev", shown_actions(root))
+                self.assertNotIn("file.next", shown_actions(root))
+                controller._handle_file_action("file.item0")
+                self.assertEqual(controller.selected_file.name, "part-2.gcode")
+
+    def test_the_page_counter_keeps_clear_of_the_buttons_as_it_grows(self):
+        for view, width in (("list", 800), ("tiles", 640)):
+            with self.subTest(view=view, width=width):
+                controller, typer = self.browser(view)
+                root = controller._ensure_screen_root()
+                root.bounds = Rect(0, 0, width, root.bounds.height)
+                controller.file_entry_cache["internal"] = entries(140 * controller._file_page_size())
+                controller.file_page = 8
+                controller._show_page(FEATHER.ScreenPage.FILE_BROWSER)
+
+                first = 0
+                clearances = []
+                for label in ("9 / 140", "10 / 140"):
+                    batch = typer.wait_for_batch(first, lambda commands: any(label in cmd for cmd in commands))
+                    self.assertIsNotNone(batch, label)
+                    frame = RenderFrame(batch, controller.renderer)
+                    counter = frame.text(label)
+                    text_width = controller.renderer.text_width(label, counter.font)
+                    left = counter.x - text_width // 2
+                    hits = {hit.action: hit for hit in frame.hitboxes}
+                    previous, following = hits["file.prev"], hits["file.next"]
+                    clearance = min(left - (previous.x + previous.width), following.x - (left + text_width))
+                    self.assertGreaterEqual(clearance, 8)
+                    clearances.append(clearance)
+                    if label == "9 / 140":
+                        first = len(typer.history())
+                        controller._handle_file_action("file.next")
+                self.assertAlmostEqual(*clearances, delta=1)
+
     def test_the_loop_repaints_only_the_tile_whose_preview_arrived(self):
         controller, typer = self.browser("tiles")
         with self.assertNoLogs(level="WARNING"):
@@ -105,36 +153,36 @@ class FileBrowserOnTheLoopTest(unittest.TestCase):
                 frames, lambda batch: any(getattr(command, "payload", None) == mask(0x0f) for command in batch))
             self.assertIsNotNone(drawn)
 
-        panel = controller.renderer.panel(TILE_X[0], TILE_Y, TILE_WIDTH, TILE_HEIGHT,
-                                          ThemeRole.BUTTON_BORDER, ThemeRole.BUTTON_BACKGROUND, 2)
-        self.assertEqual(list(drawn[:2]), [str(command) for command in panel])
-        self.assertTrue(any(getattr(command, "payload", None) == mask(0x0f) for command in drawn))
-        # The other tiles and the page around them stay as they are.
-        painted = [str(command) for command in drawn if "hitbox" not in str(command)]
-        self.assertFalse(any("-p %d %d " % (TILE_X[1], TILE_Y) in command for command in painted))
-        self.assertEqual(sum(command.startswith("--batch fill") for command in painted), 1)
+        tile = next(hit for hit in shown_hitboxes(controller.renderer) if hit.action == "file.item0")
+        shapes = RenderFrame(drawn, controller.renderer).shapes
+        self.assertTrue(shapes)
+        self.assertTrue(all(tile.x <= shape.bounds.x and shape.bounds.right <= tile.x + tile.width
+                            and tile.y <= shape.bounds.y and shape.bounds.bottom <= tile.y + tile.height
+                            for shape in shapes))
         self.assertIn("file.item0", shown_actions(controller._screen_root))
 
     def test_the_loop_shows_a_pressed_tile_and_its_late_preview_keeps_the_press(self):
         controller, typer = self.browser("tiles")
-        pressed_panel = controller.renderer.panel(TILE_X[0], TILE_Y, TILE_WIDTH, TILE_HEIGHT, FEATHER.ThemeColor.BRIGHT,
-                                                  FEATHER.ThemeColor.PRESSED_BACKGROUND, 3)
-        expected = [str(command) for command in pressed_panel]
+        pressed = controller.renderer.color(FEATHER.ThemeColor.PRESSED_BACKGROUND)
+
+        def pressed_face(batch):
+            return any(command.startswith("--batch fill ") and command.endswith(" -c " + pressed)
+                       for command in batch)
+
         with self.assertNoLogs(level="WARNING"):
             controller._show_page(FEATHER.ScreenPage.FILE_BROWSER)
             self.assertTrue(typer.drew("LOADING..."))
             frames = len(typer.history())
             typer.tell("button %s down" % typer.wire("file.item0"))
             self.assertIsNotNone(typer.wait_for_batch(
-                frames, lambda batch: list(batch[:2]) == expected))
+                frames, pressed_face))
             frames = len(typer.history())
             self.preview_done(controller, 0x3c)
             drawn = typer.wait_for_batch(
                 frames, lambda batch: any(getattr(command, "payload", None) == mask(0x3c) for command in batch))
             self.assertIsNotNone(drawn)
 
-        self.assertEqual(list(drawn[:2]), expected)
-        self.assertTrue(any(getattr(command, "payload", None) == mask(0x3c) for command in drawn))
+        self.assertTrue(pressed_face(drawn))
 
 
     def test_the_ui_test_captures_the_browser_once_its_scan_and_previews_are_in(self):
