@@ -65,11 +65,11 @@ If later adjustments affect the printer's geometry or motion parameters, recreat
 
 ## Safe Z calibration
 
-Safe Z defines the absolute Z height used for safe lateral movements above the bed, including parking, nozzle cleaning, and calibration.
+Safe Z defines the absolute Z height used for safe lateral movements above the bed, including parking, nozzle cleaning, and calibration. It is not the same as the Z offset or the relative parking lift (`park_dz`).
 
-The default value is 10 mm. This is a machine coordinate, not a guaranteed physical clearance between the nozzle and the build plate.
+The default value is 10 mm. This is a machine coordinate, not a guaranteed physical clearance between the nozzle and the build plate. The actual clearance may be smaller after adjusting the bed screws, installing a longer nozzle, or changing the build plate.
 
-Recalibrate Safe Z after changing the nozzle, build plate, or bed geometry.
+Recalibrate Safe Z after any change affecting the nozzle-to-bed geometry.
 
 ### Using Feather
 
@@ -196,7 +196,7 @@ Choose the vibration method:
 
 Sweeping requires approximately 20 mm of free travel on each side of the test point. The test height must be at or above Safe Z.
 
-Start the calibration, review the generated graphs and recommended shaper settings, and save the result.
+Start the calibration and review the generated graphs. Feather automatically selects the recommended shaper settings for each axis, but you can choose alternative settings before saving the result.
 
 Use **LAST RESULTS** to review previous measurements without repeating the calibration.
 
@@ -400,6 +400,8 @@ Enable automatic loading of the saved profile:
 ```gcode
 SET_MOD PARAM=disable_skew VALUE=0
 ```
+
+Alternatively, you can define the skew correction directly in `user.cfg` using Klipper's skew correction configuration.
 
 ## Post-Calibration
 

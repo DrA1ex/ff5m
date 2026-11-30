@@ -11,7 +11,7 @@ Available with Feather, Guppy, and Headless. The Stock screen uses the original 
 
 ## Quick start
 
-Power Loss Recovery is **enabled by default** in new Forge-X 1.4.2 configurations.
+Power Loss Recovery is **enabled by default** in new Forge-X 1.4.2 configurations. If you upgraded from an older version and had not enabled it, check the setting: updates preserve its previous value.
 
 **Feather:** MOD PARAMETERS → PAUSE, END & RECOVERY
 

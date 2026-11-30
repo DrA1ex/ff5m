@@ -163,8 +163,8 @@ The correction is rejected if the spread between measurements reaches the tolera
 
 `bed_mesh_validation_z_offset_mode` selects how the correction is applied:
 
-- **ADJUST** (default) — add it to the existing offset.
-- **REPLACE** — replace the existing offset.
+- **ADJUST** (default) — adds the correction, preserving the existing calibration offset.
+- **REPLACE** — replaces the offset; use it if the old offset compensated for a previous mesh height error.
 
 For example, with an existing offset of +0.05 mm and a measured difference of −0.20 mm, ADJUST produces −0.15 mm and REPLACE produces −0.20 mm.
 
@@ -265,7 +265,7 @@ Set `disable_screen_led=1` to give Forge-X exclusive LED control in Stock mode. 
 
 **Feather:** MOD PARAMETERS → PAUSE, END & RECOVERY
 
-- `stop_motor` — automatically disables motors after a print.
+- `stop_motor` — automatically disables motors 90 seconds after printing finishes.
 - `auto_reboot` — automatically restarts the printer after a completed print.
 
 Stock-screen dialog handling is configured separately through `close_dialogs`.
@@ -317,7 +317,9 @@ For long or complex prints, reduce unnecessary system load:
 - Use the lightweight Forge-X camera implementation, reduce camera resolution or frame rate, or disable the camera.
 - Avoid running unnecessary services.
 
-Use `MEM` to inspect memory usage.
+Run `MEM` after boot and while reproducing the problem. As a general guideline, try to keep memory usage below 75–80%.
+
+See the [FAQ](FAQ.md#what-causes-timer-too-close-or-mcu-errors-e0011) for troubleshooting memory-related and MCU errors.
 
 <a id="klipper-timing-and-cpu-contention"></a>
 <a id="do-not-disable-swap-to-save-resources"></a>

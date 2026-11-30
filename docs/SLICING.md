@@ -6,7 +6,7 @@ The examples below are for **OrcaSlicer**. If you use another slicer, adjust the
 
 ## Start and End G-code
 
-Open **Printer Settings → Machine G-code** and replace the default start and end G-code.
+Open **Printer Settings → Machine G-code** and replace the default start and end G-code. Keep the entire `START_PRINT` command on a single line, including all its parameters.
 
 ### For Feather, Guppy, or Headless
 
@@ -40,7 +40,6 @@ M104 S[nozzle_temperature_initial_layer]
 END_PRINT
 ```
 
-Keep `START_PRINT` on a single line.
 
 ## Configuring Moonraker / Klipper connection
 
@@ -166,7 +165,7 @@ MD5 validation protects against printing corrupted G-code files.
 
 **If you use OrcaSlicer 3MF files with Forge-X 1.4.2 or newer, no additional configuration is required.** The embedded checksum is verified automatically during import.
 
-For plain G-code files, enable the `check_md5` mod parameter and configure the slicer as described below.
+For plain G-code, `check_md5` is enabled by default, but the slicer must add a checksum using the script below.
 
 ### Enabling MD5 Checksum Validation
 

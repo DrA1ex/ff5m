@@ -9,7 +9,11 @@
 
 ## Stock firmware compatibility
 
-Forge-X runs on top of the original FlashForge system and uses the existing hardware platform and MCU firmware. Updating the stock firmware is generally unnecessary. If you use the legacy Stock screen, see [Stock Screen](SCREEN.md#stock-screen-legacy) for firmware-specific recommendations.
+Forge-X runs on top of the original FlashForge system. The underlying Linux system, kernel, and MCU firmware remain the same across supported stock firmware versions.
+
+Stock firmware updates mainly affect the Stock screen and related FlashForge services, which Forge-X does not rely on when using Feather, Guppy, or Headless. Therefore, there is no need to update or downgrade the stock firmware.
+
+If you use the legacy Stock screen, see [Stock Screen](SCREEN.md#stock-screen-legacy) for firmware-specific recommendations.
 
 Stock firmware updates and factory images may reset printer configuration values. [Back up your configuration](CONFIGURATION.md#backup-management) and verify calibration before printing.
 
@@ -30,4 +34,4 @@ For installation, download the Forge-X image for your printer model: `Adventurer
 
 ## Supported combinations
 
-Both printer models are supported with the stock firmware versions listed above. For installation, see [Installation](INSTALL.md). For assistance, include the printer model, stock firmware version, and Forge-X version when reporting a problem.
+Both printer models are supported with the stock firmware versions listed above. For installation, see [Installation](INSTALL.md). For assistance, include the printer model, stock firmware version, Forge-X version, and active display mode when reporting a problem.
