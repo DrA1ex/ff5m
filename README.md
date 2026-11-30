@@ -35,8 +35,6 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 - Do not install additional software unless you fully understand what you are doing.
 - Keep installation, uninstallation, and recovery logs.
 
-<a id="quick-start"></a>
-
 ## TL;DR
 
 > [!CAUTION]
@@ -44,11 +42,11 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 
 1. Uninstall any other installed mods (make a backup!).
 2. [Install Forge-X](/docs/INSTALL.md#flashing-the-firmware-image).
-3. **Mandatory:** Read [how bed meshing works](/docs/CALIBRATION.md#before-you-start) before calibration.
-4. Complete the [Setup Wizard](/docs/FEATHER.md#initial-setup) and apply the recommended settings. Verify [Safe Z](/docs/CALIBRATION.md#safe-z-calibration) before probing.
-5. Update slicer [Start and End G-code](/docs/SLICING.md#for-feather-guppy-or-headless).
-6. Configure slicer [Host Type](/docs/SLICING.md#configuring-moonraker--klipper-connection).
-7. Enable [**Use 3MF instead of G-code**](/docs/SLICING.md#3mf-support-recommended) in OrcaSlicer 2.4.0+ (includes MD5), or configure [MD5 validation](/docs/SLICING.md#enabling-md5-checksum-validation) for plain G-code.
+3. Complete the [Setup Wizard](/docs/FEATHER.md#initial-setup) and apply the recommended settings.
+4. Update slicer [Start and End G-code](/docs/SLICING.md#for-feather-guppy-or-headless).
+5. Configure slicer [Host Type](/docs/SLICING.md#configuring-moonraker--klipper-connection).
+6. Enable [**Use 3MF instead of G-code**](/docs/SLICING.md#3mf-support-recommended) in OrcaSlicer 2.4.0+ (includes MD5), or configure [MD5 validation](/docs/SLICING.md#enabling-md5-checksum-validation) for plain G-code.
+7. **Mandatory:** Read [how bed meshing works](/docs/CALIBRATION.md#before-you-start).
 8. **Mandatory:** Complete [bed leveling](/docs/CALIBRATION.md#bed-leveling-screws) and save a valid [bed mesh](/docs/CALIBRATION.md#bed-mesh-calibration) after the last screw adjustment.
 9. Verify the [Z offset](/docs/CALIBRATION.md#z-offset-calibration). Input Shaper and all other [calibrations](/docs/CALIBRATION.md) are recommended.
 10. Keep Forge-X up to date using [OTA updates](/docs/INSTALL.md#ota-updates).
@@ -109,8 +107,6 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 - [Custom macros, modules, dialogs, and services](/docs/EXTENDING.md).
 - Root access, zsh, oh-my-zsh, and Entware.
 - [Buzzer and MIDI melodies](/docs/PRINTING.md#sound).
-
-<a id="why-forge-x-and-how-it-is-built"></a>
 
 ## Why Forge-X
 

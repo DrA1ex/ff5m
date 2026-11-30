@@ -4,9 +4,7 @@ Feather is the default touchscreen interface of Forge-X. To switch from another 
 
 ## Initial setup
 
-On the first startup, Feather guides you through network configuration, theme selection, time zone, recommended settings, and calibration. The setup wizard saves your progress and can resume after a restart.
-
-Read [Calibration](CALIBRATION.md#before-you-start) before starting the calibration steps. Verify Safe Z before probing. The wizard requires a saved bed mesh; Safe Z calibration is recommended and Input Shaper is optional. Complete bed leveling before saving the final mesh, or recreate the mesh if the bed screws are adjusted afterward. Verify the Z offset separately before printing.
+On the first startup, Feather guides you through network configuration, theme selection, time zone, recommended settings, and essential calibrations. The setup wizard saves your progress and can resume after a restart. Complete and save the bed mesh before printing.
 
 You can reopen the wizard from **CONTROL → SETTINGS → SETUP WIZARD**.
 

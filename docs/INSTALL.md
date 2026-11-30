@@ -34,10 +34,9 @@ Forge-X uses the same installation mechanism as the stock firmware.
 
 After a fresh installation, the printer boots into Feather.
 
-1. Read [how bed meshing works](/docs/CALIBRATION.md#before-you-start) before calibration.
-2. Complete the [Setup Wizard](/docs/FEATHER.md#initial-setup) and verify Safe Z before probing.
-3. Configure your [slicer](/docs/SLICING.md).
-4. Complete the required [calibrations](/docs/CALIBRATION.md) before printing.
+1. Complete the [Setup Wizard](/docs/FEATHER.md#initial-setup).
+2. Configure your [slicer](/docs/SLICING.md).
+3. Complete the required [calibrations](/docs/CALIBRATION.md) before printing.
 
 **Do not start printing until you have completed bed leveling, saved a valid bed mesh after the last screw adjustment, and verified the Z offset.**
 
@@ -61,7 +60,7 @@ OTA updates are available for Forge-X, Fluidd, and Mainsail. The web interfaces 
 
 Upgrading between release series (e.g. 1.3.x → 1.4.x) requires installing a full firmware image.
 
-There is no need to uninstall Forge-X first. Existing Forge-X settings and calibration are preserved. Check the release notes and verify your settings and calibration before printing; recalibrate if the update changes motion, probing, or printer configuration.
+There is no need to uninstall Forge-X first. Existing Forge-X settings and calibration are preserved.
 
 ### Self-update (without USB)
 

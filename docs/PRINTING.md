@@ -86,7 +86,7 @@ Forge-X uses the printer's load cell to detect unexpected force on the build pla
 
 **Feather:** MOD PARAMETERS → BED PROTECTION
 
-- `weight_check` — enables collision protection (disabled by default; enable only after verifying load-cell readings).
+- `weight_check` — enables collision protection (disabled by default, but strongly recommended).
 - `weight_check_max` — maximum allowed load in grams (default: 1200).
 - `weight_check_mode` — selects the protection action.
 
