@@ -19,7 +19,7 @@ The two printers share the same platform. The Forge-X default `printer.base.cfg`
 
 The models share the same platform, with differences in fans, enclosure panels, and the TVOC sensor.
 
-The only difference when installing is the file name: for the Pro the image is renamed to `Adventurer5MPro-ForgeX-x.x.x.tgz` ([Installation](INSTALL.md#flashing-the-firmware-image)).
+For installation, download the Forge-X image for your printer model: `Adventurer5M-ForgeX-x.x.x.tgz` for the 5M or `Adventurer5MPro-ForgeX-x.x.x.tgz` for the 5M Pro ([Installation](INSTALL.md#flashing-the-firmware-image)).
 
 ## Supported combinations
 
