@@ -33,7 +33,7 @@ Recovery runs independently of the normal Forge-X services and provides several 
 
 **SYSTEM / DIAGNOSTICS**
 
-- **CHECK SYSTEM FILES** — verify system file integrity.
+- **CHECK SYSTEM FILES** — verifies system files against the bundled MD5 checksums and offers the Full Recovery image if missing or corrupted files are detected.
 - **STORAGE** — view disk usage, check filesystems, and remove large files or folders.
 - **CREATE DIAGNOSTICS** — collect logs and system information for troubleshooting.
 - **HARDWARE TUNING** — configure CPU speed, eMMC performance, and available RAM.
@@ -47,7 +47,7 @@ Filesystem checks are read-only and do not repair filesystem errors. Deleting fi
 - **FORGE-X RELEASES** — download and install Forge-X.
 - **STOCK FIRMWARE** — install stock or factory firmware for your printer model. Factory images are marked `Factory`.
 - **RECOVERY IMAGES** — download and run system recovery images.
-- **DOWNLOADED IMAGES** — manage and install previously downloaded images.
+- **DOWNLOADED IMAGES** — manage and install previously downloaded images. Images are stored in `/data/forge-x-recovery`. You can remove individual images manually or clear all downloads from Recovery.
 
 Downloading images requires a network connection. The printer model is detected automatically. Stock and factory images are listed in the [Stock](https://github.com/DrA1ex/ff5m/releases/tag/Stock) and [factory](https://github.com/DrA1ex/ff5m/releases/tag/factory) releases.
 
@@ -122,7 +122,9 @@ Then choose a recovery image:
 
 Use Dry Run first to identify the problem.
 
-If recovery fails, try [flashing factory firmware](UNINSTALL.md#flashing-factory-firmware).
+If the problem may be configuration-related, first create and download a backup through **BACKUP / RESET** in the Recovery Menu, then reset the configuration and recalibrate the printer.
+
+Both factory firmware and system recovery images can be downloaded and installed directly from **FIRMWARE / RESTORE** in the Recovery Menu. If Recovery is unavailable, see [flashing factory firmware](UNINSTALL.md#flashing-factory-firmware).
 
 ## Recovery using UART
 

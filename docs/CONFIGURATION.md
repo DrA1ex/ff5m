@@ -49,7 +49,7 @@ The following sections cover the most important Forge-X parameters. Use `LIST_MO
 
 ### Movement and automation
 
-- `safe_z` — absolute Z height for safe lateral movements. Default: 10 mm. See [Safe Z calibration](CALIBRATION.md#safe-z-calibration).
+- `safe_z` — absolute Z height for safe lateral movements. Default: 10 mm; minimum: 1 mm. See [Safe Z calibration](CALIBRATION.md#safe-z-calibration).
 - `pause_z_min` — minimum absolute Z position when parking for a pause. Default: 50 mm.
 - `auto_reboot` — automatic restart after printing: `OFF`, `SIMPLE_90` or `FIRMWARE_90` (after 90 seconds).
 - `power_loss_recovery` — enables [Power Loss Recovery](POWER_LOSS_RECOVERY.md).
@@ -122,7 +122,7 @@ The following options are specific to stock firmware integration:
 ### Experimental settings
 
 - `klipper_rt` — gives Klipper low real-time scheduling priority. Does not resolve memory-pressure stalls.
-- `user_plugins_override_patches` — allows [user Klipper packages](EXTENDING.md#your-own-klipper-packages) to replace Forge-X patches. Requires a printer reboot.
+- `user_plugins_override_patches` — allows [user Klipper packages](EXTENDING.md#your-own-klipper-packages) to override Forge-X's own Klipper patches. This option is not required when replacing unmodified Stock Klipper modules. Requires a printer reboot.
 
 Both options are disabled by default.
 
@@ -256,8 +256,17 @@ Edit **Configuration → mod_data → user.moonraker.conf**.
 For example:
 
 ```cfg
+# Require authentication
 [authorization]
 force_logins: true
+
+# Send a notification when printing finishes
+[notifier my_notifier]
+url: http://example.com/notify
+events: complete
+body: Print finished
 ```
+
+Restart Moonraker or the printer to apply the changes.
 
 See [Moonraker settings](EXTENDING.md#moonraker-settings) for additional options and integrations.

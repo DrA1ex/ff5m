@@ -39,7 +39,7 @@ Useful addresses:
 
 Forge-X automatically manages two camera entries in Fluidd and Mainsail: **4gx_camera** and **4gx_screen**. Their visibility follows the corresponding mod settings and overrides manual enable/disable changes on the next settings change or reboot. Rotation, flip, frame rate, and other webcam preferences are preserved. Deleted entries are not recreated.
 
-When upgrading from an older Forge-X version, existing `[webcam cam]` settings in `user.moonraker.conf` are migrated automatically. Both camera entries may appear until the next reboot.
+When upgrading from an older Forge-X version, existing `[webcam cam]` settings in `user.moonraker.conf` are automatically migrated to **4gx_camera**, and the original section is commented out. Both camera entries may appear until the next reboot.
 
 ## Camera settings
 
@@ -101,7 +101,7 @@ To enable and configure it while the printer is idle:
 
 Available capture settings:
 
-- **Timelapse interval:** layers (default), time, or print progress. The default intervals are one layer, 30 seconds, and 0.5%, respectively.
+- **Timelapse interval:** layers (default), time, or print progress. The default intervals are one layer, 30 seconds, and 0.5%, respectively. Fractional percentage values are supported in progress mode.
 - **Park for photos:** moves the print head aside before each photo. Off by default.
 - **Final photo:** parks the print head and captures the finished print. On by default.
 
@@ -115,7 +115,11 @@ Finished videos are available in Mainsail's **Timelapse** view.
 
 On Feather, Guppy, and Headless, if the previous video is still being rendered when a new print starts, you can wait, cancel the new print, or cancel the timelapse and continue printing.
 
-See [Timelapse macros](MACROS.md#timelapse) for manual control.
+To stop capturing further timelapse photos during a print, run `TIMELAPSE_PRINT ENABLE=0`. The command takes effect after the current G-code operation completes and does not remove previously captured photos.
+
+To skip all photos, including the first one, disable timelapse in the mod settings before starting the print.
+
+See [Timelapse macros](MACROS.md#timelapse) for additional manual controls.
 
 ## Viewing the printer screen
 

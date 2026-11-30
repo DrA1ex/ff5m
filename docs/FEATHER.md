@@ -20,6 +20,9 @@ The first touch after the panel dims only wakes the display. Touch again to use 
 2. On the confirmation screen, select **PREVIEW** to inspect the model. Enable **REBUILD BED MESH** if you want a fresh full-bed mesh for this print; this also replaces adaptive meshing when KAMP is enabled.
 3. Select **START PRINT** on the confirmation screen or **PRINT** in the model preview.
 
+> [!IMPORTANT]
+> Do not disconnect a USB drive while Feather is accessing its files or while printing directly from it.
+
 Back from the model preview returns to the file browser. To return to print confirmation instead, disable **Preview back to files** under **CONTROL → SETTINGS → MOD PARAMETERS → USABILITY**.
 
 If you select **SAVE MESH FOR FUTURE PRINTS**, Feather asks you to confirm after the print succeeds. Confirming saves the mesh permanently and restarts Klipper. Postponing leaves it available only for the current session.
