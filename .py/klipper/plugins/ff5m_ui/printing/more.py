@@ -21,10 +21,12 @@ def create_page():
                        font="JetBrainsMono Bold 10pt").height(64).ref("more.filament"),
                 Button(PrintingAction(PrintingRoute.MORE_EXCLUDE), "Exclude Model",
                        font="JetBrainsMono Bold 10pt").height(64).ref("more.exclude"),
+                Button(PrintingAction(PrintingRoute.MORE_HEAT), "Heating / Fan",
+                       font="JetBrainsMono Bold 10pt").height(64).ref("more.heat"),
                 gap=8,
             ).margin(16),
             action=PrintingAction(PrintingRoute.MORE_CLOSE), border=ThemeColor.PRIMARY, line_width=3,
-        ).size(308, 168).align("left", "top").offset(294, 186).ref("more.popup"),
+        ).size(308, 240).align("left", "top").offset(294, 114).ref("more.popup"),
         Rect(0, 0, 800, 480), page_id=AppPage.PRINT_MORE,
     )
     page.title = "Print More"

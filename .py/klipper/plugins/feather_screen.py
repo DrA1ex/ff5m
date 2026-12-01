@@ -165,7 +165,7 @@ ACTIVE_PRINT_STATES = frozenset((
 ))
 
 IDLE_ONLY_NAVIGATION_ACTIONS = frozenset((
-    "nav.files", "nav.control", "nav.move", "nav.heat", "nav.filament",
+    "nav.files", "nav.control", "nav.move", "nav.filament",
     "nav.calibration", "nav.settings", "home.last_job",
 ))
 
@@ -1217,9 +1217,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 self._cancel_delayed_tasks()
                 self._show_page(ScreenPage.CONTROL_MOVE)
             elif action == "nav.heat":
-                self.heat_return_page = self.page
-                self._cancel_delayed_tasks()
-                self._show_page(ScreenPage.CONTROL_HEAT)
+                self._open_heat()
             elif action == "nav.filament":
                 self._open_filament(False)
             elif action == "nav.calibration":
@@ -1653,8 +1651,10 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         elif self.page == ScreenPage.MAIN_MENU:
             self._show_page(ScreenPage.IDLE_HOME)
         elif self.page == ScreenPage.CONTROL_HEAT:
-            self._show_page(getattr(
-                self, "heat_return_page", ScreenPage.CONTROL_HOME))
+            return_page = getattr(self, "heat_return_page", ScreenPage.CONTROL_HOME)
+            if return_page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
+                return_page = self.page_for_print_state()
+            self._show_page(return_page)
         elif self.page == ScreenPage.CONTROL_MOVE:
             self._show_page(getattr(
                 self, "move_return_page", ScreenPage.CONTROL_HOME))
@@ -2656,6 +2656,9 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 and self.page not in (ScreenPage.TIMELAPSE_WAIT,
                                       ScreenPage.OPERATION_CANCEL)):
             self._show_page(ScreenPage.TIMELAPSE_WAIT)
+        elif (old_state in ACTIVE_PRINT_STATES and new_state in ACTIVE_PRINT_STATES
+              and self.page == ScreenPage.CONTROL_HEAT):
+            pass
         elif new_state in (PrintState.PREPARING, PrintState.PRINTING):
             if (self.page not in (
                     ScreenPage.PRINTING, ScreenPage.TIMELAPSE_WAIT,

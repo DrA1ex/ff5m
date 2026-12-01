@@ -34,7 +34,8 @@ move_ui = LazyModule("ff5m_ui.move.runtime")
 preview_actions = LazyModule("ff5m_ui.model_preview.actions")
 printing_ui = LazyModule("ff5m_ui.printing.runtime")
 z_offset_ui = LazyModule("ff5m_ui.z_offset.runtime")
-PRINT_MORE_ROUTES = (PrintingRoute.MORE_CLOSE, PrintingRoute.MORE_FILAMENT, PrintingRoute.MORE_EXCLUDE)
+PRINT_MORE_ROUTES = (PrintingRoute.MORE_CLOSE, PrintingRoute.MORE_FILAMENT,
+                     PrintingRoute.MORE_EXCLUDE, PrintingRoute.MORE_HEAT)
 SAFE_Z_ADJUST_STEP = 1.0
 JOG_STEP_MINIMUM = 0.1
 JOG_STEP_MAXIMUM = 100.0
@@ -492,9 +493,7 @@ class FeatherControlsMixin:
             self._show_page(ScreenPage.CONTROL_MOVE)
             return
         if route == HomeRoute.HEAT:
-            self.heat_return_page = self.page
-            self._cancel_delayed_tasks()
-            self._show_page(ScreenPage.CONTROL_HEAT)
+            self._open_heat()
             return
         if route == HomeRoute.FILAMENT:
             self._open_filament(False)
@@ -769,6 +768,12 @@ class FeatherControlsMixin:
         else:
             raise KeyError("Unsupported Z-offset command: %s" % key)
 
+    def _open_heat(self):
+        self.heat_return_page = self.page
+        if not self._safety_print_active(self.reactor.monotonic()):
+            self._cancel_delayed_tasks()
+        self._show_page(ScreenPage.CONTROL_HEAT)
+
     def _heat_page(self):
         return heat_ui.get_page(self.heating_materials, self.renderer)
 
@@ -776,7 +781,6 @@ class FeatherControlsMixin:
         return self._heat_page(), "Heat / fan", True
 
     def _open_heat_target(self, nozzle):
-        self._require_idle()
         heater = self.extruder.heater if nozzle else self.heater_bed
         minimum, maximum = self._heater_target_limits(heater, 300 if nozzle else 130)
         maximum = math.floor(maximum)
@@ -806,7 +810,6 @@ class FeatherControlsMixin:
             target = spec.parse(draft)
         except ValueError:
             return
-        self._require_idle()
         self._set_heat_target(instance.content["nozzle"], target)
         self._close_dialog(instance, paint=False)
         if self.page == ScreenPage.CONTROL_HEAT:

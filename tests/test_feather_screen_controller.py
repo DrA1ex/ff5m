@@ -180,7 +180,7 @@ class ControllerSafetyTest(unittest.TestCase):
             self.assertIn(wire_id, available)
 
     def test_home_semantic_route_preserves_existing_navigation(self):
-        controller = ScenarioController.__new__(ScenarioController)
+        controller = base_controller()
         controller.page = FEATHER.ScreenPage.IDLE_HOME
         controller._cancel_delayed_tasks = mock.Mock()
         shown = []

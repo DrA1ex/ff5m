@@ -3430,7 +3430,6 @@ class MotionHeatSettingsTest(unittest.TestCase):
     def test_manual_control_navigation_is_rejected_locally_during_print(self):
         cases = (
             ("nav.move", FEATHER.ScreenPage.IDLE_HOME),
-            ("nav.heat", FEATHER.ScreenPage.IDLE_HOME),
             ("nav.filament", FEATHER.ScreenPage.IDLE_HOME),
             ("home.last_job", FEATHER.ScreenPage.IDLE_HOME),
             ("nav.files", FEATHER.ScreenPage.MAIN_MENU),
@@ -3460,6 +3459,50 @@ class MotionHeatSettingsTest(unittest.TestCase):
                     self.assertEqual(pages, [])
                     self.assertEqual(controller.gcode.commands, [])
                     self.assertEqual(notices, ["UNAVAILABLE DURING PRINT"])
+
+    def test_dashboard_heat_navigation_during_print_returns_home(self):
+        for state in ("printing", "paused"):
+            with self.subTest(state=state):
+                controller = base_controller(state)
+                controller.home_during_print = True
+                controller.last_action_time = -1.0
+                controller._show_page = lambda page: setattr(controller, "page", page)
+
+                controller._dispatch_action("nav.heat")
+
+                self.assertEqual(controller.page, FEATHER.ScreenPage.CONTROL_HEAT)
+                self.assertEqual(controller.gcode.commands, [])
+                controller._go_back()
+                self.assertEqual(controller.page, FEATHER.ScreenPage.IDLE_HOME)
+
+    def test_print_more_heat_returns_to_current_print_page(self):
+        for state, source, next_state, next_page in (
+            ("printing", FEATHER.ScreenPage.PRINTING, "paused", FEATHER.ScreenPage.PAUSED),
+            ("paused", FEATHER.ScreenPage.PAUSED, "printing", FEATHER.ScreenPage.PRINTING),
+        ):
+            with self.subTest(state=state):
+                controller = base_controller(state)
+                controller.page = source
+                controller.last_action_time = -1.0
+                controller._show_page = lambda page: setattr(controller, "page", page)
+                rendering = composed_controller_surface(controller, lambda: None)
+
+                controller._dispatch_action("print.more")
+                self.assertEqual(controller._current_dialog(), FEATHER.ScreenDialog.PRINT_MORE)
+                self.assertTrue(rendering.latest.has_action("more.heat"))
+                controller.reactor.now += 1.0
+                controller._dispatch_action("more.heat")
+                self.assertIsNone(controller._current_dialog())
+                self.assertEqual(controller.page, FEATHER.ScreenPage.CONTROL_HEAT)
+                self.assertEqual(controller.gcode.commands, [])
+
+                controller.print_stats.status["state"] = next_state
+                controller._change_print_state(
+                    FEATHER.PrintState.PAUSED if next_state == "paused" else FEATHER.PrintState.PRINTING,
+                    next_state)
+                self.assertEqual(controller.page, FEATHER.ScreenPage.CONTROL_HEAT)
+                controller._go_back()
+                self.assertEqual(controller.page, next_page)
 
     def test_idle_requirement_includes_controller_preparing_state(self):
         controller = base_controller("idle")
@@ -3872,6 +3915,24 @@ class MotionHeatSettingsTest(unittest.TestCase):
                 self.assertEqual(controller.gcode.commands, [expected])
                 self.assertEqual(controller.page, FEATHER.ScreenPage.CONTROL_HEAT)
                 self.assertIsNone(controller._current_dialog())
+
+    def test_exact_heat_targets_can_be_changed_during_print(self):
+        for state in ("printing", "paused"):
+            for edit, digits, expected in (
+                (HEAT_ACTIONS.EDIT_NOZZLE_TARGET, "237", "M104 S237"),
+                (HEAT_ACTIONS.EDIT_BED_TARGET, "73", "M140 S73"),
+            ):
+                with self.subTest(state=state, heater=edit.key):
+                    controller = self._heat_target_screen()
+                    controller.print_state = (FEATHER.PrintState.PRINTING if state == "printing"
+                                              else FEATHER.PrintState.PAUSED)
+                    controller.print_stats.status["state"] = state
+                    self._tap_heat_control(controller, edit)
+                    self.assertEqual(controller._current_dialog(), FEATHER.ScreenDialog.HEAT_TARGET)
+                    self._enter_heat_target_digits(controller, digits)
+                    self._tap_heat_control(controller, HEAT_ACTIONS.APPLY_TARGET)
+                    self.assertEqual(controller.gcode.commands, [expected])
+                    self.assertIsNone(controller._current_dialog())
 
     def test_tapping_the_heater_heading_or_current_temperature_opens_the_target_editor(self):
         for editor, refs in (

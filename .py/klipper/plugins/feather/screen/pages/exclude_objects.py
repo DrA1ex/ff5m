@@ -97,6 +97,8 @@ class ExcludeObjectsPagesMixin:
         self._close_dialog(ScreenDialog.PRINT_MORE)
         if action == "more.filament":
             self._handle_print_action("print.filament")
+        elif action == "more.heat":
+            self._open_heat()
         elif action == "more.exclude":
             self.exclude_selected = set()
             self.exclude_list_page = 0
