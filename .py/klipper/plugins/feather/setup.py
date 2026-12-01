@@ -24,7 +24,7 @@ OPTION_GROUPS = (
     OptionGroup("essentials", "ESSENTIALS", "Tuning and start-up behaviour", (
         "tune_klipper", "tune_config", "load_zoffset", "check_md5")),
     OptionGroup("protection", "PROTECTION", "Recovery and sensors", (
-        "power_loss_recovery", "filament_switch_sensor", "weight_check", "weight_check_mode")),
+        "weight_check", "weight_check_mode", "power_loss_recovery", "filament_switch_sensor")),
     OptionGroup("mesh", "BED MESH USE", "Leveling and mesh validation", (
         "print_leveling", "use_kamp", "bed_mesh_validation", "bed_mesh_validation_action",
         "bed_mesh_validation_z_offset_mode")),
@@ -55,7 +55,7 @@ STAGED_KEYS = frozenset(("tune_klipper", "tune_config", "power_loss_recovery"))
 ## What Forge-X suggests for a new printer. A value that already matches is
 ## not advertised, so the wizard only marks what is still worth changing.
 RECOMMENDED = {"tune_klipper": 1, "tune_config": 1, "load_zoffset": 1,
-               "power_loss_recovery": 1, "filament_switch_sensor": 1}
+               "weight_check": 1, "power_loss_recovery": 1, "filament_switch_sensor": 1}
 
 ## Each calibration keeps its own existing screens, result page and save.
 ## Setup only starts one and observes what it produced.

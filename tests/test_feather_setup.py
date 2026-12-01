@@ -25,7 +25,7 @@ from feather.setup import SetupProgress
 from ff5m_ui.parameter_controls import ParameterCommand
 from ff5m_ui.network import NetworkCommand
 from ff5m_ui.screen import ScreenPage
-from ff5m_ui.setup import SetupCommand
+from ff5m_ui.setup import SetupCommand, OptionsState
 from ff5m_ui.setup.timezone import PAGE as TIMEZONE_PAGE
 from ff5m_ui.z_offset.actions import SAFE_CALIBRATE, SAFE_PROBE, SAFE_SAVE, SAFE_SKIP
 from ui import Command, FeatherRenderer, Rect, ThemeColor
@@ -167,6 +167,18 @@ class SetupTest(unittest.TestCase):
         self.tap(SetupCommand.LEAVE)
         self.assertEqual(self.host.page, ScreenPage.SETTINGS)
 
+    def test_fresh_setup_shows_klipper_tuning_enabled(self):
+        self.open_options()
+        toggle = Command(SetupCommand.TOGGLE, "tune_klipper").wire_id
+        self.assertTrue(self.capture.latest.toggle(toggle).active)
+        self.assertEqual(self.manager.snapshot(("tune_klipper",)), {"tune_klipper": 1})
+        self.assertFalse(self.feature.progress.data["draft"])
+
+        self.tap(SetupCommand.TOGGLE, "tune_klipper")
+        self.assertFalse(self.capture.latest.toggle(toggle).active)
+        self.assertEqual(self.feature.progress.data["draft"], {"tune_klipper": 0})
+        self.assertEqual(self.manager.snapshot(("tune_klipper",)), {"tune_klipper": 1})
+
     def test_option_navigation_help_and_staging_do_not_restart(self):
         self.open_options()
         before = self.manager.snapshot(("tune_config",))
@@ -268,17 +280,57 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.fresh_feature().progress.data["selections"],
                          {"clear_cooldown_temp": 170, "zclear": "FF1"})
 
-    def test_visibility_inverted_controls_and_kamp_conflict(self):
-        from feather.settings import mod
+    def test_collision_protection_and_its_action_lead_the_protection_group(self):
         self.open_options("protection")
-        self.feature._set_option("weight_check", 0)
-        self.host._paint_page_values()
-        editor = Command(SetupCommand.EDIT, "weight_check_mode").wire_id
-        self.assertNotIn(editor, shown_actions(self.host._screen_root))
-        self.feature._set_option("weight_check", 1)
-        self.host._paint_page_values()
-        self.assertIn(editor, shown_actions(self.host._screen_root))
-        self.feature._open_options("group:preparation")
+        toggle = Command(SetupCommand.TOGGLE, "weight_check").wire_id
+        mode = Command(SetupCommand.EDIT, "weight_check_mode").wire_id
+        recovery = Command(SetupCommand.TOGGLE, "power_loss_recovery").wire_id
+        filament = Command(SetupCommand.TOGGLE, "filament_switch_sensor").wire_id
+        frame = self.capture.latest
+        self.assertFalse(frame.toggle(toggle).active)
+        self.assertFalse(frame.has_action(mode))
+        self.assertLess(frame.toggle(toggle).bounds.y, frame.toggle(recovery).bounds.y)
+        self.assertLess(frame.toggle(recovery).bounds.y, frame.toggle(filament).bounds.y)
+
+        self.tap(SetupCommand.TOGGLE, "weight_check")
+        frame = self.capture.latest
+        self.assertTrue(frame.toggle(toggle).active)
+        self.assertTrue(frame.has_action(mode))
+        mode_y = next(hit.y for hit in frame.hitboxes if hit.action == mode)
+        self.assertLess(frame.toggle(toggle).bounds.y, mode_y)
+        self.assertLess(mode_y, frame.toggle(recovery).bounds.y)
+        self.manager._reload()
+        self.assertTrue(self.manager.variables["weight_check"])
+
+    def test_protection_suggests_enabling_disabled_options(self):
+        self.open_options("protection")
+
+        def chip(key):
+            rows = self.feature._options_values()[OptionsState.ROWS]
+            return next(row["chip"] for row in rows if row["id"] == key)
+
+        self.assertEqual(chip("weight_check"), "SUGGEST ON")
+        self.assertTrue(self.capture.latest.has_text("SUGGEST ON"))
+        self.assertEqual(chip("power_loss_recovery"), "")
+        self.tap(SetupCommand.TOGGLE, "weight_check")
+        self.assertEqual(chip("weight_check"), "")
+        self.tap(SetupCommand.TOGGLE, "weight_check")
+        self.assertEqual(chip("weight_check"), "SUGGEST ON")
+
+        # A staged restart takes precedence; a saved OFF value is recommended.
+        self.tap(SetupCommand.TOGGLE, "power_loss_recovery")
+        self.assertEqual(chip("power_loss_recovery"), "PENDING")
+        self.tap(SetupCommand.TOGGLE, "power_loss_recovery")
+        self.assertEqual(chip("power_loss_recovery"), "")
+        self.manager.set_value("power_loss_recovery", 0)
+        self.open_options("protection")
+        self.assertEqual(chip("power_loss_recovery"), "SUGGEST ON")
+        self.tap(SetupCommand.TOGGLE, "power_loss_recovery")
+        self.assertEqual(chip("power_loss_recovery"), "PENDING")
+
+    def test_inverted_controls_and_kamp_conflict(self):
+        from feather.settings import mod
+        self.open_options("preparation")
         self.feature._set_option("disable_priming", 1)
         self.host._render_screen(force=True)
         toggle = Command(SetupCommand.TOGGLE, "disable_priming").wire_id

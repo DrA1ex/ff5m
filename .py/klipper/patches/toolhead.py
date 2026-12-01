@@ -10,8 +10,7 @@
 #   dense G-code cannot starve other reactor tasks.
 # - Backported Klipper commit d57fe439: freeze the long-lived startup object
 #   graph after klippy:ready so later generation-2 collections scan less data.
-# - Read optional lookahead tuning from mod_data/variables.cfg without
-#   modifying this repository-backed file at runtime.
+# - Use the startup tune_klipper setting loaded by MCU for lookahead tuning.
 # - Require 20 ms of dispatch work before the extra buffering yield so short
 #   segmented moves can be queued without a premature full flush.
 # - Python-only patch; no MCU firmware or host binary rebuild is required.
@@ -122,32 +121,10 @@ class Move:
 DEFAULT_LOOKAHEAD_FLUSH_TIME = 0.5
 TUNED_LOOKAHEAD_FLUSH_TIME = 0.150
 
-def _load_lookahead_flush_time(
-        variables_path="/opt/config/mod_data/variables.cfg"):
-    in_variables = False
-
-    try:
-        with open(variables_path, 'r') as variables:
-            for raw_line in variables:
-                line = raw_line.strip()
-                if not line or line.startswith(('#', ';')):
-                    continue
-                if line.startswith('[') and line.endswith(']'):
-                    in_variables = (
-                        line[1:-1].strip().lower() == 'variables')
-                    continue
-                if not in_variables or '=' not in line:
-                    continue
-
-                key, value = line.split('=', 1)
-                if key.strip().lower() == 'tune_klipper':
-                    if value.strip() == '1':
-                        return TUNED_LOOKAHEAD_FLUSH_TIME
-                    return DEFAULT_LOOKAHEAD_FLUSH_TIME
-    except (IOError, OSError):
-        pass
-
-    return DEFAULT_LOOKAHEAD_FLUSH_TIME
+LOOKAHEAD_FLUSH_TIME = (
+    TUNED_LOOKAHEAD_FLUSH_TIME if mcu.TUNE_KLIPPER
+    else DEFAULT_LOOKAHEAD_FLUSH_TIME
+)
 
 # Class to track a list of pending move requests and to facilitate
 # "look-ahead" across moves to reduce acceleration between moves.
@@ -249,7 +226,7 @@ class ToolHead:
         self.can_pause = True
         if self.mcu.is_fileoutput():
             self.can_pause = False
-        self.move_queue = MoveQueue(self, _load_lookahead_flush_time())
+        self.move_queue = MoveQueue(self, LOOKAHEAD_FLUSH_TIME)
         self.commanded_pos = [0., 0., 0., 0.]
         self.printer.register_event_handler("klippy:shutdown",
                                             self._handle_shutdown)

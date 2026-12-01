@@ -6,7 +6,7 @@
       "sha256": "476b43ce5eeb766c418528d4cc7e2c5141269c8a435124df9fa11852feb405c3"
     }
   },
-  "commit": "7cb3f34cd5db5c258eb1e09b3765695a3db8e8c6",
+  "commit": "ba89328d4880df7cd57e62a6b6107f314c3410e0",
   "fork": "https://github.com/DrA1ex/klipper-ad5m",
   "sources": {
     "klippy/chelper/__init__.py": {
@@ -95,7 +95,7 @@
     },
     "klippy/mcu.py": {
       "ff5m": ".py/klipper/patches/mcu.py",
-      "sha256": "3aecfd8e7b49ab941bda04ef01b83f6f224c44c6ab8a5b02341e29c95443542e"
+      "sha256": "83f903b94d6858acdf4fa80c6efe7d47536ab385ed5dea1981d098e213d959fe"
     },
     "klippy/reactor.py": {
       "ff5m": ".py/klipper/patches/reactor.py",
@@ -107,7 +107,7 @@
     },
     "klippy/toolhead.py": {
       "ff5m": ".py/klipper/patches/toolhead.py",
-      "sha256": "f9da6a1da7c4d121e0b374a7223dcede98fc88b806e6d665d204680f056bc51e"
+      "sha256": "309831f33789e374c19efba23ee120c0c03836fd78ff0ba44c4905b048ea05d9"
     },
     "klippy/webhooks.py": {
       "ff5m": ".py/klipper/patches/webhooks.py",
