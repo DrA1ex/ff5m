@@ -789,6 +789,85 @@ class UsbStorageTest(unittest.TestCase):
             result.stdout)
         self.assertIn("continued=1", result.stdout)
 
+    def _check_firmware_boot_mount(self, outcome):
+        target = self.mount_root / "forge-x-boot-flag-sda2"
+        if outcome == "unowned":
+            target.mkdir()
+            (target / "Adventurer5M-test.tgz").touch()
+            self.proc_mounts.write_text(
+                "%s %s ext4 ro,noatime 0 0\n"
+                % (self.dev / "sda2", target), encoding="utf-8")
+        self.environment["TEST_REMOUNT_OUTCOME"] = outcome
+
+        result = self._run(INIT_BOOT_FLAG, r'''
+            mount() {
+                local options=""
+                while [ "$#" -gt 2 ]; do
+                    case "$1" in
+                        -o) options="$2"; shift 2 ;;
+                        -t) shift 2 ;;
+                        *) return 1 ;;
+                    esac
+                done
+                [ "$1" = "$USB_STORAGE_DEV_ROOT/sda2" ] || return 1
+                case ",$options," in
+                    *,remount,*)
+                        echo "remount attempted"
+                        case ",$options," in *,rw,*) ;; *) return 1 ;; esac
+                        case "$TEST_REMOUNT_OUTCOME" in
+                            failure) return 1 ;;
+                            still-ro) return 0 ;;
+                        esac
+                        printf '%s %s ext4 rw,noatime 0 0\n' "$1" "$2" \
+                            > "$USB_STORAGE_PROC_MOUNTS"
+                        ;;
+                    *,ro,*)
+                        printf '%s %s ext4 ro,noatime 0 0\n' "$1" "$2" \
+                            > "$USB_STORAGE_PROC_MOUNTS"
+                        touch "$2/Adventurer5M-test.tgz"
+                        ;;
+                    *) return 1 ;;
+                esac
+            }
+            record_installer() {
+                if [ "$1" = test ]; then
+                    [ -f "$2/Adventurer5M-test.tgz" ] || return 1
+                    if usb_storage_mount_is_writable "$USB_STORAGE_DEV_ROOT/sda2"; then
+                        echo "unexpected writable discovery" >&2
+                        return 1
+                    fi
+                    return 0
+                fi
+                [ -f "$1/Adventurer5M-test.tgz" ] || return 1
+                echo "installer started"
+            }
+            INSTALL_IMAGE_SCRIPT=record_installer
+            search_special_boot_flag_usb handle_special_boot_flag
+        ''')
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("installer started", result.stdout)
+        self.assertNotIn("unexpected writable discovery", result.stdout)
+        self.assertEqual("remount attempted" in result.stdout, outcome != "unowned")
+        self.assertEqual(
+            self.proc_mounts.read_text(encoding="utf-8").split()[3].split(",")[0],
+            "rw" if outcome == "success" else "ro")
+        self.assertEqual(
+            "Cannot enable writable USB mount" in result.stdout,
+            outcome in ("failure", "still-ro"))
+
+    def test_firmware_boot_remounts_owned_usb_before_starting_installer(self):
+        self._check_firmware_boot_mount("success")
+
+    def test_firmware_boot_continues_if_remount_fails(self):
+        self._check_firmware_boot_mount("failure")
+
+    def test_firmware_boot_checks_actual_mount_access(self):
+        self._check_firmware_boot_mount("still-ro")
+
+    def test_firmware_boot_preserves_existing_read_only_mount(self):
+        self._check_firmware_boot_mount("unowned")
+
     def test_firmware_installer_failure_does_not_resume_normal_boot(self):
         result = self._run(INIT_BOOT_FLAG, r'''
             handle_special_boot_flag FIRMWARE_IMAGE \
