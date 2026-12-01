@@ -89,7 +89,7 @@ search_special_boot_flag_usb() {
             echo "// Boot flag: $found"
 
             [ "$found" = "FIRMWARE_IMAGE" ] || usb_storage_release_mount
-            eval "$callback" "$found" "$mount_point"
+            "$callback" "$found" "$mount_point" "$partition_path"
             return 0
         fi
 
@@ -131,6 +131,7 @@ search_for_klipper_mod() {
 handle_special_boot_flag() {
     local name="$1"
     local mount=${2:-}
+    local partition=${3:-}
 
     case "$name" in
         SKIP_MOD)
@@ -194,14 +195,15 @@ handle_special_boot_flag() {
             echo "!! Installation image found. Skipping the mod..."
             forge_x_publish_stock_mode stock-hard || exit 1
 
-            echo "// Starting firmware installer..."
-            local firmware_usb_mount=""
+            # Only upgrade mounts created by the boot flag search.
             if [ "$USB_STORAGE_MOUNTED_BY_US" -eq 1 ] \
                     && [ "$USB_STORAGE_MOUNT_POINT" = "$mount" ]; then
-                firmware_usb_mount="$mount"
+                usb_storage_remount_writable "$partition" "$mount" \
+                    || echo "?? Cannot enable writable USB mount for installer logs."
             fi
-            FORGE_X_FIRMWARE_USB_MOUNT="$firmware_usb_mount" \
-                "$INSTALL_IMAGE_SCRIPT" "$mount"
+
+            echo "// Starting firmware installer..."
+            "$INSTALL_IMAGE_SCRIPT" "$mount"
 
             # The installer owns the boot once an image was accepted. Its
             # errors are terminal screens, not permission to resume boot.
