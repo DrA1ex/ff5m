@@ -408,6 +408,20 @@ handoff_firmware_entrypoint() {
     firmware_launch_event "Detached firmware runner started (PID $!)."
 }
 
+remount_firmware_usb() {
+    local mount_point="${FORGE_X_FIRMWARE_USB_MOUNT:-}"
+
+    [ -n "$mount_point" ] && [ "${FIRMWARE_IMAGE%/*}" = "$mount_point" ] \
+        || return 0
+
+    if ! mount -o remount,rw,noatime "$mount_point" \
+            || ! awk -v target="$mount_point" \
+                '$2 == target && $4 ~ /(^|,)rw(,|$)/ { found = 1 }
+                 END { exit !found }' /proc/mounts; then
+        firmware_message "Cannot enable writable USB mount for installer logs." "" "??"
+    fi
+}
+
 install_firmware_image() {
     FIRMWARE_IMAGE=$1
 
@@ -449,6 +463,8 @@ install_firmware_image() {
     select_firmware_entrypoint \
         || fail_firmware_image "No valid installer in image."
 
+    # Keep discovery and extraction read-only; logging is best effort.
+    remount_firmware_usb
     handoff_firmware_entrypoint \
         || fail_firmware_image "Cannot start firmware installer."
 }

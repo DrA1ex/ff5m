@@ -482,6 +482,70 @@ fail_firmware_image "test failure"
         self.assertEqual(
             self.result.read_text(encoding="utf-8").strip(), "directory")
 
+    def _check_firmware_usb_remount(self, outcome):
+        image = self._archive("Adventurer5M-test.tgz", [
+            ("forge-x-init.sh",
+             "#!/bin/bash\necho installed > \"$RESULT_PATH\"\n", 0o755),
+        ])
+        mount_table = self.root / "mount-table"
+        mount_table.write_text(
+            "/dev/sda1 %s vfat ro,noatime 0 0\n" % self.root,
+            encoding="utf-8")
+        remount_log = self.root / "remount-log"
+        mount = self.root / "mount"
+        mount.write_text("""#!/bin/sh
+[ "$#" -gt 0 ] || exit 0
+[ -f "$TEST_STAGED_ENTRYPOINT" ] || exit 99
+printf '%s\\n' "$*" > "$TEST_REMOUNT_LOG"
+case "$TEST_REMOUNT_RESULT" in
+    failure) exit 1 ;;
+    success)
+        printf '/dev/sda1 %s vfat rw,noatime 0 0\\n' "$3" > "$TEST_MOUNT_TABLE"
+        ;;
+esac
+""", encoding="utf-8")
+        mount.chmod(0o755)
+        self.environment.update({
+            "FORGE_X_FIRMWARE_USB_MOUNT":
+                "" if outcome == "unowned" else str(self.root),
+            "TEST_STAGED_ENTRYPOINT": str(self.staging / "forge-x-init.sh"),
+            "TEST_REMOUNT_LOG": str(remount_log),
+            "TEST_REMOUNT_RESULT": outcome,
+            "TEST_MOUNT_TABLE": str(mount_table),
+        })
+        installer = self._installer(
+            "install-image-usb.sh", suppress_parent_kill=True,
+            extra_replacements={"/proc/mounts": str(mount_table)})
+
+        result = self._run(image, installer)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self._wait_for_entrypoint_result()
+        self.assertEqual(self.result.read_text(encoding="utf-8").strip(),
+                         "installed")
+        if outcome == "unowned":
+            self.assertFalse(remount_log.exists())
+        else:
+            self.assertEqual(remount_log.read_text(encoding="utf-8").strip(),
+                             "-o remount,rw,noatime %s" % self.root)
+        warning = "Cannot enable writable USB mount for installer logs."
+        if outcome in ("failure", "still-ro"):
+            self.assertIn(warning, result.stdout)
+        else:
+            self.assertNotIn(warning, result.stdout)
+
+    def test_owned_usb_is_remounted_after_extraction(self):
+        self._check_firmware_usb_remount("success")
+
+    def test_usb_remount_failure_does_not_block_installation(self):
+        self._check_firmware_usb_remount("failure")
+
+    def test_usb_remount_must_actually_make_mount_writable(self):
+        self._check_firmware_usb_remount("still-ro")
+
+    def test_installation_without_owned_usb_does_not_remount(self):
+        self._check_firmware_usb_remount("unowned")
+
     def test_successful_preflight_removes_both_previous_staging_trees(self):
         self.staging.mkdir()
         stale_package_file = self.staging / "left-by-old-package"

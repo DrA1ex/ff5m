@@ -789,6 +789,22 @@ class UsbStorageTest(unittest.TestCase):
             result.stdout)
         self.assertIn("continued=1", result.stdout)
 
+    def test_firmware_handoff_passes_only_owned_usb_mount(self):
+        for owned in (0, 1):
+            with self.subTest(owned=owned):
+                result = self._run(INIT_BOOT_FLAG, r'''
+                    USB_STORAGE_MOUNTED_BY_US=%s
+                    USB_STORAGE_MOUNT_POINT=/mock/usb
+                    record_installer() {
+                        echo "usb-mount=$FORGE_X_FIRMWARE_USB_MOUNT"
+                    }
+                    INSTALL_IMAGE_SCRIPT=record_installer
+                    handle_special_boot_flag FIRMWARE_IMAGE /mock/usb
+                ''' % owned)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("usb-mount=%s" % ("/mock/usb" if owned else ""),
+                              result.stdout.splitlines())
+
     def test_firmware_installer_failure_does_not_resume_normal_boot(self):
         result = self._run(INIT_BOOT_FLAG, r'''
             handle_special_boot_flag FIRMWARE_IMAGE \

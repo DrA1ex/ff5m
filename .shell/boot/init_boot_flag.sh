@@ -195,7 +195,13 @@ handle_special_boot_flag() {
             forge_x_publish_stock_mode stock-hard || exit 1
 
             echo "// Starting firmware installer..."
-            "$INSTALL_IMAGE_SCRIPT" "$mount"
+            local firmware_usb_mount=""
+            if [ "$USB_STORAGE_MOUNTED_BY_US" -eq 1 ] \
+                    && [ "$USB_STORAGE_MOUNT_POINT" = "$mount" ]; then
+                firmware_usb_mount="$mount"
+            fi
+            FORGE_X_FIRMWARE_USB_MOUNT="$firmware_usb_mount" \
+                "$INSTALL_IMAGE_SCRIPT" "$mount"
 
             # The installer owns the boot once an image was accepted. Its
             # errors are terminal screens, not permission to resume boot.
