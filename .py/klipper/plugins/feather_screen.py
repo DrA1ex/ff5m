@@ -361,8 +361,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
 
         self._init_network_ui()
         self.filament_material = "n/a"
-        self.filament_from_pause = False
-        self.filament_original_target = 0.0
         self._filament_request_token = 0
         self._last_filament_heat = None
         self.recovery_action = None
@@ -388,7 +386,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self._page_values_due = False
         self.heat_return_page = ScreenPage.CONTROL_HOME
         self.move_return_page = ScreenPage.CONTROL_HOME
-        self.filament_return_page = ScreenPage.MAIN_MENU
         self._last_dashboard = None
         self.last_job_path = self.print_history.latest_path()
         self.last_job_name = (os.path.basename(self.last_job_path)
@@ -639,6 +636,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             "led chamber_light", None)
         # FlashForge exposes the part-cooling fan as a named generic fan.
         self.fan = self.printer.lookup_object("fan_generic fanM106", None)
+        self.fan_speed_macro = self.printer.lookup_object("gcode_macro SET_FAN_SPEED", None)
         self.filament_sensor = self.printer.lookup_object(
             "filament_switch_sensor e0_sensor", None)
         self.resurrection = self.printer.lookup_object("resurrection", None)

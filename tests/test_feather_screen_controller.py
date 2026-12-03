@@ -3116,12 +3116,12 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.reactor = Reactor()
         controller.page = FEATHER.ScreenPage.FILAMENT_ACTION
         controller.filament_material = "PLA"
-        controller.filament_from_pause = from_pause
         controller.extruder = StatusObject({
             "temperature": temperature, "target": target})
         controller.extruder.min_extrude_temp = 170.0
         controller.feature_manager = FEATHER.LazyFeatureManager(
             controller, FEATHER.FEATURE_SPECS)
+        controller.feature_manager.get("filament").from_pause = from_pause
         controller._render_screen()
         return controller, rendering
 
@@ -3262,7 +3262,8 @@ class ControllerSafetyTest(unittest.TestCase):
     def test_filament_extrusion_is_blocked_when_cold(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.reactor = Reactor()
-        controller.filament_from_pause = True
+        feature = FilamentFeature(controller)
+        feature.from_pause = True
         controller.print_stats = StatusObject({"state": "paused"})
         controller.extruder = StatusObject({
             "temperature": 160, "target": 220})
@@ -3270,23 +3271,23 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.gcode = GCodeRecorder()
         controller._require_idle = lambda: None
         with self.assertRaisesRegex(RuntimeError, "has not reached the target"):
-            controller._handle_filament_action("filament.load")
+            feature.handle_semantic_action(FEATHER.ScreenPage.FILAMENT_ACTION, FILAMENT_ACTIONS.LOAD)
         controller.extruder.status["temperature"] = 180
         with self.assertRaisesRegex(RuntimeError, "has not reached the target"):
-            controller._handle_filament_action("filament.purge")
+            feature.handle_semantic_action(FEATHER.ScreenPage.FILAMENT_ACTION, FILAMENT_ACTIONS.PURGE)
         controller.extruder.status["temperature"] = 218
         controller._toast = lambda message: None
-        controller._handle_filament_action("filament.purge")
+        feature.handle_semantic_action(FEATHER.ScreenPage.FILAMENT_ACTION, FILAMENT_ACTIONS.PURGE)
         self.assertEqual(controller.gcode.commands, ["PURGE_FILAMENT"])
 
     def test_idle_filament_flow_restores_original_target(self):
         controller = ScenarioController.__new__(ScenarioController)
-        controller.filament_from_pause = False
-        controller.filament_original_target = 185
+        feature = FilamentFeature(controller)
+        feature.original_target = 185
         controller.gcode = GCodeRecorder()
         pages = []
         controller._show_page = pages.append
-        controller._finish_filament(False)
+        feature._finish(False)
         self.assertEqual(controller.gcode.commands, ["M104 S185"])
         self.assertEqual(pages, [FEATHER.ScreenPage.IDLE_HOME])
 

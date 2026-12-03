@@ -3212,7 +3212,9 @@ class PrintWorkflowTest(unittest.TestCase):
     def test_filament_back_uses_live_terminal_state(self):
         controller = base_controller("paused")
         controller.page = FEATHER.ScreenPage.FILAMENT_MATERIAL
-        controller.filament_from_pause = True
+        controller.feature_manager = FEATHER.LazyFeatureManager(
+            controller, FEATHER.FEATURE_SPECS)
+        controller.feature_manager.get("filament").from_pause = True
         controller.print_stats.status["state"] = "cancelled"
         pages = []
         controller._show_page = pages.append
@@ -3519,14 +3521,16 @@ class MotionHeatSettingsTest(unittest.TestCase):
         controller._show_page = pages.append
         controller._require_idle = lambda: None
         controller.extruder = StatusObject({"target": 0.0})
+        controller.feature_manager = FEATHER.LazyFeatureManager(
+            controller, FEATHER.FEATURE_SPECS)
 
         controller._dispatch_action("nav.filament")
 
         self.assertEqual(pages, [FEATHER.ScreenPage.FILAMENT_MATERIAL])
-        self.assertEqual(controller.filament_return_page, FEATHER.ScreenPage.IDLE_HOME)
+        self.assertEqual(controller.feature_manager.get("filament").return_page,
+                         FEATHER.ScreenPage.IDLE_HOME)
 
         controller.page = FEATHER.ScreenPage.FILAMENT_MATERIAL
-        controller.filament_from_pause = False
         controller._go_back()
         self.assertEqual(pages[-1], FEATHER.ScreenPage.IDLE_HOME)
 
@@ -4316,6 +4320,41 @@ class MotionHeatSettingsTest(unittest.TestCase):
         self.assertIn("backlight update failed", "\n".join(logs.output))
 
 
+def attach_filament_fan(controller, requested=0.0, physical=0.0):
+    from tests.gcode_macro_harness import MacroExecution
+
+    base = pathlib.Path(__file__).parents[1] / "macros/base.cfg"
+    controller.fan = StatusObject({"speed": physical})
+    printer = {}
+
+    def terminal(command):
+        name, *args = command.split()
+        if name == "_SET_FAN_SPEED":
+            params = dict(arg.split("=", 1) for arg in args)
+            if params["FAN"] == "fanM106":
+                controller.fan.status["speed"] = float(params["SPEED"])
+        elif name == "M104":
+            controller.extruder.status["target"] = float(args[0][1:])
+        elif name != "SET_MATERIAL":
+            raise AssertionError(command)
+
+    execution = MacroExecution([(base, "SET_FAN_SPEED", "gcode_macro")],
+                               printer, terminal)
+    controller.fan_speed_macro = SimpleNamespace(
+        variables=printer["gcode_macro SET_FAN_SPEED"])
+
+    def run_script(script):
+        for command in script.splitlines():
+            execution.run(command)
+
+    controller._run_script = run_script
+    execution.run("SET_FAN_SPEED FAN=fanM106 SPEED=%s" % requested)
+    execution.commands.clear()
+    # Requested speed can lead the physical fan's queued PWM.
+    controller.fan.status["speed"] = physical
+    return execution
+
+
 class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
     def test_filament_page_uses_complete_shared_material_selector(self):
         controller = base_controller()
@@ -4355,7 +4394,6 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
     def test_filament_action_back_preserves_heat_and_returns_to_materials(self):
         controller = base_controller()
         controller.page = FEATHER.ScreenPage.FILAMENT_ACTION
-        controller.filament_from_pause = False
         controller.filament_material = "PETG"
         controller.extruder = StatusObject({
             "temperature": 130.4, "target": 250.0})
@@ -4374,15 +4412,12 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
     def test_filament_cooling_fan_is_bounded_and_survives_action_back(self):
         controller = base_controller()
         controller.page = FEATHER.ScreenPage.FILAMENT_MATERIAL
-        controller.filament_from_pause = False
         controller.filament_material = "PETG"
         controller.extruder = StatusObject({
             "temperature": 260.0, "target": 250.0})
         controller.extruder.min_extrude_temp = 170.0
-        controller.fan = StatusObject({"speed": 0.0})
-        commands = []
+        execution = attach_filament_fan(controller, requested=0.375, physical=0.12)
         pages = []
-        controller._run_script = commands.append
         controller._show_page = pages.append
         feature = FilamentFeature(controller)
         feature._selected_target = 250.0
@@ -4391,31 +4426,26 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         feature.update(2.0)
         feature.back(FEATHER.ScreenPage.FILAMENT_ACTION)
 
-        self.assertEqual(commands, [
-            "SET_FAN_SPEED FAN=fanM106 SPEED=1.00"])
-        self.assertTrue(feature._cooling_fan_active)
+        self.assertEqual(controller.fan.status["speed"], 1.0)
+        self.assertEqual(len(execution.commands), 1)
         self.assertEqual(pages, [FEATHER.ScreenPage.FILAMENT_MATERIAL])
 
         feature.back(FEATHER.ScreenPage.FILAMENT_MATERIAL)
+        feature.deactivate()
 
-        self.assertEqual(commands[-1],
-                         "SET_FAN_SPEED FAN=fanM106 SPEED=0.00")
-        self.assertFalse(feature._cooling_fan_active)
+        self.assertEqual(controller.fan.status["speed"], 0.375)
+        self.assertEqual(len(execution.commands), 2)
         self.assertIsNone(feature._selected_target)
 
-    def test_filament_update_preserves_loader_and_updates_cooling(
-            self):
+    def test_filament_update_preserves_loader_and_updates_cooling(self):
         controller = base_controller()
         controller.page = FEATHER.ScreenPage.FILAMENT_ACTION
-        controller.filament_from_pause = False
         controller.filament_material = "PETG"
         controller.extruder = StatusObject({
             "temperature": 260.0, "target": 250.0})
         controller.extruder.min_extrude_temp = 170.0
-        controller.fan = StatusObject({"speed": 0.0})
         controller.busy_message = "PURGING..."
-        commands = []
-        controller._run_script = commands.append
+        execution = attach_filament_fan(controller)
         rendering = composed_controller_surface(controller, lambda: None)
         controller._screen_root.paint()
         feature = FilamentFeature(controller)
@@ -4423,8 +4453,8 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
         feature.update(1.0)
 
-        self.assertEqual(commands, [
-            "SET_FAN_SPEED FAN=fanM106 SPEED=1.00"])
+        self.assertEqual(controller.fan.status["speed"], 1.0)
+        self.assertEqual(len(execution.commands), 1)
         self.assertTrue(rendering.latest.has_text("PURGING..."))
         self.assertEqual(controller.renderer._buttons, {})
 
@@ -4435,21 +4465,33 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         controller.extruder = StatusObject({
             "temperature": 255.1, "target": 250.0})
         controller.extruder.min_extrude_temp = 170.0
-        controller.fan = StatusObject({"speed": 0.0})
-        commands = []
-        controller._run_script = commands.append
+        execution = attach_filament_fan(controller, requested=0.42)
         feature = FilamentFeature(controller)
         feature._selected_target = 250.0
 
         feature.update(1.0)
+        self.assertEqual(controller.fan.status["speed"], 1.0)
         controller.extruder.status["temperature"] = 255.0
         feature.update(2.0)
 
-        self.assertEqual(commands, [
-            "SET_FAN_SPEED FAN=fanM106 SPEED=1.00",
-            "SET_FAN_SPEED FAN=fanM106 SPEED=0.00",
-        ])
-        self.assertFalse(feature._cooling_fan_active)
+        self.assertEqual(controller.fan.status["speed"], 0.0)
+        self.assertEqual(len(execution.commands), 2)
+        feature.update(2.5)
+        self.assertEqual(len(execution.commands), 2)
+
+        # An explicit user request still controls the fan immediately.
+        execution.run("SET_FAN_SPEED FAN=fanM106 SPEED=0.25")
+        self.assertEqual(controller.fan.status["speed"], 0.25)
+        feature.update(2.6)
+        self.assertEqual(controller.fan.status["speed"], 0.25)
+        controller.extruder.status["temperature"] = 256.0
+        feature.update(3.0)
+        self.assertEqual(controller.fan.status["speed"], 1.0)
+        controller.extruder.status["temperature"] = 255.0
+        feature.update(4.0)
+        self.assertEqual(controller.fan.status["speed"], 0.0)
+        feature.deactivate()
+        self.assertEqual(controller.fan.status["speed"], 0.25)
 
     def test_material_selection_arms_cooling_before_action_updates(self):
         controller = base_controller()
@@ -4463,27 +4505,114 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
             "Heater", (), {"min_temp": 0, "max_temp": 300})()
         controller.heater_bed = type(
             "Bed", (), {"min_temp": 0, "max_temp": 130})()
-        controller.fan = StatusObject({"speed": 0.0})
-        commands = []
-        handled = []
-        controller._run_script = commands.append
-
-        def select(action):
-            handled.append(action)
-            controller.filament_material = "PETG"
-            controller.extruder.status["target"] = 250.0
-
-        controller._handle_filament_action = select
+        execution = attach_filament_fan(controller, requested=0.5, physical=0.5)
+        controller.extruder.status["temperature"] = 220.0
+        pages = []
+        controller._show_page = pages.append
         feature = FilamentFeature(controller)
 
         feature.handle_semantic_action(
             FEATHER.ScreenPage.FILAMENT_MATERIAL, select_filament("PETG"))
 
-        self.assertEqual(handled, ["filament.PETG"])
-        self.assertEqual(commands, [
-            "SET_FAN_SPEED FAN=fanM106 SPEED=1.00"])
-        self.assertEqual(feature._selected_target, 250.0)
-        self.assertTrue(feature._cooling_fan_active)
+        self.assertEqual(controller.fan.status["speed"], 0.0)
+        self.assertEqual(controller.extruder.status["target"], 250.0)
+        self.assertEqual(controller.filament_material, "PETG")
+        self.assertEqual(pages, [FEATHER.ScreenPage.FILAMENT_ACTION])
+        self.assertEqual(len(execution.commands), 3)
+        feature.deactivate()
+        self.assertEqual(controller.fan.status["speed"], 0.5)
+
+    def test_filament_cooling_restored_before_done_or_resume(self):
+        for command in (FILAMENT_UI.FilamentCommand.DONE,
+                        FILAMENT_UI.FilamentCommand.RESUME):
+            with self.subTest(command=command):
+                controller = base_controller("paused")
+                controller.page = FEATHER.ScreenPage.FILAMENT_ACTION
+                controller.filament_material = "PETG"
+                controller.extruder = StatusObject({
+                    "temperature": 260.0, "target": 250.0})
+                execution = attach_filament_fan(controller, requested=0.625)
+                handled = []
+                controller._show_page = lambda page: handled.append(
+                    (page, controller.fan.status["speed"]))
+                controller._run_blocking_gcode = lambda cmd, msg: handled.append(
+                    (cmd, controller.fan.status["speed"]))
+                feature = FilamentFeature(controller)
+                feature.from_pause = True
+                feature._selected_target = 250.0
+                feature.update(1.0)
+                controller.extruder.status["temperature"] = 250.0
+                feature.update(1.5)
+                self.assertEqual(controller.fan.status["speed"], 0.0)
+
+                feature.handle_semantic_action(
+                    FEATHER.ScreenPage.FILAMENT_ACTION, Command(command))
+
+                self.assertTrue(handled)
+                self.assertTrue(all(speed == 0.625 for _, speed in handled))
+                if command == FILAMENT_UI.FilamentCommand.RESUME:
+                    self.assertIn(("RESUME", 0.625), handled)
+                self.assertEqual(len(execution.commands), 3)
+                feature.update(2.0)
+                self.assertEqual(len(execution.commands), 3)
+
+    def test_filament_cooling_restored_on_external_exit_or_deactivation(self):
+        for interruption in ("page", "resume", "cancel", "deactivate"):
+            with self.subTest(interruption=interruption):
+                controller = base_controller("paused")
+                controller.page = FEATHER.ScreenPage.FILAMENT_MATERIAL
+                controller.filament_material = "PETG"
+                controller.extruder = StatusObject({
+                    "temperature": 260.0, "target": 250.0})
+                execution = attach_filament_fan(controller, requested=0.5)
+                feature = FilamentFeature(controller)
+                feature.from_pause = True
+                feature._selected_target = 250.0
+                feature.update(1.0)
+                self.assertEqual(controller.fan.status["speed"], 1.0)
+
+                if interruption == "deactivate":
+                    feature.deactivate()
+                else:
+                    if interruption == "page":
+                        controller.page = FEATHER.ScreenPage.PAUSED
+                    elif interruption == "resume":
+                        controller.print_stats.status["state"] = "printing"
+                        # Resume without another fan command restores print intent.
+                    else:
+                        controller.cancel_requested = True
+                        execution.run("SET_FAN_SPEED FAN=fanM106 SPEED=0")
+                    feature.update(2.0)
+
+                expected = 0.0 if interruption == "cancel" else 0.5
+                self.assertEqual(controller.fan.status["speed"], expected)
+                count = len(execution.commands)
+                feature.update(3.0)
+                self.assertEqual(len(execution.commands), count)
+
+    def test_filament_cooling_failed_restore_does_not_rearm(self):
+        controller = base_controller()
+        controller.page = FEATHER.ScreenPage.FILAMENT_MATERIAL
+        controller.filament_material = "PETG"
+        controller.extruder = StatusObject({
+            "temperature": 260.0, "target": 250.0})
+        execution = attach_filament_fan(controller, requested=0.35)
+        feature = FilamentFeature(controller)
+        feature._selected_target = 250.0
+        feature.update(1.0)
+
+        terminal = execution.terminal
+        execution.terminal = mock.Mock(side_effect=RuntimeError("fan unavailable"))
+        controller.page = FEATHER.ScreenPage.IDLE_HOME
+        with mock.patch("feather.features.filament.logging.exception"):
+            feature.update(2.0)
+        self.assertEqual(controller.fan.status["speed"], 1.0)
+
+        execution.terminal = terminal
+        count = len(execution.commands)
+        feature.update(3.0)
+        self.assertEqual(controller.fan.status["speed"], 1.0)
+        self.assertEqual(len(execution.commands), count)
 
     def test_safe_z_start_height_is_doubled_with_a_twenty_mm_floor(self):
         for safe_z, expected_height in ((5.0, 20.0), (10.0, 20.0), (15.0, 30.0)):
@@ -4651,6 +4780,8 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         pages = []
         controller._show_page = pages.append
 
+        controller.feature_manager = FEATHER.LazyFeatureManager(
+            controller, FEATHER.FEATURE_SPECS)
         opened = controller._open_filament(True)
 
         self.assertFalse(opened)
@@ -4883,70 +5014,77 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
     def test_material_selection_heats_and_opens_action_page(self):
         controller = base_controller("paused")
-        controller.filament_from_pause = True
+        feature = FilamentFeature(controller)
+        feature.from_pause = True
         extruder = StatusObject({"temperature": 25, "target": 210})
         extruder.heater = type("Heater", (), {"min_temp": 0, "max_temp": 300})()
         controller.extruder = extruder
         controller.heater_bed = type("Bed", (), {"min_temp": 0, "max_temp": 130})()
         pages = []
         controller._show_page = pages.append
-        controller._handle_filament_action("filament.PETG")
+        feature.handle_semantic_action(
+            FEATHER.ScreenPage.FILAMENT_MATERIAL, select_filament("PETG"))
         self.assertEqual(controller.gcode.commands,
                          ["SET_MATERIAL MATERIAL=PETG\nM104 S250"])
         self.assertEqual(pages, [FEATHER.ScreenPage.FILAMENT_ACTION])
 
     def test_paused_filament_done_restores_target_and_resumes(self):
         controller = base_controller("paused")
-        controller.filament_from_pause = True
-        controller.filament_original_target = 215
+        feature = FilamentFeature(controller)
+        feature.from_pause = True
+        feature.original_target = 215
         pages = []
         controller._show_page = pages.append
-        controller._finish_filament(True)
+        feature._finish(True)
         self.assertEqual(controller.gcode.commands, ["RESUME"])
         self.assertEqual(pages, [FEATHER.ScreenPage.PAUSED])
 
     def test_paused_filament_resume_uses_blocking_wait(self):
         controller = base_controller("paused")
-        controller.filament_from_pause = True
-        controller.filament_original_target = 215
+        feature = FilamentFeature(controller)
+        feature.from_pause = True
+        feature.original_target = 215
         calls = []
         controller._run_blocking_gcode = lambda command, message: calls.append(
             (command, message))
         controller._show_page = lambda page: None
 
-        controller._finish_filament(True)
+        feature._finish(True)
 
         self.assertEqual(calls, [("RESUME", "RESUMING PRINT...")])
 
     def test_filament_workflow_restores_target_when_print_resumed_externally(self):
         controller = base_controller("printing")
-        controller.filament_from_pause = True
-        controller.filament_original_target = 215
+        feature = FilamentFeature(controller)
+        feature.from_pause = True
+        feature.original_target = 215
         pages = []
         controller._show_page = pages.append
 
-        controller._finish_filament(True)
+        feature._finish(True)
 
         self.assertEqual(controller.gcode.commands, ["M104 S215"])
         self.assertEqual(pages, [FEATHER.ScreenPage.PRINTING])
 
     def test_cancelled_filament_flow_does_not_reheat_or_return_to_print(self):
         controller = base_controller("paused")
-        controller.filament_from_pause = True
-        controller.filament_original_target = 215
+        feature = FilamentFeature(controller)
+        feature.from_pause = True
+        feature.original_target = 215
         controller.print_stats.status["state"] = "cancelled"
         pages = []
         controller._show_page = pages.append
 
-        controller._finish_filament(False)
+        feature._finish(False)
 
         self.assertEqual(controller.gcode.commands, [])
         self.assertEqual(pages, [FEATHER.ScreenPage.IDLE_HOME])
-        self.assertFalse(controller.filament_from_pause)
+        self.assertFalse(feature.from_pause)
 
     def test_load_persists_selected_material(self):
         controller = base_controller("paused")
-        controller.filament_from_pause = True
+        feature = FilamentFeature(controller)
+        feature.from_pause = True
         controller.filament_material = "ABS-PC"
         controller.extruder = StatusObject({
             "temperature": 270, "target": 270})
@@ -4954,13 +5092,15 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         calls = []
         controller._run_blocking_gcode = (
             lambda command, message: calls.append((command, message)))
-        controller._handle_filament_action("filament.load")
+        feature.handle_semantic_action(
+                FEATHER.ScreenPage.FILAMENT_ACTION, Command(FILAMENT_UI.FilamentCommand.LOAD))
         self.assertEqual(calls, [("LOAD_FILAMENT MATERIAL=ABS-PC",
                                   "LOAD FILAMENT...")])
 
     def test_filament_action_rejects_extrusion_before_profile_target(self):
         controller = base_controller("paused")
-        controller.filament_from_pause = True
+        feature = FilamentFeature(controller)
+        feature.from_pause = True
         controller.filament_material = "PETG"
         controller.extruder = StatusObject({
             "temperature": 200, "target": 250})
@@ -4968,13 +5108,15 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
         with self.assertRaisesRegex(
                 RuntimeError, "has not reached the target"):
-            controller._handle_filament_action("filament.load")
+            feature.handle_semantic_action(
+                FEATHER.ScreenPage.FILAMENT_ACTION, Command(FILAMENT_UI.FilamentCommand.LOAD))
         self.assertEqual(controller.gcode.commands, [])
 
         controller.extruder.status["temperature"] = 256
         with self.assertRaisesRegex(
                 RuntimeError, "has not reached the target"):
-            controller._handle_filament_action("filament.load")
+            feature.handle_semantic_action(
+                FEATHER.ScreenPage.FILAMENT_ACTION, Command(FILAMENT_UI.FilamentCommand.LOAD))
         self.assertEqual(controller.gcode.commands, [])
 
     def test_paper_closer_moves_to_smaller_local_z_without_loader(self):

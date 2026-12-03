@@ -829,7 +829,6 @@ class ControllerFeatureRoutingTest(unittest.TestCase):
 
     def test_filament_pages_load_their_declarations_only_when_opened(self):
         controller = self.controller()
-        controller.filament_from_pause = False
         controller.extruder = type("Extruder", (), {
             "heater": type("Heater", (), {
                 "min_temp": 0, "max_temp": 300})(),

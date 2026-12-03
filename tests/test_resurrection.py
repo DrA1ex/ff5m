@@ -1587,6 +1587,25 @@ class ResurrectorLifecycleTest(unittest.TestCase):
                     "fanM106": .25, "chamber_fan": .5,
                     "external_fan": 1., "internal_fan": 0.})
 
+                execution.run("_SET_FAN_SPEED FAN=fanM106 SPEED=1")
+                self.assertEqual(pending[-1], ("fanM106", 1.))
+                objects["fan_generic fanM106"].fan.last_fan_value = 1.
+                captured, _ = RESURRECTION.snapshot.capture(
+                    printer, move_status(), toolhead_status(), extruder_status(), None, 0.)
+                decoded = RESURRECTION.snapshot.decode(
+                    RESURRECTION.snapshot.encode(captured), {"mesh": {"active": False}})
+                self.assertEqual(decoded.fan_speeds, {
+                    "fanM106": .25, "chamber_fan": .5,
+                    "external_fan": 1., "internal_fan": 0.})
+                execution.run("_SET_FAN_SPEED FAN=fanM106 SPEED=0")
+                self.assertEqual(pending[-1], ("fanM106", 0.))
+                objects["fan_generic fanM106"].fan.last_fan_value = 0.
+                captured, _ = RESURRECTION.snapshot.capture(
+                    printer, move_status(), toolhead_status(), extruder_status(), None, 0.)
+                self.assertEqual(captured.fan_speeds["fanM106"], .25)
+                execution.run("_SET_FAN_SPEED FAN=fanM106 SPEED=0.25")
+                self.assertEqual(pending[-1], ("fanM106", .25))
+
                 run_mcode("M107", P=2)
                 execution.run("SET_FAN_SPEED FAN=fanM106")
                 with self.assertRaises(ValueError):
