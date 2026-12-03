@@ -3,10 +3,10 @@
   "binaries": {
     "klippy/chelper/c_helper.so": {
       "ff5m": ".py/klipper/patches/chelper/c_helper.so",
-      "sha256": "476b43ce5eeb766c418528d4cc7e2c5141269c8a435124df9fa11852feb405c3"
+      "sha256": "5f75d4e50494c0470a04ba0f8ec2e4ae5779fe5baa29759a7adac65673760085"
     }
   },
-  "commit": "ba89328d4880df7cd57e62a6b6107f314c3410e0",
+  "commit": "f46b7e4695af6a1a5e4aa6f26d51d36d43aad9d7",
   "fork": "https://github.com/DrA1ex/klipper-ad5m",
   "sources": {
     "klippy/chelper/__init__.py": {
