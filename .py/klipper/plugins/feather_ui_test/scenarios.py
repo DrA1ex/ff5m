@@ -2349,7 +2349,7 @@ class ScenarioCatalog:
                 # HEATING -> COOLING transitions.  Reopening the current page
                 # would clear the framebuffer and test navigation instead of
                 # state updates.
-                self.host.feature_manager.get("filament").update(
+                self.host.feature_manager.get("filament").update_view(
                     self.reactor.monotonic())
             else:
                 self._show(ScreenPage.FILAMENT_ACTION)

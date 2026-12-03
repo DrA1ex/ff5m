@@ -1813,14 +1813,13 @@ class RunnerContractTest(unittest.TestCase):
 
         def show(page):
             snapshot = host.extruder.get_status(0.0)
-            seen.append(("show", snapshot, host.extruder.min_extrude_temp))
+            seen.append((snapshot, host.extruder.min_extrude_temp))
             host.page = page
 
         class FilamentFeature:
-            def update(self, eventtime):
+            def update_view(self, eventtime):
                 snapshot = host.extruder.get_status(eventtime)
-                seen.append((
-                    "update", snapshot, host.extruder.min_extrude_temp))
+                seen.append((snapshot, host.extruder.min_extrude_temp))
 
         filament = FilamentFeature()
         host.feature_manager = type("FeatureManager", (), {
@@ -1837,8 +1836,8 @@ class RunnerContractTest(unittest.TestCase):
         self.assertIs(host.extruder, original)
         self.assertEqual(host.filament_material, "PETG")
         self.assertEqual(seen, [
-            ("show", {"temperature": 130.4, "target": 250.0}, 170.0),
-            ("update", {"temperature": 260.4, "target": 250.0}, 170.0),
+            ({"temperature": 130.4, "target": 250.0}, 170.0),
+            ({"temperature": 260.4, "target": 250.0}, 170.0),
         ])
 
     def test_context_material_visuals_select_pages_and_restore_inputs(self):

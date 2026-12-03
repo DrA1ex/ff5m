@@ -65,6 +65,11 @@ class UITestFeature:
         if run is not None:
             run.update(eventtime)
 
+    def update_view(self, eventtime):
+        # The runner services its workflow in update(); preview values are
+        # written by the screen when it paints the preview page.
+        pass
+
     def on_gcode_output(self, message):
         run = self.current_run
         if run is not None:

@@ -491,6 +491,33 @@ class ScreenCompositionWorkflowTest(unittest.TestCase):
         controller.dimmed, controller.last_touch_time, controller.dim_timeout = False, 0, 10000
         return controller
 
+    def test_periodic_update_continues_with_ui_test_loaded(self):
+        from feather_ui_test.runner import UITestRun
+
+        controller = self.periodic_controller()
+        RenderCapture(controller.renderer)
+        controller.feature_manager = FEATHER.LazyFeatureManager(
+            controller, FEATHER.FEATURE_SPECS)
+        feature = controller.feature_manager.get("ui_test")
+        run = UITestRun(controller)
+        run.running = True
+        run.phase = "ui"
+        run.capture_screenshots = False
+        feature.current_run = run
+
+        controller.busy_message, controller.busy_phase = "Homing", 0
+        controller._render_screen()
+        controller._update_cycle(100)
+
+        self.assertEqual(len(run.calibration_stages), 1)
+        self.assertEqual(controller.busy_phase, 1)
+
+        feature.current_run = None
+        controller._update_cycle(101)
+
+        self.assertEqual(controller.busy_phase, 2)
+        self.assertEqual(len(run.calibration_stages), 1)
+
     def test_a_periodic_update_moves_the_operations_loader_by_a_frame_of_its_bars(self):
         controller = self.periodic_controller()
         rendering = RenderCapture(controller.renderer)
