@@ -248,13 +248,17 @@ class FilamentFeature(FeatureHostProxy):
                      self._host.print_stats.get_status(eventtime)["state"] != "paused")):
             self._leave_workflow(best_effort=True)
             return
-        values, signature = self._values(eventtime)
         if self._selected_target is not None:
-            self._set_cooling_fan(values[filament_ui.FilamentState.COOLING])
+            status = self._host.extruder.get_status(eventtime)
+            temperature = float(status.get("temperature", 0.0))
+            self._set_cooling_fan(self._needs_cooling(temperature, self._selected_target))
         elif self._fan_cooling is not None:
             self._leave_workflow(best_effort=True)
+
+    def update_view(self, eventtime):
         if not self._host._page_paint_allowed(ScreenPage.FILAMENT_ACTION):
             return
+        _values, signature = self._values(eventtime)
         if signature != self._last_signature:
             self._host._paint_page_values()
 

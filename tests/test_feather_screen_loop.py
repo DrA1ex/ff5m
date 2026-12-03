@@ -33,6 +33,8 @@ from ff5m_ui.print_state import PrintState
 from ff5m_ui.shaper.actions import ShaperAction
 from ff5m_ui.z_offset import actions as Z_ACTIONS
 from ff5m_ui.z_offset import runtime as Z_OFFSET_PAGES
+from ff5m_ui.filament import runtime as FILAMENT_UI
+from ff5m_ui.filament import actions as FILAMENT_ACTIONS
 from ui.actions import DismissToast, SetValue
 from ui.render_receipts import RenderReceipt
 from ui.components import Component, Fill
@@ -646,25 +648,28 @@ class ScreenLoopTest(unittest.TestCase):
         controller.page = FEATHER.ScreenPage.FILAMENT_ACTION
         controller.feature_manager = FEATHER.LazyFeatureManager(controller, FEATHER.FEATURE_SPECS)
         controller.filament_material = "PETG"
-        controller.filament_from_pause = False
         controller.extruder = StatusObject({"temperature": 200.0, "target": 240.0})
         controller.extruder.min_extrude_temp = 170.0
         typer = TyperLoop(controller.renderer)
         self.addCleanup(typer.close)
         typer.start()
+        actions = {FILAMENT_ACTIONS.LOAD.wire_id, FILAMENT_ACTIONS.PURGE.wire_id}
+        page = FILAMENT_UI.get_action_page(False)
+        state = FILAMENT_UI.FilamentState
         with self.assertNoLogs(level="WARNING"):
             controller._render_screen()
-            self.assertTrue(typer.drew("HEATING"))
-            self.assertTrue(typer.drew("FEED FILAMENT"))
-            # The material row and the new temperature, written by the feature's update.
+            self.assertTrue(wait_for(lambda: "nav.back" in shown_actions(controller._screen_root)))
+            self.assertFalse(actions & shown_actions(controller._screen_root))
+            self.assertFalse(page.state[state.READY])
+
             controller.extruder.status["temperature"] = 239.0
-            controller.feature_manager.get("filament").update(controller.reactor.monotonic())
-            self.assertTrue(typer.drew("239 / 240C"))
-            self.assertTrue(typer.drew("READY"))
-            typer.take(lambda events: False, timeout=0.2)
-        shown = shown_actions(controller._screen_root)
-        self.assertIn("nav.back", shown)
-        self.assertEqual(len([action for action in shown if action.startswith(("filament.load", "filament.purge"))]), 2)
+            now = controller.reactor.monotonic()
+            controller.feature_manager.update(now)
+            controller.feature_manager.update_view(now)
+            self.assertTrue(wait_for(lambda: actions <= shown_actions(controller._screen_root)))
+            self.assertEqual(page.state[state.TEMPERATURE], 239.0)
+            self.assertTrue(page.state[state.READY])
+        self.assertIn("nav.back", shown_actions(controller._screen_root))
 
     def _z_controller(self, page):
         """A home controller on a Z calibration page with a measured zone, over the loop."""
@@ -715,21 +720,36 @@ class ScreenLoopTest(unittest.TestCase):
         session = feature.z_calibration
         session.begin(0.2, None, "", -0.25, False)
         session.choose_zone("center")
+        move = Z_ACTIONS.MOVE_SAFE_HALF.wire_id
+        page = Z_OFFSET_PAGES.PAPER_PAGE
+        state = Z_OFFSET_PAGES.PaperState
         with self.assertNoLogs(level="WARNING"):
             controller._render_screen()
-            self.assertTrue(typer.drew("LOAD"))
-            typer.take(lambda events: False, timeout=0.2)
-            self.assertIn(Z_ACTIONS.MOVE_SAFE_HALF.wire_id, shown_actions(controller._screen_root))
+            self.assertTrue(wait_for(lambda: move in shown_actions(controller._screen_root)))
 
-            # A new weight, read by the feature's update: the gauge is one of the page's values.
+            previous = len(typer.history())
             controller.weight_sensor.status["temperature"] = 150.0
-            feature.update(controller.reactor.monotonic())
-            self.assertTrue(typer.drew("150"))
+            feature.update_view(controller.reactor.monotonic())
+            self.assertEqual(page.state[state.GAUGE]["value"], 150.0)
+            self.assertTrue(wait_for(lambda: len(typer.history()) > previous))
 
+            controller.busy_message, controller.busy_phase = "Moving", 0
+            controller._render_screen()
+            self.assertTrue(wait_for(lambda: move not in shown_actions(controller._screen_root)))
             controller.weight_sensor.status["temperature"] = 1000.0
-            feature.update(controller.reactor.monotonic())
-            self.assertTrue(typer.drew("TOO MUCH PRESSURE"))
-            typer.take(lambda events: False, timeout=0.2)
+            with patch.object(controller._screen_root, "_paint_once",
+                              wraps=controller._screen_root._paint_once) as compose:
+                feature.update_view(controller.reactor.monotonic())
+                compose.assert_not_called()
+            self.assertEqual(session.dialog_weight, 1000.0)
+            self.assertIsNone(page.state[state.DIALOG])
+
+            controller.busy_message = None
+            previous = len(typer.history())
+            controller._render_screen()
+            self.assertTrue(wait_for(lambda: len(typer.history()) > previous))
+            self.assertEqual(page.state[state.DIALOG_WEIGHT], 1000.0)
+            self.assertIsNotNone(page.state[state.DIALOG])
         shown = shown_actions(controller._screen_root)
         # The pressure dialog covers the page's controls and keeps the header's ABORT.
         self.assertTrue({"global.abort", "global.wake"} <= shown)

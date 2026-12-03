@@ -828,8 +828,8 @@ class SetupFeature(FeatureHostProxy):
             return True
         return True
 
-    def update(self, eventtime):
-        if (not self.active or self.applying or self.page not in PAGES
+    def update_view(self, eventtime):
+        if (not self.active or self.applying or not self._page_paint_allowed(*PAGES)
                 or self.page == ScreenPage.SETUP_TIMEZONE or self._current_dialog() is not None):
             return
         values = self._page_values(self.page)

@@ -313,7 +313,7 @@ class CalibrationFeature(FeatherControlsMixin, FeatureHostProxy):
         except Exception:
             logging.exception("[feather_screen] unable to finish external operation")
 
-    def update(self, eventtime):
+    def update_view(self, eventtime):
         if self._page_paint_allowed(ScreenPage.CALIBRATION_PROGRESS):
             self._update_calibration_progress()
         elif self._page_paint_allowed(ScreenPage.CALIBRATION_RESULT):

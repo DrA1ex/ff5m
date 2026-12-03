@@ -1235,11 +1235,11 @@ class FeatherControlsMixin:
                          else ThemeColor.PRIMARY))
 
     def _update_z_weight_status(self, eventtime):
-        gauge = self._update_z_weight_gauge(eventtime)
-        if getattr(self, "page", None) == ScreenPage.Z_OFFSET_PAPER:
-            # The paper page's gauge is one of its values.
-            self._paint_page_values()
-            self._check_z_pressure(eventtime)
+        if self.page == ScreenPage.Z_OFFSET_PAPER:
+            # Observe pressure even under a loader. A new warning already
+            # requests a paint when visible; otherwise refresh the gauge.
+            if not self._check_z_pressure(eventtime) and self._page_paint_allowed(self.page):
+                self._paint_page_values()
             return
         self.renderer.send(self._z_weight_gauge_commands(eventtime))
 
@@ -1255,7 +1255,8 @@ class FeatherControlsMixin:
         if warning:
             session.dialog = "pressure"
             session.dialog_weight = gauge["value"]
-            self._render_z_paper()
+            if not self._blocking_operation_active():
+                self._render_z_paper()
         return warning
 
     def _live_z_adjust_allowed(self, eventtime):

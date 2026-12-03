@@ -3056,20 +3056,16 @@ class RunHealthTest(unittest.TestCase):
 
     def test_the_summary_names_the_steps_with_the_most_blocks_and_the_largest_rise(self):
         run, _renderer = self._running()
-        run._event("PASS open home")
-        held = [object() for _ in range(40000)]
-        run._event("PASS open settings")
-        held += [object() for _ in range(20000)]
-        run._event("PASS open theme")
-        del held
-        run._event("PASS back home")
-
-        run._complete("passed", None)
+        events = ("PASS open home", "PASS open settings", "PASS open theme", "PASS back home")
+        with mock.patch.object(UI_TEST.sys, "getallocatedblocks",
+                               side_effect=[1000, 41000, 61000, 1100, 1200]):
+            for event in events:
+                run._event(event)
+            run._complete("passed", None)
 
         blocks = run.worker.summaries[0]["allocated_blocks"]
-        self.assertEqual((blocks["peak"][1], blocks["rise"][1]), ("PASS open theme", "PASS open settings"))
-        self.assertGreaterEqual(blocks["rise"][0], 40000)
-        self.assertLess(blocks["last"], blocks["peak"][0] - 50000)
+        self.assertEqual(blocks, {"start": 1000, "peak": [61000, events[2]],
+                                  "rise": [40000, events[1]], "last": 1200})
 
     def test_known_note_and_output_outside_the_run_do_not_fail_it(self):
         run, _renderer = self._running()

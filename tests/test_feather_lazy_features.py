@@ -679,6 +679,7 @@ class FeatureManagerTest(unittest.TestCase):
         ))
 
         manager.update(1.0)
+        manager.update_view(1.0)
         manager.notify("on_gcode_output", "message")
         self.assertEqual(manager.safety_active_reasons(1.0), ())
         self.assertEqual(manager.safety_armed_reasons(1, 1.0), ())

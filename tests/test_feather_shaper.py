@@ -579,10 +579,15 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.assertTrue(self.capture.latest.has_action('cal.cancel'))
         for state, axis, completed in (("processing", "x", ()), ("measuring", "y", ("x",)),
                                        ("processing", "y", ("x",))):
-            previous = tuple(text.value for text in self.capture.latest.texts)
             self.status.update(state=state, axis=axis, completed_axes=completed, elapsed=100.)
-            self.feature.update(100.)
-            self.assertNotEqual(tuple(text.value for text in self.capture.latest.texts), previous)
+            submitted = len(self.capture.frames)
+            with mock.patch.object(progress_ui, "values", wraps=progress_ui.values) as values:
+                self.feature.update_view(100.)
+            values.assert_called()
+            snapshot = values.call_args.args[0]
+            self.assertEqual((snapshot["state"], snapshot["axis"], snapshot["completed_axes"]),
+                             (state, axis, completed))
+            self.assertGreater(len(self.capture.frames), submitted)
         self.native.cancel.side_effect = lambda: self.status.update(cancel_requested=True)
         self.assertTrue(self.feature.handle_immediate_action(self.host.page, "cal.cancel"))
         self.native.cancel.assert_called_once_with()
@@ -593,7 +598,7 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.host._show_page(ScreenPage.CALIBRATION_RESULT)
         self.assertFalse(self.capture.latest.has_action('cal.shaper.save'))
         self.host.gcode.run_script_from_command('FORGE_SHAPER_APPLY')
-        self.feature.update(100.)
+        self.feature.update_view(100.)
         self.assertTrue(self.capture.latest.has_action('cal.shaper.save'))
         self.assertEqual(set(self.feature.shaper.selections), {'x'})
         self.assertTrue(self.feature.shaper.view.can_save)

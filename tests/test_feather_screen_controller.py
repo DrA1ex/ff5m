@@ -36,6 +36,7 @@ from tests.test_feather_screen import (
 from ff5m_ui.move import runtime as MOVE_UI
 from ff5m_ui.heat import actions as HEAT_ACTIONS
 from ff5m_ui.filament import actions as FILAMENT_ACTIONS
+from ff5m_ui.filament import runtime as FILAMENT_UI
 from ff5m_ui.home import page as HOME_PAGE
 from ff5m_ui.home import state as HOME_STATE
 from ff5m_ui.z_offset import runtime as z_offset_ui
@@ -3139,24 +3140,26 @@ class ControllerSafetyTest(unittest.TestCase):
             - shown_actions(controller._screen_root), set())
 
     def test_filament_actions_enable_only_at_selected_target_temperature(self):
-        controller, rendering = self.show_filament_action(200.0, 250.0)
+        controller, _rendering = self.show_filament_action(200.0, 250.0)
         controller.filament_material = "PETG"
-        feature = controller.feature_manager.get("filament")
+        page = FILAMENT_UI.get_action_page(False)
+        state = FILAMENT_UI.FilamentState
         actions = {FILAMENT_ACTIONS.LOAD.wire_id, FILAMENT_ACTIONS.UNLOAD.wire_id,
                    FILAMENT_ACTIONS.PURGE.wire_id}
-        self.assertEqual(actions & shown_actions(controller._screen_root), set())
-        self.assertIn("HEATING", "\n".join(rendering.batches[-1]))
 
-        # The feature's update repaints the page with the new values.
-        controller.extruder.status["temperature"] = 248.0
-        feature.update(controller.reactor.monotonic())
-        self.assertEqual(actions - shown_actions(controller._screen_root), set())
-        self.assertIn("READY", "\n".join(rendering.batches[-1]))
-
-        controller.extruder.status["temperature"] = 260.0
-        feature.update(controller.reactor.monotonic())
-        self.assertEqual(actions & shown_actions(controller._screen_root), set())
-        self.assertIn("COOLING", "\n".join(rendering.batches[-1]))
+        for temperature, ready, cooling in ((200.0, False, False),
+                                            (248.0, True, False),
+                                            (260.0, False, True)):
+            with self.subTest(temperature=temperature):
+                controller.extruder.status["temperature"] = temperature
+                now = controller.reactor.monotonic()
+                controller.feature_manager.update(now)
+                controller.feature_manager.update_view(now)
+                self.assertEqual(page.state[state.TEMPERATURE], temperature)
+                self.assertEqual(page.state[state.READY], ready)
+                self.assertEqual(page.state[state.COOLING], cooling)
+                self.assertEqual(actions & shown_actions(controller._screen_root),
+                                 actions if ready else set())
 
     def test_terminal_cancel_reports_current_reason_or_generic_result(self):
         for reason, expected in (

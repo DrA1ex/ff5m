@@ -2103,8 +2103,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         return bool(getattr(self, "busy_message", None))
 
     def _page_paint_allowed(self, *pages):
-        """Filter page subscriptions; the screen root owns output visibility."""
-        return self.page in pages
+        """A loader replaces the page; only its own tick should paint it."""
+        return self.page in pages and not self._blocking_operation_active()
 
     def _run_blocking_gcode(self, command, message, next_page=None):
         """Run a command behind the loader.
@@ -2445,6 +2445,9 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         # one transaction of the screen (none of them runs G-code, so nothing
         # yields to the reactor while it is open).
         with self._ensure_screen_root().transaction():
+            if manager is not None:
+                manager.update_view(eventtime)
+
             # Keep polling printer state, but defer hidden page preparation.
             if self._current_dialog() is None:
                 if self.page == ScreenPage.OPERATION_CANCEL:

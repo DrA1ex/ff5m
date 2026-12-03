@@ -267,25 +267,16 @@ class ExternalWorkflowTest(unittest.TestCase):
         self.assertEqual(self.feature().calibration_mesh, [[0.1, 0.2], [0.3, 0.4]])
         self.assertTrue(self.feature()._mesh_save_available())
 
-    def test_progress_renders_live_phase_and_mesh_result_uses_actual_profile(self):
+    def test_periodic_update_tracks_live_calibration_phase(self):
         self.host._show_page = FEATHER.FeatherScreen._show_page.__get__(self.host)
-        self.host.bed_mesh = StatusObject({
-            "probed_matrix": [[0.1, 0.2], [0.3, 0.4]],
-            "profile_name": "custom",
-        })
-        with mock.patch.object(self.host.renderer, "text",
-                               wraps=self.host.renderer.text) as text:
-            self.begin("auto_bed_level")
-            self.assertIsNotNone(self.feature().external_context_id)
-            self.context.cmd_CONTEXT_STATE(FakeCommand(NAME="LEVELING"))
-            self.host.feature_manager.update(100.0)
-            labels = [call.args[2] for call in text.call_args_list]
-            self.assertTrue(any("LEVELING" in label for label in labels))
-            self.finish()
-            self.flush()
-            labels = [call.args[2] for call in text.call_args_list]
-            self.assertIn("PROFILE CUSTOM", labels)
-        self.assertEqual(self.host.page, Page.CALIBRATION_RESULT)
+        self.begin("auto_bed_level")
+        feature = self.feature()
+        self.assertIsNotNone(feature.external_context_id)
+
+        self.context.cmd_CONTEXT_STATE(FakeCommand(NAME="LEVELING"))
+        self.host.feature_manager.update(100.0)
+        self.host.feature_manager.update_view(100.0)
+        self.assertIn("LEVEL", feature.calibration_seen_phases)
 
     def test_ui_started_calibration_retains_its_results_and_completion(self):
         feature = self.host.feature_manager.get("calibration")

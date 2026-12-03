@@ -42,7 +42,8 @@ from ff5m_ui.heat import actions as HEAT_ACTIONS
 from ff5m_ui.heat import runtime as HEAT_UI
 from ff5m_ui.printing import runtime as printing_ui
 from ff5m_ui.filament import runtime as FILAMENT_UI
-from ff5m_ui.filament.actions import select as select_filament
+from ff5m_ui.filament.actions import select as select_filament, LOAD as FILAMENT_LOAD
+from ff5m_ui import state_screens as state_ui
 from ff5m_ui.z_offset import runtime as Z_OFFSET_UI
 from feather.features.filament import FilamentFeature
 from feather.features.z import ZCalibrationFeature
@@ -504,6 +505,82 @@ class ScreenCompositionWorkflowTest(unittest.TestCase):
         turn = "\n".join("\n".join(batch) for batch in rendering.batches[submitted:])
         self.assertIn("-p 386 280 -s 32 12", turn)
         self.assertNotIn("HOMING", turn)
+
+    def test_filament_tick_groups_page_and_footer_and_skips_hidden_page(self):
+        controller = self.periodic_controller()
+        rendering = RenderCapture(controller.renderer)
+        controller.page = FEATHER.ScreenPage.FILAMENT_ACTION
+        controller.filament_material = "PETG"
+        controller.extruder.status.update(temperature=230.0, target=250.0)
+        controller.extruder.min_extrude_temp = 170.0
+        controller.feature_manager = FEATHER.LazyFeatureManager(
+            controller, FEATHER.FEATURE_SPECS)
+        controller._render_screen()
+        controller._update_cycle(100)
+        root = controller._screen_root
+        page = FILAMENT_UI.get_action_page(False)
+        state = FILAMENT_UI.FilamentState
+
+        controller.extruder.status["temperature"] = 239.0
+        submitted = len(rendering.frames)
+        with mock.patch.object(root, "_paint_once", wraps=root._paint_once) as compose:
+            controller._update_cycle(101)
+            self.assertEqual(compose.call_count, 1)
+        self.assertEqual(len(rendering.frames), submitted + 1)
+        self.assertEqual(page.state[state.TEMPERATURE], 239.0)
+        self.assertFalse(page.state[state.READY])
+
+        controller.busy_message, controller.busy_phase = "LOAD FILAMENT...", 0
+        controller._render_screen()
+        controller.extruder.status["temperature"] = 248.0
+        with mock.patch.object(root, "_paint_once", wraps=root._paint_once) as compose:
+            controller._update_cycle(102)
+            self.assertEqual(compose.call_count, 1)
+        self.assertEqual(state_ui.loader_page().state[state_ui.LoaderState.PHASE], 1)
+        self.assertEqual(page.state[state.TEMPERATURE], 239.0)
+        self.assertNotIn(FILAMENT_LOAD.wire_id, shown_actions(root))
+
+        controller.busy_message = None
+        controller._render_screen()
+        self.assertEqual(page.state[state.TEMPERATURE], 248.0)
+        self.assertTrue(page.state[state.READY])
+        self.assertIn(FILAMENT_LOAD.wire_id, shown_actions(root))
+
+        submitted = len(rendering.frames)
+        with mock.patch.object(root, "_paint_once", wraps=root._paint_once) as compose:
+            controller._update_cycle(103)
+            compose.assert_not_called()
+        self.assertEqual(len(rendering.frames), submitted)
+
+    def test_filament_cooling_can_paint_during_gcode_dispatch(self):
+        controller = self.periodic_controller()
+        RenderCapture(controller.renderer)
+        controller.page = FEATHER.ScreenPage.FILAMENT_ACTION
+        controller.filament_material = "PETG"
+        controller.extruder.status.update(temperature=260.0, target=250.0)
+        controller.extruder.min_extrude_temp = 170.0
+        execution = attach_filament_fan(controller, requested=0.375)
+        controller.feature_manager = FEATHER.LazyFeatureManager(
+            controller, FEATHER.FEATURE_SPECS)
+        feature = controller.feature_manager.get("filament")
+        feature._selected_target = 250.0
+        controller._render_screen()
+        root = controller._screen_root
+
+        run_script = controller._run_script
+
+        def run_command(command):
+            # Model the reactor yielding while G-code is being dispatched.
+            with mock.patch.object(root, "_paint_once", wraps=root._paint_once) as compose:
+                root.paint()
+                compose.assert_called_once()
+            run_script(command)
+
+        controller._run_script = run_command
+        controller._update_cycle(100)
+
+        self.assertEqual(controller.fan.status["speed"], 1.0)
+        self.assertEqual(len(execution.commands), 1)
 
     def test_a_periodic_update_moves_the_file_scans_loader_by_a_frame_of_its_bars(self):
         controller = self.periodic_controller()
@@ -4451,12 +4528,22 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
         feature = FilamentFeature(controller)
         feature._selected_target = 250.0
 
-        feature.update(1.0)
+        root = controller._screen_root
+        submitted = len(rendering.frames)
+        with mock.patch.object(root, "_paint_once", wraps=root._paint_once) as compose:
+            feature.update(1.0)
+            feature.update_view(1.0)
+            self.assertEqual(controller.fan.status["speed"], 1.0)
 
-        self.assertEqual(controller.fan.status["speed"], 1.0)
-        self.assertEqual(len(execution.commands), 1)
-        self.assertTrue(rendering.latest.has_text("PURGING..."))
-        self.assertEqual(controller.renderer._buttons, {})
+            controller.extruder.status["temperature"] = 255.0
+            feature.update(2.0)
+            feature.update_view(2.0)
+            self.assertEqual(controller.fan.status["speed"], 0.0)
+            compose.assert_not_called()
+
+        self.assertEqual(len(execution.commands), 2)
+        self.assertEqual(len(rendering.frames), submitted)
+        self.assertFalse(shown_actions(root) & {FILAMENT_LOAD.wire_id})
 
     def test_filament_cooling_fan_stops_at_five_degree_threshold(self):
         controller = base_controller()
@@ -6315,11 +6402,13 @@ class TouchEventBridgeTest(unittest.TestCase):
         rendering = composed_controller_surface(controller, lambda: controller.renderer.send(
             controller.renderer.begin_page("Printing")))
         controller.busy_message = "HOMING..."
+        controller._render_screen()
+        submitted = len(rendering.frames)
         controller.operation_context.status["revision"] = 1
 
         controller._update_operation_context(controller.reactor.monotonic())
 
-        self.assertTrue(rendering.latest.has_text("HOMING..."))
+        self.assertEqual(len(rendering.frames), submitted)
         self.assertEqual(controller.renderer._buttons, {})
         rendering.frames.clear()
 

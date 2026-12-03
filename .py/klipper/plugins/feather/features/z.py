@@ -172,17 +172,15 @@ class ZCalibrationFeature(FeatherZCalibrationMixin, FeatherControlsMixin,
             self._cancel_z_calibration()
         return True
 
-    def update(self, eventtime):
-        if not self._page_paint_allowed(
-                ScreenPage.CALIBRATION_Z, ScreenPage.Z_OFFSET_PAPER,
-                ScreenPage.LIVE_Z_OFFSET):
+    def update_view(self, eventtime):
+        if self.page == ScreenPage.Z_OFFSET_PAPER:
+            if self.z_calibration.dialog is not None:
+                return
+        elif not self._page_paint_allowed(ScreenPage.CALIBRATION_Z, ScreenPage.LIVE_Z_OFFSET):
             return
-        if (self.page == ScreenPage.LIVE_Z_OFFSET and
-                self.live_z_dialog is not None):
+        elif self.page == ScreenPage.LIVE_Z_OFFSET and self.live_z_dialog is not None:
             return
-        if (self.page == ScreenPage.Z_OFFSET_PAPER and
-                self.z_calibration.dialog is not None):
-            return
+
         self._update_z_weight_status(eventtime)
 
     def on_print_state_changed(self, old_state, new_state, stats_state):
