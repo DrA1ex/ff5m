@@ -17,6 +17,28 @@ Installation uses a FAT32 USB drive and an intact release archive named for the 
 
 Before an OTA or configuration migration, retain logs and backups. `init-main.sh` rotates stock logs and links mod logs into `/data/logFiles/mod`; `S99root` uses a bootstrap start/stop cycle to initialize/migrate the Moonraker database when absent.
 
+### Boot guard ABI and OTA migration contract
+
+The installed `/etc/init.d/S00init` is a physical, last-known-good guard.
+The marker `# FORGE_X_BOOT_GUARD_ABI=1` identifies its interface with the
+mutable `init-main.sh` and `boot/recovery.sh`. The repository guard's marker
+is the sole source of the expected ABI.
+
+Moonraker 1.4.0 and 1.4.1 run `verify` before Git pull and execute the new
+checkout's `.root/forge-x restart` after pull, before reboot. The service
+reuses the stock root mount or mounts it when needed. It preserves a
+physical guard with the same ABI. A missing guard, legacy symlink, unmarked
+guard, or different ABI is replaced using a hidden candidate in the same
+directory and rename. The candidate must not match the stock rcS glob
+`S??*`, even if copying is interrupted.
+
+The service does not execute or source the guard. If mounting, copying or
+renaming fails, no reboot is requested and the error reaches Moonraker.
+Git may already have advanced; this is not a transactional rollback.
+After successful normal boot, the guard's original `commit_boot_guard()`
+remains responsible for its own updates. Change the ABI only when the boot
+interface changes incompatibly.
+
 ### Early USB boot-media inspection
 
 Special boot flags and a standalone `flashforge_init.sh` are searched by [`.shell/boot/init_boot_flag.sh`](../../.shell/boot/init_boot_flag.sh). Firmware-image detection is delegated to [`.shell/boot/install-image.sh`](../../.shell/boot/install-image.sh) through its `test <directory>` operation, which alone owns the supported `Adventurer5M*.tgz` / `Adventurer5M*.tar.xz` naming and selection policy. The boot-flag script shares [the USB discovery and mount path](configuration-and-printing.md#usb-swap-and-drive-preparation) used by swap initialization, waits for late kernel device-node creation, scans every supported partition (or a whole-disk filesystem), and reads media using `ro` access. Every callback receives the inspected source directory. A temporary inspection mount is released immediately when no flag is found and before every non-image action. For an accepted image, `install-image.sh` selects the file and releases the temporary source mount immediately after staging. A mount that existed before inspection is retained.
