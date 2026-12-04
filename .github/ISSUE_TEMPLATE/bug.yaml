@@ -1,153 +1,80 @@
-name: Forge-X Issue
-description: Report an issue with the mod
-title: "[Issue]: "
+
+name: Forge-X Bug Report
+description: Report a bug in Forge-X
+title: "[Bug]: "
 labels: ["bug"]
 assignees:
   - DrA1ex
+
 body:
   - type: markdown
     attributes:
       value: |
-        **Before Opening a GitHub Issue**
-
-        Please ensure you've identified a genuine bug before creating an issue. Always review the documentation first. If you're still unsure, seek help in our Telegram or Discord communities. Each issue requires significant time to investigate and address properly.
-        
-        **Important:** Only about **5% of reported issues** are actual bugs. Most are misunderstandings or questions better suited for community discussion.
-        
-        To maintain efficiency:
-        - Issues that do not clearly describe a bug will be **closed without explanation**.
-        - Users who repeatedly submit non-bug issues may be **blocked**.
-        - Incomplete reports that do not follow the provided template will be **closed immediately**, as they waste everyone's time.
-        
-        **How to Report a Bug:**
-        - Follow the issue template closely.
-        - Provide all required details to ensure a swift and accurate response.
-
-  - type: checkboxes
-    id: checklist
-    attributes:
-      label: Checklist
-      description: Confirm you’ve completed these steps before submitting.
-      options:
-        - label: I am sure this is a bug.
-          required: true
-        - label: I have tried rebooting the printer, and the problem persists.
-          required: true
-        - label: I have searched for [similar issues](https://github.com/DrA1ex/ff5m/issues?q=is%3Aissue) but haven't found any matching reports.
-          required: true
-        - label: I have read the [documentation](https://github.com/DrA1ex/ff5m/tree/main?tab=readme-ov-file#documentation) and did not find an answer.
-          required: true
-        - label: I have read the [F.A.Q](https://github.com/DrA1ex/ff5m/blob/main/docs/FAQ.md).
-          required: true
+        Report suspected Forge-X bugs here, including intermittent issues.
+        For questions or uncertain problems, use [GitHub Discussions — Q&A](https://github.com/DrA1ex/ff5m/discussions/categories/q-a).
+        Please check [existing issues](https://github.com/DrA1ex/ff5m/issues) first.
 
   - type: dropdown
     id: printer_model
     attributes:
       label: Printer Model
-      description: Select your printer model.
       options:
         - Adventurer 5M
         - Adventurer 5M Pro
-      default: 0
-    validations:
-      required: true
-
-  - type: input
-    id: firmware_version
-    attributes:
-      label: Firmware Version
-      description: Enter the firmware version of your printer (e.g., 3.1.5).
-      placeholder: "e.g., 3.1.5"
     validations:
       required: true
 
   - type: input
     id: mod_version
     attributes:
-      label: Mod Version
-      description: Enter the version of the mod you are using (e.g., 1.3.3).
-      placeholder: "e.g., 1.3.3"
-    validations:
-      required: true
+      label: Forge-X Version
+      placeholder: "e.g., 1.4.2"
 
-  - type: checkboxes
-    id: other_mods
+  - type: input
+    id: firmware_version
     attributes:
-      label: Other Mods Installed
-      description: Check any other mods you have installed on your printer previously.
-      options:
-        - label: I have installed Klipper Mod earlier.
-          required: false
-        - label: I have installed ZMod earlier.
-          required: false
-        - label: I have installed ForgeX earlier.
-          required: false
+      label: Firmware Version
+      placeholder: "e.g., 3.1.5"
 
-  - type: checkboxes
+  - type: dropdown
     id: screen_type
     attributes:
       label: Screen Type
-      description: Check the screen configuration you are using.
       options:
-        - label: I use Stock screen.
-          required: false
-        - label: I use Feather screen / Headless.
-          required: false
-        - label: I use Guppy screen.
-          required: false
+        - Stock screen
+        - Feather
+        - Guppy
+        - Headless
+
+  - type: dropdown
+    id: skip_mod
+    attributes:
+      label: SKIP_MOD Test
+      description: If possible, test without Forge-X using SKIP_MOD in Fluidd. Intermittent issues may require repeated testing.
+      options:
+        - Not tested
+        - Problem persists without Forge-X
+        - Problem disappears without Forge-X
+        - Not applicable / Unable to test
 
   - type: textarea
-    id: what_did_you_do
+    id: description
     attributes:
-      label: What did you do?
-      description: Describe the steps you took that led to the issue.
-      placeholder: "e.g., I installed the mod on my Adventurer 5M Pro following the instructions in the README."
-    validations:
-      required: true
-
-  - type: textarea
-    id: what_didnt_work
-    attributes:
-      label: What didn't work?
-      description: Explain what went wrong, including error messages or unexpected behavior.
-      placeholder: "e.g., The printer crashed after starting a print job, showing 'Error E0011' on the screen; and the 'Timer too close' in the Fluidd."
+      label: Bug Description
+      description: What happened? Include reproduction steps, error messages, or expected behavior if known.
+      placeholder: "Describe the problem..."
     validations:
       required: true
 
   - type: markdown
     attributes:
       value: |
-        ---
-        - **If you can access Web UI:** Run `TAR_DEBUG` on your printer and upload the generated archive file below.
-        - **If you cannot access Web UI:** Flash the appropriate debug image for your printer, then upload the `debug.tar` archive:
-          - Adventurer 5M: [Adventurer5M-debug.tgz](https://github.com/DrA1ex/ff5m/releases/download/1.2.0/Adventurer5M-debug.tgz)
-          - Adventurer 5M Pro: [Adventurer5MPro-debug.tgz](https://github.com/DrA1ex/ff5m/releases/download/1.2.0/Adventurer5MPro-debug.tgz)
-  
-  - type: textarea
-    id: debug_instructions
-    attributes:
-      label: Debugging Information
-      description: Follow the instructions based on your situation and upload the required files.
-      placeholder: "e.g., Drag and drop the debug.tar file here."
-    validations:
-      required: true
+        **Debug logs:** Run `TAR_DEBUG` in Fluidd, or collect `debug.tar` using a debug image:
+        [5M](https://github.com/DrA1ex/ff5m/releases/download/1.2.0/Adventurer5M-debug.tgz) · [5M Pro](https://github.com/DrA1ex/ff5m/releases/download/1.2.0/Adventurer5MPro-debug.tgz).
 
   - type: textarea
-    id: installation_logs
+    id: attachments
     attributes:
-      label: Installation/Uninstallation Logs (if applicable)
-      description: If your issue is related to installation or uninstallation, upload the installation log (from USB) or other logs left after flashing the mod.
-      placeholder: "e.g., Drag and drop the log file here."
-
-  - type: textarea
-    id: additional_info
-    attributes:
-      label: Additional Information
-      description: Provide any extra details that might be relevant to the issue.
-      placeholder: "e.g., The printer worked fine with mod version 1.2.1 but started crashing after upgrading to 1.2.2."
-
-
-  - type: markdown
-    attributes:
-      value: |
-        Thank you for providing detailed information! This will help to resolve your issue more quickly.
+      label: Logs & Attachments
+      description: Attach debug archives, installation logs, screenshots, or other useful information if available.
+      placeholder: "Drag and drop files here..."

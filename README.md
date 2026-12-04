@@ -157,10 +157,13 @@ If you run into problems:
 - Ask for help in the [Telegram support group](https://t.me/+ihE2Ry8kBNkwYzhi) or on [Discord](https://discord.gg/K7MH4hAfeX) (Forums → mods-and-projects → Forge-X).
 - Report confirmed bugs on [GitHub Issues](https://github.com/DrA1ex/ff5m/issues). Include your Forge-X version, printer model, steps to reproduce the problem, and relevant logs.
 
+Interested in bringing Forge-X to the **AD5X / Creator 5**? Join the [discussion](https://github.com/DrA1ex/ff5m/discussions/81).
+
 ## Support Forge-X
 
 Forge-X is free, and it is built for the community. Developing new features, writing documentation, testing on real hardware, and answering questions all take a lot of time. If Forge-X is useful to you, you can support the project with a donation. It helps keep the mod maintained and improving.
 
+- **[Lava (Donate)](https://app.lava.top/1535722070?tabId=donate)**
 - **[Boosty (Donate)](https://boosty.to/dra1ex/donate)**
 - **[Boosty (Subscribe)](https://boosty.to/dra1ex)**
 - **[Cryptocurrency donations](https://telegra.ph/FORGE-X-10-24)**
@@ -185,7 +188,7 @@ Thanks to the authors of these open-source fonts:
 Thank you to everyone who has supported this project with a donation. Your support gives the project time to grow, and every contribution, whatever its size, is appreciated.
 
 Supporters:
-**906Prints, MattArmfield, Stormage, Spud, Luigisvc, slydog43, Никита (motionpix), CHaucke, Andrew Popow, K3D // Dmitry Sorkin, D T, Kurt LaRue, jollyroger1789**
+**906Prints, MattArmfield, Stormage, Spud, Luigisvc, slydog43, Никита (motionpix), CHaucke, Andrew Popow, K3D // Dmitry Sorkin, D T, Kurt LaRue, jollyroger1789, Jules Woods**
 
 #### Anonymous donations
 
