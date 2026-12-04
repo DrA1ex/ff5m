@@ -115,7 +115,7 @@ initialize() {
     sync
     
     echo "// SWAP Initialization..."
-    /opt/config/mod/.shell/boot/init_swap.sh
+    /opt/config/mod/.shell/boot/init_swap.sh || echo "@@ Swap initialization failed; continuing boot."
 
     echo "// Buildroot Initialization..."
     init_buildroot
@@ -177,8 +177,7 @@ initialize() {
 
     echo "// Apply klipper patches..."
     if ! apply_klipper_patches; then
-        echo "@@ Failed to apply klipper patches."
-        return 1
+        echo "@@ Failed to apply klipper patches; continuing boot."
     fi
 
     echo "// Restore config..."
@@ -193,7 +192,7 @@ initialize() {
     
     # database
     if [ -f "/opt/config/mod_data/database/moonraker-sql.db" ]; then
-        /opt/config/mod/.shell/migrate_db.sh
+        /opt/config/mod/.shell/migrate_db.sh || echo "@@ Database migration failed; continuing boot."
         sync
     fi
 

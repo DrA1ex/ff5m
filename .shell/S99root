@@ -99,8 +99,8 @@ start() {
         wait_stopped
         sync
 
-        /opt/config/mod/.shell/migrate_db.sh || return 1
-        chroot "$MOD" /opt/config/mod/.root/restore_ota.sh || return 1
+        /opt/config/mod/.shell/migrate_db.sh || echo "@@ Database migration failed; continuing boot."
+        chroot "$MOD" /opt/config/mod/.root/restore_ota.sh || echo "@@ OTA metadata restore failed; continuing boot."
         sync
     fi
 

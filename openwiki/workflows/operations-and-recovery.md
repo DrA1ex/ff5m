@@ -17,6 +17,8 @@ Installation uses a FAT32 USB drive and an intact release archive named for the 
 
 Before an OTA or configuration migration, retain logs and backups. `init-main.sh` rotates stock logs and links mod logs into `/data/logFiles/mod`; `S99root` uses a bootstrap start/stop cycle to initialize/migrate the Moonraker database when absent.
 
+Swap setup, Klipper overlay installation, Moonraker SQL migrations and bootstrap OTA metadata restoration are best-effort during boot. Failures are logged without stopping the remaining startup steps. The underlying operations retain their error status; failed SQL migrations do not advance the migration version. Required filesystem and configuration preparation, normal service startup checks, and explicit patch reload error handling remain unchanged.
+
 ### Boot guard ABI and OTA migration contract
 
 The installed `/etc/init.d/S00init` is a physical, last-known-good guard.
