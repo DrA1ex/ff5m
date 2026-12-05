@@ -45,8 +45,8 @@ class FileRowAction(Action):
 
 class FileState(StateKey):
     __key_namespace__ = "ui.pages.file_browser"
-    LIST_BUTTON = state(str, default="selected")
-    GRID_BUTTON = state(str, default="enabled")
+    LIST_BUTTON = state(str, default="enabled")
+    GRID_BUTTON = state(str, default="selected")
     EMPTY = state(bool, default=False)
     PAGE = state(str, default="1 / 1")
     HAS_PREVIOUS = state(bool, default=False)

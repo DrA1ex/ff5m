@@ -33,8 +33,8 @@ file_confirm_ui = LazyModule("ff5m_ui.file_confirm")
 
 class FileBrowserPagesMixin:
     def _configured_file_view(self):
-        view = str(self._setting("feather_file_view", "list")).strip().lower()
-        return view if view in ("list", "tiles") else "list"
+        view = str(self._setting("feather_file_view", "tiles")).strip().lower()
+        return view if view in ("list", "tiles") else "tiles"
 
     def _file_browser_width(self):
         screen = getattr(self, "_screen_root", None)

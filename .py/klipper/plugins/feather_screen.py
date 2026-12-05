@@ -320,7 +320,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.toast_message = ""
 
         self.file_page = 0
-        self.file_view = "list"
+        self.file_view = "tiles"
         self.file_entries = []
         self.file_entry_cache = {}
         self.file_entry_loaded_at = {}

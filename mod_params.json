@@ -91,6 +91,13 @@
         "PERCENT": "PERCENT"
       }
     },
+    "FeatherFileViewEnum": {
+      "type": "str",
+      "values": {
+        "list": "list",
+        "tiles": "tiles"
+      }
+    },
     "FeatherStatusBarEnum": {
       "type": "str",
       "values": {
@@ -798,8 +805,8 @@
     },
     {
       "key": "feather_file_view",
-      "type": "str",
-      "default": "list",
+      "type": "FeatherFileViewEnum",
+      "default": "tiles",
       "label": "Feather file view",
       "description": "Last selected Feather file-browser view.",
       "hidden": true,

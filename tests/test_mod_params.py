@@ -86,6 +86,22 @@ class ModParameterTest(ModParameterFixture, unittest.TestCase):
         self.manager._reload()
         self.assertEqual(self.manager.variables["midi_start"], text)
 
+    def test_file_browser_defaults_to_grid_and_preserves_saved_views(self):
+        key = "feather_file_view"
+        self.assertEqual(self.manager.variables[key], "tiles")
+        self.reload("feather_file_view = 'list'\n")
+        self.assertEqual(self.manager.variables[key], "list")
+
+        self.manager.set_value(key, "tiles")
+        self.manager._reload()
+        self.assertEqual(self.manager.variables[key], "tiles")
+
+        self.manager.set_value(key, "list")
+        with self.assertRaises(ValueError):
+            self.manager.set_value(key, "unknown")
+        self.manager._reload()
+        self.assertEqual(self.manager.variables[key], "list")
+
     def test_preview_back_to_files_defaults_on_and_round_trips_through_storage(self):
         self.assertTrue(self.manager.variables["feather_preview_back_to_files"])
         for enabled in (False, True):

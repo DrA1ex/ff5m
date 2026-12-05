@@ -1423,7 +1423,7 @@ class FileWorkflowTest(unittest.TestCase):
         self.assertEqual(controller._configured_file_view(), "tiles")
 
         controller.params.variables["feather_file_view"] = "broken"
-        self.assertEqual(controller._configured_file_view(), "list")
+        self.assertEqual(controller._configured_file_view(), "tiles")
 
     def test_file_view_stays_unchanged_when_persistence_fails(self):
         controller = base_controller()
