@@ -1,250 +1,412 @@
-# Calibration Guide for Flashforge Adventurer 5M (Pro) with Forge-X Firmware
+<a id="calibration-guide-for-flashforge-adventurer-5m-pro-with-forge-x-firmware"></a>
 
-This concise guide provides instructions for calibrating the axes, extruder, bed mesh, input shaper, and PID settings of your Flashforge Adventurer 5M or 5M Pro running the Forge-X firmware mod. For advanced calibration, use the Calilantern model.
+# Calibration Guide
 
-## Disclaimer
-This AI-generated guide is based on Forge-X documentation and general 3D printing practices. Verify settings with official Forge-X resources for your setup.
+This guide covers printer calibration for the Flashforge Adventurer 5M and 5M Pro running Forge-X.
+
+Most calibrations can be performed directly from **Feather**, without manually entering G-code or editing configuration files. Manual instructions are also provided for Fluidd, Mainsail, Guppy, and Headless users.
+
+<a id="disclaimer"></a>
+
+> [!CAUTION]
+> Incorrect calibration may damage the printer or the build plate. Perform all calibrations while the printer is idle and verify the results before printing.
 
 ## Prerequisites
-- **Belt Tension**: Ensure belts are tensioned (check YouTube/Flashforge guides).
-- **Klipper Tuning**: Enable with `SET_MOD PARAM=tune_klipper VALUE=1`.
-- **Config Tuning**: Enable with `SET_MOD PARAM=tune_config VALUE=1`.
-- **Tools**: Caliper/Ruler, Fluidd/Mainsail access.
 
-## Configuration Overrides
-Edit `user.cfg` via Fluidd/Mainsail (port 80) or manually. Backup config using Forge-X Backup and Restore before changes.
+- Check belt tension and the printer's mechanical condition.
+- Clean the nozzle before probing the bed.
+- Apply the recommended Forge-X settings before calibration.
+- [Back up](/docs/CONFIGURATION.md#backup-management) your working configuration before making manual changes.
 
-Stock-screen `SAVE_CONFIG` requires Forge-X **1.4.1-29+ / 1.4.2-beta-3-101+**; older builds use `NEW_SAVE_CONFIG`.
+If you change `tune_klipper` or `tune_config`, perform the relevant calibrations again. Always recreate the bed mesh and verify the Z offset afterward.
 
-## BEFORE YOU START
+<a id="configuration-overrides"></a>
 
-First, it’s important to understand how calibration works. This is crucial because misunderstanding can lead to printer damage.
+For manual configuration changes, use `user.cfg` instead of modifying the base or generated configuration files.
 
-If you’re using the Stock screen, you can perform calibrations directly through the screen as usual — Forge-X adds new features without altering existing ones.
+Use `SAVE_CONFIG` to save calibration results when required. For older Forge-X versions, see [Klipper restart and saving](/docs/SCREEN.md#klipper-restart-and-saving).
 
-However, if you want to go further, here’s what you need to know:
+## Before you start
 
-- The printer uses a bed mesh to know where to print. If the mesh doesn’t match your setup (e.g., servo configuration or nozzle height), the printer may print in mid-air, scrape the bed, or even cause hardware damage (broken nozzle, burnt servos or drivers, mechanical issues).
-- The bed mesh only reflects the state when it was taken. If you change anything affecting movement — such as the bed plate, nozzle, or Klipper motion parameters (like `tune_klipper`) — you must redo the mesh.
-- The printer’s build plate is metal and expands when heated. Always take the mesh at the temperature you plan to print with. For example:
-  - 60°C for PLA or 70°C for PETG: a mesh at 65°C may work, but for 40°C or 80°C, you’ll need separate meshes.
-- Bed meshes are stored with specific names. It’s not enough to create a mesh — you must save it with the correct name. Saving with the wrong name after changes can lead to printer damage.
-  - For Stock screens, name the mesh **`MESH_DATA`**
-  - For non-Stock screens (Feather, Guppy, Headless), name it **`auto`**
-- If no mesh is found, the printer will generate one before printing, but I strongly recommend managing this yourself.
-- Temporary meshes (like from KAMP or force-leveling) are saved as **`default`**. You don’t need to save these. If Fluidd or Mainsail prompts you to save, ignore it — the firmware will delete this profile automatically.
+Understanding how bed meshing works is essential for safe printing.
 
-To calibrate the bed mesh using Klipper, run:
+The bed mesh represents the printer's geometry at the time it was measured. An incorrect or outdated mesh may cause the nozzle to print in mid-air, scrape the build plate, or damage the printer.
 
-**For Stock screen:**
-```bash
-AUTO_FULL_BED_LEVEL PROFILE=MESH_DATA BED_TEMP=65
+- **Recalibration:** recreate the mesh after changing the build plate, nozzle, bed screws, or relevant motion settings.
+- **Temperature:** the metal build plate changes shape as it heats. Measure the mesh at a temperature close to your intended printing temperature.
+- **Saving:** creating a mesh is not enough. It must be saved under the correct profile name.
+- **Temporary meshes:** KAMP and forced leveling use temporary meshes. Do not save them manually.
+
+### Bed mesh profiles
+
+| Screen or purpose | Profile name |
+| --- | --- |
+| Feather, Guppy, Headless | `auto` |
+| Stock screen | `MESH_DATA` |
+| Temporary mesh | `default` |
+
+Forge-X automatically removes temporary meshes when they are no longer needed.
+
+If a persistent mesh is missing, Forge-X may generate one before printing. Treat this as a fallback, not a replacement for proper calibration.
+
+Always use Forge-X calibration workflows rather than generic Klipper probing commands such as `BED_MESH_CALIBRATE`. They do not perform all the preparation required by the AD5M load-cell system.
+
+### Recommended calibration order
+
+1. Safe Z.
+2. Bed leveling screws.
+3. Bed mesh.
+4. Input Shaper.
+5. Z offset.
+6. Extruder and PID.
+7. Axis dimensions and skew, if necessary.
+
+If later adjustments affect the printer's geometry or motion parameters, recreate the bed mesh and verify the Z offset again.
+
+## Safe Z calibration
+
+Safe Z defines the absolute Z height used for safe lateral movements above the bed, including parking, nozzle cleaning, and calibration. It is not the same as the Z offset or the relative parking lift (`park_dz`).
+
+The default value is 10 mm. This is a machine coordinate, not a guaranteed physical clearance between the nozzle and the build plate. The actual clearance may be smaller after adjusting the bed screws, installing a longer nozzle, or changing the build plate.
+
+Recalibrate Safe Z after any change affecting the nozzle-to-bed geometry.
+
+### Using Feather
+
+**CONTROL → CALIBRATION → Z OFFSET → CALIBRATE SAFE Z**
+
+1. Remove any plastic from the nozzle tip.
+2. Start the Safe Z calibration.
+3. Review the measured result and adjust it if necessary.
+4. Save the selected value.
+
+Safe Z calibration is also available through the initial Setup Wizard.
+
+### Manual configuration
+
+Only use a value that you have physically verified:
+
+```gcode
+SET_MOD PARAM=safe_z VALUE=10
 ```
 
-**For other screens:**
-```bash
-AUTO_FULL_BED_LEVEL PROFILE=auto BED_TEMP=65
+After changing Safe Z, carefully verify a parking or cleaning movement and be ready to stop the printer if necessary.
+
+## Bed Leveling Screws
+
+Mechanical bed leveling reduces the height difference between the corners of the build plate.
+
+### Using Feather
+
+**CONTROL → CALIBRATION → BED SCREWS**
+
+Follow the on-screen preparation instructions. Feather displays the required adjustments for each screw.
+
+Adjust the nuts from underneath the bed and press **REPEAT** to measure again. Repeat until the remaining adjustments are acceptable.
+
+### Manual calibration
+
+Start the full preparation and measurement workflow:
+
+```gcode
+BED_LEVEL_SCREWS_TUNE EXTRUDER_TEMP=220 BED_TEMP=60
 ```
 
-### Using different meshes for different materials:
-Create slicer profiles with different `START_PRINT` g-code variations.
+Adjust the bed screws as instructed.
 
-**Example (using `MESH` parameter):**
+To repeat the measurement while the printer remains homed and at the required temperatures, run:
+
+```gcode
+BED_LEVEL_SCREWS_PROBE
+```
+
+Turn off the heaters when finished:
+
+```gcode
+TURN_OFF_HEATERS
+```
+
+> [!IMPORTANT]
+> If the bed-height variation exceeded approximately 1 mm, recalibrate the load-cell tare after adjusting the bed screws. See the [load-cell calibration instructions](/docs/FAQ.md#resolving-the-issue-by-calibrating-the-load-cell). If necessary, temporarily boot the stock firmware using `SKIP_MOD` to perform the official workflow.
+>
+> Always recreate the bed mesh after adjusting the bed screws.
+
+## Bed Mesh Calibration
+
+Bed meshing measures the build plate surface so Klipper can compensate for its shape during printing.
+
+### Using Feather
+
+**CONTROL → CALIBRATION → BED MESH**
+
+Select the material, start the calibration, review the resulting mesh, and save it.
+
+Feather automatically uses the `auto` profile.
+
+### Manual calibration
+
+```gcode
+AUTO_FULL_BED_LEVEL EXTRUDER_TEMP=220 BED_TEMP=60 PROFILE=auto
+SAVE_CONFIG
+```
+
+Adjust the temperatures for your material. Use `PROFILE=MESH_DATA` for the Stock screen.
+
+Review the resulting mesh and verify the first layer with a small test print after completing the other required calibrations.
+
+### Using different meshes for different materials
+
+You can create separate bed mesh profiles for materials that require different bed temperatures.
+
+For example, create a profile named `PLA_profile`:
+
+```gcode
+AUTO_FULL_BED_LEVEL EXTRUDER_TEMP=220 BED_TEMP=60 PROFILE=PLA_profile
+SAVE_CONFIG
+```
+
+Select it in your slicer's start G-code:
 
 ```gcode
 START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single] MESH=PLA_profile
 ```
 
-**Or use Orca’s variables to set the mesh name by filament type:**   
-The printer will look for a profile named **`<filament_type>_profile`** (e.g., `PLA_profile`, `ABS_profile`):
+Alternatively, use OrcaSlicer's filament type to select the profile automatically:
 
 ```gcode
 START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single] MESH={filament_type[0]}_profile
 ```
 
----
-
-## Bed Leveling Screws
-1. **Prepare**:
-   - Run `CLEAR_NOZZLE` to ensure the nozzle is clean.
-2. **Run**:
-   ```
-   BED_LEVEL_SCREWS_TUNE EXTRUDER_TEMP=130 BED_TEMP=60
-   ```
-   - Adjust screws per instructions.
-   - Repeat `BED_LEVEL_SCREWS_TUNE` until values are adequate.
-3. **Check Load Cell**:
-   - If your bed height variation exceeds 1 mm, you must perform load cell tare calibration after adjusting the bed screws (see [Forge-X FAQ](https://github.com/DrA1ex/ff5m/blob/main/docs/FAQ.md#resolving-the-issue-by-calibrating-the-load-cell)).
-4. **Recalibrate Load Cells**: Follow the official Flashforge [guide](https://docs.google.com/document/d/1Oou4A56g5HTrxBAMoH-bTnTZZ3IZyGr_3jL9tUYYiow/edit?usp=drivesdk). If you're not using the Stock screen, temporarily reload it with `SKIP_MOD`.   
-5. **Recalibrate Mesh** ⚠️
-6. **Save**: `SAVE_CONFIG`.
-
----
-
-## Bed Mesh Calibration
-1. **Run**:
-   ```
-   AUTO_FULL_BED_LEVEL EXTRUDER_TEMP=220 BED_TEMP=60 PROFILE=auto
-   ```
-   - Adjust `EXTRUDER_TEMP` (e.g., 220°C for PLA), `BED_TEMP` (e.g., 60°C).
-   - Use correct mesh `PROFILE` for your setup (`MESH_DATA` - for Stock or `auto` - for others)
-2. **Save**:
-   ```
-   SAVE_CONFIG
-   ```
-
----
-
-## Extruder Calibration
-1. **Extrude Filament**:
-   - Set relative extrusion mode
-     ```
-     M83
-     ```
-   - Heat nozzle:
-     ```
-     M104 S220; Set nozzle to 220°C (adjust for filament)
-     ```
-   - Extrude 100 mm:
-     ```
-     G1 E100 F100
-     ```
-   - Mark 100 mm filament, measure actual extrusion (e.g., 98 mm).
-3. **Calculate**:
-   - Get current `rotation_distance` (e.g., `4.7`).
-   - Formula: `new_rotation_distance = old_rotation_distance * (measured_distance / expected_distance)`
-     - E.g., `4.7 * (98 / 100) ≈ 4.6`
-4. **Update**:
-   - Add to `user.cfg`:
-     ```
-     [extruder]
-     rotation_distance: 4.6
-     ```
-   - Run `SAVE_CONFIG`.
-5. **Note**: `tuning.cfg` has a near-accurate baseline.
-
----
+Make sure all referenced profiles exist. See [Slicing](/docs/SLICING.md#start_print) for more information.
 
 ## Input Shaper Calibration
-1. **Run**:
-   ```
-   ZSHAPER
-   ```
-   - Plots generated in Fluidd/Mainsail.
-2. **Save**:
-   ```
-   SAVE_CONFIG
-   ```
-3. **Verify** (Optionally): Print ringing test model.
 
----
+Input Shaper reduces ringing caused by mechanical vibrations, improving print quality at higher speeds.
+
+Clear the build plate before starting calibration.
+
+### Using Feather
+
+**CONTROL → CALIBRATION → SHAPER**
+
+Choose the vibration method:
+
+- **STANDARD** (default) — the original Klipper 0.11 method, using short vibrations at the test point.
+- **SWEEPING** — the newer Klipper 0.13 method, using sweeping movements during measurement.
+
+Sweeping requires approximately 20 mm of free travel on each side of the test point. The test height must be at or above Safe Z.
+
+Start the calibration and review the generated graphs. Feather automatically selects the recommended shaper settings for each axis, but you can choose alternative settings before saving the result.
+
+Use **LAST RESULTS** to review previous measurements without repeating the calibration.
+
+### Manual calibration
+
+Run:
+
+```gcode
+FORGE_SHAPER
+```
+
+The macro uses Standard by default. To use Sweeping instead:
+
+```gcode
+FORGE_SHAPER SWEEP=1
+```
+
+Review the recommended settings and save them:
+
+```gcode
+SAVE_CONFIG
+```
+
+Generated graphs are available in Fluidd or Mainsail under **Configuration → mod_data → shaper → plots**.
+
+For previous measurements, manual shaper selection, and CSV export, see the [calibration macros](/docs/MACROS.md#bed-leveling-and-calibration).
+
+`ZSHAPER` remains available as a legacy alternative.
+
+## Z-Offset Calibration
+
+Z offset controls the distance between the nozzle and the build plate during printing.
+
+- Decreasing Z offset moves the bed closer to the nozzle.
+- Increasing Z offset moves the bed farther from the nozzle.
+
+### Using Feather
+
+**CONTROL → CALIBRATION → Z OFFSET**
+
+1. Calibrate Safe Z, or skip it if the existing value has already been verified.
+2. Follow the nozzle preparation and paper-test instructions.
+3. Review and save the result.
+4. Verify the first layer with a test print.
+
+You can also adjust Z offset during printing using **Z ADJUST**. Changes take effect immediately but are not persisted until you press **SAVE**.
+
+### Manual calibration
+
+Print a small single-layer test and adjust Z offset in small increments using Fluidd or Mainsail.
+
+Apply the selected value and enable automatic loading:
+
+```gcode
+SET_GCODE_OFFSET Z=-0.05
+SET_MOD PARAM=load_zoffset VALUE=1
+```
+
+The value above is an example, not a universal recommendation.
+
+Print another first-layer test to verify the result.
+
+The Stock screen manages its own Z offset. For additional settings, see [Z-Offset](/docs/PRINTING.md#z-offset) and [Nozzle Cleaning](/docs/PRINTING.md#nozzle-cleaning).
+
+## Extruder Calibration
+
+Extruder calibration ensures that the printer feeds the requested length of filament.
+
+### Using Feather
+
+**CONTROL → CALIBRATION → EXTRUDER**
+
+Follow the guided 100 mm extrusion measurement. Feather calculates the new `rotation_distance`, displays the proposed change, and saves the accepted value to `user.cfg`.
+
+### Manual calibration
+
+1. Heat the nozzle to a suitable temperature:
+
+   ```gcode
+   M83
+   M109 S220
+   ```
+
+2. Mark the filament and extrude 100 mm:
+
+   ```gcode
+   G1 E100 F100
+   ```
+
+3. Measure the actual length of filament fed and turn off the heater:
+
+   ```gcode
+   M104 S0
+   ```
+
+4. Calculate the new rotation distance:
+
+   ```text
+   new_rotation_distance = old_rotation_distance × measured_distance / 100
+   ```
+
+   Example: `4.38 × 98 / 100 = 4.2924`.
+
+5. Update `user.cfg`:
+
+   ```ini
+   [extruder]
+   rotation_distance: 4.2924
+   ```
+
+6. Restart Klipper and repeat the measurement to verify the result.
+
+Calibrate slicer flow and Pressure Advance separately afterward.
+
+## PID Calibration
+
+PID calibration improves temperature stability for the bed and hotend.
+
+Use temperatures representative of your normal printing conditions.
+
+### Using Feather
+
+- **Bed:** CONTROL → CALIBRATION → BED PID
+- **Hotend:** CONTROL → CALIBRATION → HOTEND PID
+
+Select the material and follow the on-screen instructions. Review and save the results.
+
+### Manual calibration
+
+```gcode
+PID_TUNE_EXTRUDER TEMPERATURE=220
+PID_TUNE_BED TEMPERATURE=60
+SAVE_CONFIG
+```
+
+Verify temperature stability after calibration.
 
 ## Axis Calibration Models
 
-You have two calibration options:   
-1. Simple method: Follow this basic guide   
-2. Advanced method: Use calibration models that measure both axis dimensions and skew in a single print   
+Axis calibration corrects systematic dimensional errors caused by incorrect motion parameters. This is a manual procedure requiring accurate measurements and configuration changes.
 
-Follow these steps for manual calibration if you don't have (or prefer not to use) the Calilantern model:   
+For advanced calibration, use a Calilantern or a similar model that measures axis dimensions and skew in one print.
 
-1. **X/Y Calibration**:
-   - In slicer (e.g., PrusaSlicer/OrcaSlicer), create a 200x200x0.2 mm flat square (1-2 layers).
-   - Export G-code, print via Fluidd/Mainsail.
-2. **Z Calibration**:
-   - In Slicer, cylinder a 20x20x200 mm hollow rectangle (no infill, no top layers, 1 wall).
-   - Export G-code and print via Fluidd/Mainsail.
-  
-**Note:** If your measurement tools (e.g., calipers or ruler) cannot accommodate this size, scale the model (X/Y and Z axes accordingly) to match your equipment's capacity.
+For a basic dimensional check, print:
+
+- **X/Y:** a 200 × 200 × 0.2 mm flat square.
+- **Z:** a 20 × 20 × 200 mm hollow tower with one wall, no infill, and no top layers.
+
+Scale the models down if necessary to match your measuring tools.
 
 ### Axis Calibration Steps
-1. **Measure**:
-   - X/Y: Measure printed square (e.g., 201x201 mm).
-   - Z: Measure height (e.g., 199 mm).
-2. **Calculate Rotation Distance**:
-   - Get current `rotation_distance` from `printer.base.cfg`/`user.cfg`.
-   - Formula: `new_distance = current_distance * (actual_size / expected_size)`
-     - E.g., X/Y: `40 * (201 / 200) ≈ 40.2`, Z: `8 * (199 / 200) ≈ 7.96`
-3. **Update**:
-   - Add to `user.cfg`:
-     ```
-     [stepper_x]
-     rotation_distance: 40.2
-     [stepper_y]
-     rotation_distance: 40.2
-     [stepper_z]
-     rotation_distance: 7.96
-     ```
-   - Run `SAVE_CONFIG`.
+
+1. Measure the printed dimensions accurately.
+2. Read the current `rotation_distance` values from `printer.base.cfg` or `user.cfg`.
+3. Calculate the corrected values:
+
+   ```text
+   new_rotation_distance = current_rotation_distance × actual_size / expected_size
+   ```
+
+   Examples:
+
+   - X/Y: `40 × 201 / 200 = 40.2`
+   - Z: `8 × 199 / 200 = 7.96`
+
+4. Add the required overrides to `user.cfg`:
+
+   ```ini
+   [stepper_x]
+   rotation_distance: 40.2
+
+   [stepper_y]
+   rotation_distance: 40.2
+
+   [stepper_z]
+   rotation_distance: 7.96
+   ```
+
+5. Restart Klipper and verify the dimensions.
+
+Do not use motion calibration to compensate for filament shrinkage, incorrect slicer flow, or other material-specific dimensional errors.
+
+Recreate the bed mesh and verify Z offset after changing motion parameters.
 
 ### Skew Distortion
-- Use the Calilantern model (or similar) to measure and correct skew. Upload the model via Fluidd/Mainsail, print, and follow its instructions for skew compensation. The printer will load a profile named `skew_profile` automatically, so save the profile with this name:
-  ```
-  SET_SKEW XY=140.4,142.8,99.8 XZ=141.6,141.4,99.8 YZ=142.4,140.5,99.5
-  SKEW_PROFILE SAVE=skew_profile
-  SAVE_CONFIG
-  ```
-- Alternatively, add a `[skew_correction]` section in `user.cfg` with the skew values, then run `SAVE_CONFIG` to save the configuration.
-- Set `disable_skew` mod parameter to '0', to automatically apply `skew_profile` before print:
-  ```
-  SET_MOD PARAM="disable_skew" VALUE=0
-  ```
 
----
+Use a Calilantern or another suitable calibration model to measure skew.
 
-## PID Calibration
-1. **Hotend**:
-   ```
-   PID_TUNE_EXTRUDER TEMPERATURE=220
-   ```
-   - Adjust `TEMPERATURE` (e.g., 220°C for PLA).
-2. **Bed**:
-   ```
-   PID_TUNE_BED TEMPERATURE=60
-   ```
-   - Adjust `TEMPERATURE` (e.g., 60°C for PLA).
-3. **Save**: `SAVE_CONFIG`.
-4. **Verify**: Check temperature stability in Fluidd/Mainsail.
+Apply the measured dimensions and save the correction as `skew_profile`:
 
----
+```gcode
+SET_SKEW XY=140.4,142.8,99.8 XZ=141.6,141.4,99.8 YZ=142.4,140.5,99.5
+SKEW_PROFILE SAVE=skew_profile
+SAVE_CONFIG
+```
 
+The dimensions above are examples. Use your own measurements.
 
-## Z-Offset Calibration
-Calibrate Z-offset to ensure proper first-layer adhesion. For STOCK screen, Z-offset is managed via the firmware’s screen and auto-saved/loaded. For Feather/Headless/Guppy screen, use the following steps with Fluidd/Mainsail.
+Enable automatic loading of the saved profile:
 
-1. **Verify Z-Offset**:
-   - Print a 200x200x0.2 mm single-layer square (create in slicer, export G-code, print via Fluidd/Mainsail).
-   - Compare to online reference images (e.g., Klipper documentation or 3D printing forums). If first-layer quality is good, no adjustment needed.
-2. **Adjust Z-Offset**:
-   - If lines are too squished (over-extruded), increase Z-offset (e.g., `SET_GCODE_OFFSET Z=0.05` for +0.05 mm).
-   - If lines are too loose (under-extruded), decrease Z-offset (e.g., `SET_GCODE_OFFSET Z=-0.05` for -0.05 mm).
-3. **Test Smaller Model**:
-   - Print a 50x50x0.2 mm single-layer square.
-   - Check first-layer quality and adjust Z-offset again if needed.
-4. **Repeat**:
-   - Repeat steps 2-3 until first-layer quality is satisfactory.
-5. **Save Z-Offset**:
-   - Apply and save Z-offset:
-     ```
-     SET_GCODE_OFFSET Z=<value>
-     ```
-     - E.g., `SET_GCODE_OFFSET Z=-0.2` for -0.2 mm.
-6. **Enable Auto-Load**:
-   - Enable automatic Z-offset loading:
-     ```
-     SET_MOD PARAM="load_zoffset" VALUE=1
-     ```
-   - This ensures Z-offset is loaded before prints and after reboots, similar to STOCK screen behavior.
-7. **Optional**: For nozzle cleaning, enable `load_zoffset_cleaning` it may prevent bed scratches if the default (0.0) offset is too low for your setup:
-   ```
-   SET_MOD PARAM="load_zoffset_cleaning" VALUE=1
-   ```
-   - After cleaning with Z-Offset, ensure the nozzle is thoroughly clean - residual material may affect subsequent bed meshing   
-8. **Verify**: Print another 50x50x0.2 mm square to confirm.
+```gcode
+SET_MOD PARAM=disable_skew VALUE=0
+```
 
----
+Alternatively, you can define the skew correction directly in `user.cfg` using Klipper's skew correction configuration.
 
 ## Post-Calibration
-1. **Verify**: Print Calilantern/50x50x50 mm cube.
-2. **Recalibrate Mesh** after changes.
-3. **Backup**: Use Forge-X Backup and Restore.
-4. **Maintenance**: Recheck belt tension periodically.
+
+- Verify the first layer with a small test print.
+- Print a dimensional or print-quality test model.
+- Recreate the bed mesh after changes affecting motion or bed geometry.
+- Back up the confirmed working configuration.
+- Check belt tension and first-layer quality periodically.
