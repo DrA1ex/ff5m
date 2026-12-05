@@ -2,7 +2,7 @@
 
 ## Mod's service management
 ##
-## Copyright (C) 2025, Alexander K <https://github.com/drA1ex>
+## Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>
 ##
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
@@ -24,16 +24,48 @@ command() {
     echo "RESPOND TYPE=command MSG='$value'" > /tmp/printer
 }
 
+migrate_boot_guard() {
+    local guard=/opt/config/mod/.shell/S00init
+    local installed=/_root/etc/init.d/S00init
+    local candidate=/_root/etc/init.d/.S00init.new
+    local marker='# FORGE_X_BOOT_GUARD_ABI='
+    local abi installed_abi
+
+    abi=$(grep "^$marker" "$guard") || {
+        echo "Missing boot guard ABI."
+        return 1
+    }
+
+    if [ ! -L "$installed" ] && [ -f "$installed" ]; then
+        installed_abi=$(grep "^$marker" "$installed")
+        if [ "$installed_abi" = "$abi" ]; then
+            return 0
+        fi
+    fi
+
+    echo "Migrating boot guard: $abi"
+    cp -p "$guard" "$candidate" || return 1
+    mv -f "$candidate" "$installed"
+}
+
 restart() {
     echo "Received restart signal."
     
     # Mount rootfs
     mkdir -p /_root
-    mount /dev/mmcblk0p6 /_root
+    if ! grep -q '^/dev/mmcblk0p6 /_root ' /proc/mounts; then
+        mount /dev/mmcblk0p6 /_root || return 1
+    fi
+
+    if ! migrate_boot_guard; then
+        umount /_root
+        echo "Boot guard migration failed. Reboot aborted."
+        return 1
+    fi
     
-    # Make sure boot scripts at it's place
+    # Remove the obsolete predecessor, but leave the validated S00init copy
+    # owned by the early boot guard untouched.
     rm -f /_root/etc/init.d/S00fix
-    ln -s /opt/config/mod/.shell/S00init /_root/etc/init.d/S00init
     
     umount /_root
     
@@ -60,15 +92,19 @@ case "$1" in
         
         if [ "${VERSION%.*}" != "${NEW_VERSION%.*}" ]; then
             message "This version cannot be updated via OTA." "!!"
-            message "Please update your firmware by downloading the latest image from the Releases page." "!!"
-            message "Visit: https://github.com/drA1ex/ff5m/releases" "!!"
+            message "Insert a FAT32 USB drive and run DOWNLOAD_FIRMWARE_UPDATE, or download the latest firmware image manually from the Releases page." "!!"
+            message "Visit: https://github.com/DrA1ex/ff5m/releases" "!!"
 
+            command "action:prompt_end"
             command "action:prompt_begin OTA Update"
             command "action:prompt_text This version cannot be updated via OTA."
-            command "action:prompt_text Please update your firmware by downloading the latest image from the Releases page."
-            command "action:prompt_text Visit: https://github.com/drA1ex/ff5m/releases"
-            command "action:prompt_end"
+            command "action:prompt_text Insert a FAT32 USB drive and run DOWNLOAD_FIRMWARE_UPDATE, or download the latest firmware image manually."
+            command "action:prompt_text https://github.com/DrA1ex/ff5m/releases"
+            command "action:prompt_footer_button Download to USB|DOWNLOAD_FIRMWARE_UPDATE|primary"
+            command "action:prompt_footer_button Close|RESPOND TYPE=command MSG=action:prompt_end|secondary"
             command "action:prompt_show"
+
+            exit 1
             
             exit 1
         fi
@@ -76,6 +112,7 @@ case "$1" in
     restart)
         mv /data/logFiles/service.log.1 /data/logFiles/service.log.2 &> /dev/null
         mv /data/logFiles/service.log /data/logFiles/service.log.1 &> /dev/null
+        set -o pipefail || exit 1
         restart 2>&1 | tee /data/logFiles/service.log
     ;;
     *)

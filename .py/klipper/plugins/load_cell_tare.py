@@ -33,12 +33,13 @@ class LoadCellTareGcode:
         return bool(self.level_pin.last_state)
 
     def cmd_LOAD_CELL_TARE(self, gcmd):
+        self.toolhead.wait_moves()
         t = time.time()
 
         weight = self.weight.last_temp
         threshold_weight = self.mod_params.variables.get("cell_weight", 0)
 
-        if weight < threshold_weight:
+        if abs(weight) < threshold_weight:
             logging.info(f"LOAD_CELL_TARE: Skipped (weight {weight} within threshold {threshold_weight})")
             return
 
@@ -105,17 +106,17 @@ class LoadCellTareGcode:
         self.gcode.run_script_from_command("SAVE_GCODE_STATE NAME=CELL_TARE")
 
         kin_status = self.toolhead.get_kinematics().get_status(0)
+        safe_z = abs(float(self.mod_params.variables.get("safe_z", 10.0)))
         if "z" not in kin_status['homed_axes']:
             logging.info("LOAD_CELL_TARE: Start Z homing...")
             self._run_gcode(
                 "G28 Z",
                 "M400"
             )
-        elif self.toolhead.get_position()[2] < 5:  # position.z
+        elif self.toolhead.get_position()[2] < safe_z:  # position.z
             logging.info("LOAD_CELL_TARE: Moving bed lower...")
             self._run_gcode(
-                "G90",
-                "G1 Z10 F6000",
+                "MOVE_PHYSICAL Z=%g F=6000" % safe_z,
                 "M400",
             )
 

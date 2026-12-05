@@ -1,0 +1,1 @@
+"""Paper-test page implementation."""

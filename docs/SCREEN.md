@@ -1,142 +1,130 @@
-# Screen Configuration
+# Screens
 
-The Stock screen on the Flashforge AD5M (Pro) is tightly coupled to the vendor services and keeps the original FlashForge workflow.
+<a id="which-screen-to-use"></a>
 
-Also, the screen consumes a lot of RAM — about 7-15 MiB—and with the printer's limited memory of just 128 MiB, it's a dealbreaker.
+Forge-X uses **Feather** as its default and recommended touchscreen interface. Alternative display modes are available for users who prefer a different interface, remote control, or their own screen implementation.
 
-However, we don't have to use the stock screen. To free up resources, we can run the printer headless (in early mod builds) or use the alternative Feather screen implementation.
+<a id="why-feather-is-the-default"></a>
 
-### Klipper restart and saving
+## Feather Screen
 
-Stock-screen `SAVE_CONFIG`, `RESTART`, and `FIRMWARE_RESTART` work in Forge-X **1.4.1-29+ / 1.4.2-beta-3-101+**. On older builds, use `NEW_SAVE_CONFIG` / `NEW_RESTART` or update first.
+Feather is the native touchscreen interface of Forge-X, designed specifically for the resource-constrained hardware of the AD5M and AD5M Pro.
+
+Unlike conventional touchscreen applications, Feather runs as a Klipper extension and uses the lightweight [Typer](TYPER.md) renderer. It does not need a separate UI application, FlashForge services, or a duplicate copy of the printer state.
+
+Feather uses less memory than the Stock screen. On a printer with only 128 MiB of RAM, this leaves more resources for Klipper, camera streaming, and other services.
+
+Feather is directly integrated with Forge-X and supports:
+
+- Local and USB printing with model previews.
+- Printer controls and filament management.
+- Guided calibrations and material presets.
+- Network configuration and initial Setup Wizard.
+- Power Loss Recovery and print safety features.
+- Mod parameters, color themes, and OTA updates.
+
+See the [Feather guide](FEATHER.md) for usage instructions.
 
 ## Alternative Screens
 
-If you want to reduce memory usage and don't need the full functionality of the stock screen, you can switch to one of the alternative screens included in the mod. These options use much less memory and focus on displaying the most important information, which is helpful for larger prints or when using extra modifications.
-
-Here's what each option does:
-
-### Feather Screen
-
-Feather is a lightweight screen that displays basic information like print status, temperatures, and estimated time remaining. It does not support any user input or printer control — it's just for monitoring.
-
 ### Guppy Screen
 
-Guppy is also resource-friendly, but in addition to showing print information, it allows you to control the printer directly from the screen. You can pause, resume, or cancel prints using Guppy, making it a good choice if you want some interactive features while still saving memory.
+Guppy provides an alternative interactive touchscreen with lower resource usage than the Stock screen. Its interface and feature coverage differ from Feather.
 
-### Switching to Alternative Screens / Headless
+### Headless mode
 
-**Disabling the stock screen completely disables FlashForge's additional software.**  
+Headless mode disables the local touchscreen interface. Use it if you control the printer exclusively through Fluidd or Mainsail, or want to run your own screen implementation.
 
-However, the printer still operates via Klipper, so the actual printing process remains largely unchanged, though some workflows may behave differently.
+Switching to Headless solely to save memory is generally unnecessary when using Feather.
 
-Since FlashForge's software won’t start, you can no longer upload G-code or control the printer through FlashPrint or FlashForge Orca, as the required services will not be running.
+### HelixScreen
 
-Instead, you must use the **Moonraker protocol** for uploading files and managing print jobs. Learn more in the [Slicing](/docs/SLICING.md) section.
+[HelixScreen](https://github.com/prestonbrown/helixscreen) is a third-party touchscreen interface supporting the AD5M and AD5M Pro.
 
-The printer will also **no longer load** the `MESH_DATA` bed profile and will instead use the `auto` profile. **Be sure** to save your bed mesh using the name `auto`.
+The project provides a ready-made firmware image based on Forge-X, as well as [installation instructions](https://github.com/prestonbrown/helixscreen/blob/main/docs/user/INSTALL.md) for existing Forge-X installations.
 
-FlashForge’s software also handled **Z-Offset** — a feature not native to Klipper. After switching, you’ll need to manage Z-Offset manually. See the [Printing](/docs/PRINTING.md#z-offset) section for details.
+HelixScreen is not a built-in Forge-X display mode.
 
-The stock screen also controls the camera, so you’ll need to use Forge-X’s camera controls instead. Learn more in the [Camera](/docs/CAMERA.md) section.
+<a id="stock-screen"></a>
 
+### Stock Screen (legacy)
 
-To enable the Feather screen and free up system resources, set the following mod parameter:
+The Stock screen is retained for compatibility with the original FlashForge workflows. It requires the vendor services, consumes more resources, and may be affected by stock firmware-specific bugs.
 
-```bash
-SET_MOD PARAM="display" VALUE="FEATHER"
-```
+**Feather is recommended instead.**
 
-To enable the Guppy screen, set the following mod parameter:
+If you need the original FlashForge interface, stock firmware 3.1.x is recommended; newer stock firmware may be needed for FlashForge cloud services. See [Compatibility](COMPATIBILITY.md#stock-firmware-compatibility).
 
-```bash
-SET_MOD PARAM="display" VALUE="GUPPY"
-```
+Enable **Settings → Network → Network Mode → LAN-mode** when using Fluidd, Mainsail, slicer uploads, or Forge-X features that communicate with the vendor API.
 
-This will disable the stock screen and activate the selected alternative screen immediately. **Make sure to wait until the current print finishes before doing this! :)**
+### Klipper restart and saving
 
-To switch back to the stock screen, run this command:
+Standard Klipper commands (`SAVE_CONFIG`, `RESTART`, and `FIRMWARE_RESTART`) work with all display modes.
 
-```bash
-SET_MOD PARAM="display" VALUE="STOCK"
-```
+Stock screen compatibility with these commands requires Forge-X **1.4.1-29+ / 1.4.2-beta-3-101+**. On older releases, update Forge-X instead of using the deprecated `NEW_SAVE_CONFIG` and `NEW_RESTART` commands.
 
-If you want to free up more resources (usually you don't need this) or run a custom screen implementation yourself, run this command:
+<a id="quick-start"></a>
+<a id="switching-to-alternative-screens--headless"></a>
 
-```bash
-SET_MOD PARAM="display" VALUE="HEADLESS"
-```
-
-> [!NOTE]
-> You must configure **Wi-Fi** or **Ethernet** before disabling the stock screen.  
-> After a reboot, the mod connects to a network automatically, but it uses the configuration created by the stock screen.   
-> **For Wi-Fi** configuration stored here: `/etc/wpa_supplicant.conf`   
+## Switching display modes
 
 > [!WARNING]
-> Only DHCP mode is supported!
+> Do not change the display mode during printing. Make sure network access works before switching to Guppy or Headless, or that you can recover access through [Dual Boot](DUAL_BOOT.md).
 
-**If you lose access** to the printer after disabling the screen, flash this image:  
-- [Adventurer5M-ForgeX-feather-off.tgz](https://github.com/DrA1ex/ff5m/releases/download/1.2.0/Adventurer5M-ForgeX-feather-off.tgz)   
+### Switching commands
 
-Rename it to match your printer version.
+Run the corresponding command in the Fluidd or Mainsail console:
 
-**Alternatively**, you can temporarily prevent the mod from booting using the [Dual Boot](/docs/DUAL_BOOT.md) option.   
-Then edit the `variables.cfg` file to disable the `display` parameter manually:
-
-```bash
-# Enable stock screen using script
-/opt/config/mod/.shell/commands/zdisplay.sh stock
-
-# Enable feather screen using script
-/opt/config/mod/.shell/commands/zdisplay.sh feather
-
-# Enable guppy screen using script
-/opt/config/mod/.shell/commands/zdisplay.sh guppy
-
-# Enable headless mode using script
-/opt/config/mod/.shell/commands/zdisplay.sh headless
-
-# Or change parameter in variables.cfg using this script
-/opt/config/mod/.shell/commands/zconf.sh /opt/config/mod_data/variables.cfg --set "display='STOCK'"
-
-# Or edit manually
-nano /opt/config/mod_data/variables.cfg
+```gcode
+SET_MOD PARAM=display VALUE=FEATHER
+SET_MOD PARAM=display VALUE=GUPPY
+SET_MOD PARAM=display VALUE=HEADLESS
+SET_MOD PARAM=display VALUE=STOCK
 ```
 
+### Differences between display modes
 
-### Extending Screen Functionality
+Feather, Guppy, and Headless operate without the FlashForge companion services:
 
-The Feather screen is not a monolithic application but rather a flexible system that can be extended to display additional information.
-To customize or extend the screen's functionality, you can use the typer tool, located at `/root/printer_data/bin/typer`.
-This tool allows you to draw or print information on the screen.
+- Use [Moonraker-compatible slicer uploads](SLICING.md).
+- Use the `auto` bed mesh profile instead of `MESH_DATA`.
+- Use Forge-X [Z-offset calibration](CALIBRATION.md#z-offset-calibration).
+- Use Forge-X [camera controls](CAMERA.md) and [Power Loss Recovery](POWER_LOSS_RECOVERY.md).
 
-To see usage instructions, run:
-```bash
-/root/printer_data/bin/typer --help
-```
+The Stock screen uses the vendor Z-offset and Power Loss Recovery workflows. FlashPrint and FlashForge Orca vendor upload and control paths are unavailable in non-Stock modes.
 
-It's not suitable for a full UI, but it consumes almost no resources and allows you to print any information you need.
+Feather supports DHCP Ethernet and WPA/WPA2-PSK Wi-Fi configuration directly from the touchscreen. Static IP addresses and enterprise Wi-Fi require manual configuration.
 
-Documentation for `typer` is available here: [link](/docs/TYPER.md)   
+### Recovering access
 
-For examples you can view [feather.cfg](/config/feather.cfg) for macros and [screen.sh](/.shell/screen.sh) script.
-Implementation of Feather itself you can find in [feather_screen.py](/.py/klipper/plugins/feather_screen.py)
+If switching the display mode leaves the printer inaccessible, use [Dual Boot](DUAL_BOOT.md) and select **Stock + SSH** to temporarily boot into the stock firmware with SSH access.
 
-### Custom Loading and Splash Screens
-
-Set any image as your splash/loading screen.
-
-- Create PNG image (800×480)
-- Convert to raw bgra with xz compression:
-
-#### Example of Conversion (ImageMagick)
+From SSH or a recovery shell, run the appropriate command:
 
 ```sh
-convert -size 800x480 xc:none ./splash.png -geometry +0+0 -composite -depth 8 bgra:- | xz -c > "splash.img.xz"
+# Enable Feather
+/opt/config/mod/.shell/commands/zdisplay.sh feather
+
+# Enable Guppy
+/opt/config/mod/.shell/commands/zdisplay.sh guppy
+
+# Enable Headless
+/opt/config/mod/.shell/commands/zdisplay.sh headless
+
+# Enable Stock
+/opt/config/mod/.shell/commands/zdisplay.sh stock
 ```
 
-#### Installation
+Alternatively, change the stored display parameter directly and reboot:
 
-Place in `Fluidd Config → mod_data`:   
-- Loading screen: `load.img.xz`   
-- Splash screen: `splash.img.xz`   
+```sh
+/opt/config/mod/.shell/commands/zconf.sh /opt/config/mod_data/variables.cfg --set "display='FEATHER'"
+```
+
+## Extending Screen Functionality
+
+You can create your own Feather dialogs using Klipper `action:prompt_*` messages. See [Your own dialogs on the Feather screen](EXTENDING.md#your-own-dialogs-on-the-feather-screen).
+
+For custom drawing and touch controls, use the [Typer renderer](TYPER.md), available at `/root/printer_data/bin/typer`.
+
+Switch to Headless before running your own full-screen application. Do not run a separate Typer process alongside Feather, as concurrent access may interfere with the touchscreen. Test your implementation while the printer is idle.
