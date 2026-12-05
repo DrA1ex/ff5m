@@ -6,9 +6,9 @@
 ##
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
-source /opt/config/mod/.shell/boot/boot_mode.sh || exit 1
-source /opt/config/mod/.shell/common.sh || exit 1
-source /opt/config/mod/.shell/klipper_overlay.sh || exit 1
+source /opt/config/mod/.shell/boot/boot_mode.sh || { echo "@@ Cannot load boot/boot_mode.sh."; exit 1; }
+source /opt/config/mod/.shell/common.sh || { echo "@@ Cannot load common.sh."; exit 1; }
+source /opt/config/mod/.shell/klipper_overlay.sh || { echo "@@ Cannot load klipper_overlay.sh."; exit 1; }
 
 INIT_MAIN_SPECIAL_BOOT=10
 SPECIAL_BOOT_SCRIPT=/opt/config/mod/.shell/boot/init_boot_flag.sh
@@ -54,7 +54,7 @@ migrate_stock_config() {
     local binary=${binaries[0]}
     local version=${binary%/firmwareExe}
     local installed_version=""
-    [[ -r /root/version ]] && IFS= read -r installed_version < /root/version || true
+    [[ -r /root/version ]] && IFS= read -r installed_version < /root/version
 
     if [[ ${version##*/} == "$installed_version" ]] &&
         grep -Fq -- '# Forge-X stock config padding BEGIN' /opt/config/printer.base.cfg &&
@@ -71,12 +71,11 @@ migrate_stock_config() {
 initialize() {
     local special_boot_status
 
-    # Any unchecked failure aborts this child. The early guard will then keep
-    # late mod services disabled and continue with stock firmware.
-    set -e
+    # Only explicitly checked prerequisites may abort normal boot.
+    # Display, diagnostics and maintenance are best effort.
 
     rm -f "$VERSION_PATCH_F"
-    "$SCRIPTS/screen.sh" splash_start
+    "$SCRIPTS/screen.sh" splash_start || echo "@@ Splash initialization failed; continuing boot."
     
     echo "// Initialization started"
 
@@ -89,7 +88,7 @@ initialize() {
     case "$special_boot_status" in
         0) return "$INIT_MAIN_SPECIAL_BOOT" ;;
         1) : ;;
-        *) return "$special_boot_status" ;;
+        *) echo "@@ Special boot check failed (status $special_boot_status)."; return "$special_boot_status" ;;
     esac
     
     # If we are here: mod loading not skipped
@@ -102,7 +101,7 @@ initialize() {
     date 2025.01.01-00:00:00 > /dev/null
 
     echo "// Mounting partition..."
-    mount_data_partition
+    mount_data_partition || return 1
 
     # Remove staging left by a previous firmware hand-off.
     "$SCRIPTS/boot/install-image.sh" cleanup
@@ -118,16 +117,18 @@ initialize() {
     /opt/config/mod/.shell/boot/init_swap.sh || echo "@@ Swap initialization failed; continuing boot."
 
     echo "// Buildroot Initialization..."
-    init_buildroot
+    init_buildroot || return 1
 
     echo "// Update links..."
 
-    ln -fs /opt/config/mod/.shell/S55boot /etc/init.d/
+    ln -fs /opt/config/mod/.shell/S55boot /etc/init.d/ \
+        || { echo "@@ Cannot install S55boot."; return 1; }
     ln -fs /opt/config/mod/.shell/S60dropbear /etc/init.d/
     ln -fs /opt/config/mod/.shell/S98camera /etc/init.d/
     ln -fs /opt/config/mod/.shell/S98screen /etc/init.d/
     ln -fs /opt/config/mod/.shell/S98zssh /etc/init.d/
-    ln -fs /opt/config/mod/.shell/S99root /etc/init.d/
+    ln -fs /opt/config/mod/.shell/S99root /etc/init.d/ \
+        || { echo "@@ Cannot install S99root."; return 1; }
     # rcK stops S?? services directly; remove the obsolete unused kill link.
     rm -f /etc/init.d/K99root
     
@@ -138,7 +139,8 @@ initialize() {
     ln -fs /opt/config/mod/.zsh/.zshrc /root/
 
     # Runtime
-    ln -fns /opt/config/mod/.bin/runtime/14.2.0 /opt/lib/
+    ln -fns /opt/config/mod/.bin/runtime/14.2.0 /opt/lib/ \
+        || { echo "@@ Cannot link runtime libraries."; return 1; }
 
     sync
     echo "// Update version..."
@@ -181,9 +183,9 @@ initialize() {
     fi
 
     echo "// Restore config..."
-    fix_config
+    fix_config || return 1
 
-    # Stock config migration is optional; never abort initialization under set -e.
+    # Stock config migration is optional.
     if ! migrate_stock_config; then
         echo "@@ Stock firmware migration checks failed; continuing initialization."
     fi
@@ -231,10 +233,11 @@ initialize() {
     # This way turning block_cloud back off actually lifts the block (next init), without
     # touching matching entries that may have been added manually by the user.
 
-    BLOCK_CLOUD=$("$CMDS"/zconf.sh "$VAR_PATH" --get "block_cloud" "0")
     MARK="# block_cloud"
-    
-    if [ "$BLOCK_CLOUD" = "1" ]; then
+
+    if ! BLOCK_CLOUD=$("$CMDS"/zconf.sh "$VAR_PATH" --get "block_cloud" "0"); then
+        echo "@@ Cannot read cloud blocking configuration; keeping existing rules."
+    elif [ "$BLOCK_CLOUD" = "1" ]; then
         for host in \
             api.fdmcloud.flashforge.com \
             fdmcloud.flashforge.com \
@@ -282,42 +285,47 @@ initialize() {
     fi
 
     echo "// Initialization step done!"
+    return 0
 }
 
 init_buildroot() {
-    init_chroot
-    
-    mkdir -p "$MOD"/dev/pts
-    mkdir -p "$MOD"/data
-    mkdir -p "$MOD"/opt/config
-    mkdir -p "$MOD"/opt/klipper
-    mkdir -p "$MOD"/root/printer_data
-    
-    mount --bind /data "$MOD"/data
-    mount --bind /opt/config "$MOD"/opt/config
-    mount --bind /opt/klipper "$MOD"/opt/klipper
-    
-    mkdir -p /root/printer_data
-    mkdir -p /root/printer_data/certs
-    mkdir -p /root/printer_data/comms
-    mkdir -p /root/printer_data/misc
-    mkdir -p /root/printer_data/tmp
+    init_chroot || return 1
+
+    mkdir -p "$MOD"/dev/pts "$MOD"/data "$MOD"/opt/config "$MOD"/opt/klipper "$MOD"/root/printer_data \
+        || { echo "@@ Cannot create chroot mount points."; return 1; }
+
+    mount --bind /data "$MOD"/data || { echo "@@ Cannot bind /data into chroot."; return 1; }
+    mount --bind /opt/config "$MOD"/opt/config || { echo "@@ Cannot bind config into chroot."; return 1; }
+    mount --bind /opt/klipper "$MOD"/opt/klipper || { echo "@@ Cannot bind Klipper into chroot."; return 1; }
+
+    mkdir -p /root/printer_data/{certs,comms,misc,tmp} \
+        || { echo "@@ Cannot create printer data directories."; return 1; }
     
     # Init /root/printer_data
-    ln -fns /data /root/printer_data/gcodes
-    ln -fns /data/logFiles /root/printer_data/logs
-    ln -fns /opt/config/ /root/printer_data/config
-    ln -fns /opt/config/mod_data/database /root/printer_data/database
-    ln -fns /opt/config/mod/.bin/exec /root/printer_data/bin
-    ln -fns /opt/config/mod/.py /root/printer_data/py
-    ln -fns /opt/config/mod/.shell /root/printer_data/scripts
+    ln -fns /data /root/printer_data/gcodes \
+        || { echo "@@ Cannot prepare G-code directory."; return 1; }
+    ln -fns /data/logFiles /root/printer_data/logs \
+        || { echo "@@ Cannot prepare service log directory."; return 1; }
+    ln -fns /opt/config/ /root/printer_data/config \
+        || { echo "@@ Cannot prepare printer config directory."; return 1; }
+    ln -fns /opt/config/mod_data/database /root/printer_data/database \
+        || { echo "@@ Cannot prepare Moonraker database directory."; return 1; }
+    ln -fns /opt/config/mod/.bin/exec /root/printer_data/bin \
+        || { echo "@@ Cannot prepare printer binaries."; return 1; }
+    ln -fns /opt/config/mod/.py /root/printer_data/py \
+        || { echo "@@ Cannot prepare Python modules."; return 1; }
+    ln -fns /opt/config/mod/.shell /root/printer_data/scripts \
+        || { echo "@@ Cannot prepare printer scripts."; return 1; }
     
-    ln -fns /opt/config/mod/moonraker.conf /root/printer_data/config/moonraker.conf
-    ln -fns /opt/config/mod/.root/moonraker.asvc /root/printer_data/moonraker.asvc
+    ln -fns /opt/config/mod/moonraker.conf /root/printer_data/config/moonraker.conf \
+        || { echo "@@ Cannot prepare Moonraker config."; return 1; }
+    ln -fns /opt/config/mod/.root/moonraker.asvc /root/printer_data/moonraker.asvc \
+        || { echo "@@ Cannot prepare Moonraker service list."; return 1; }
 
     sync
     
-    mount --bind /root/printer_data "$MOD"/root/printer_data
+    mount --bind /root/printer_data "$MOD"/root/printer_data \
+        || { echo "@@ Cannot prepare printer data mount."; return 1; }
 
     echo "// Finishing buildroot initialization..."
 
@@ -329,7 +337,8 @@ init_buildroot() {
     chroot "$MOD" fake-hwclock load
     
     # moon
-    ln -fns /opt/config/mod/.root/moonraker "$MOD"/root/moonraker-env/moonraker
+    ln -fns /opt/config/mod/.root/moonraker "$MOD"/root/moonraker-env/moonraker \
+        || { echo "@@ Cannot prepare Moonraker runtime."; return 1; }
 
     # web
     mkdir -p "$MOD"/root/www
@@ -340,6 +349,7 @@ init_buildroot() {
     
     "$CMDS"/zhttp.sh apply
     sync
+    return 0
 }
 
 extract_move_section() {
@@ -412,7 +422,7 @@ fix_config() {
     fi
 
     # Create the batch file
-    echo "[" > $BATCH_FILE
+    echo "[" > "$BATCH_FILE" || { echo "@@ Cannot create config restore batch."; return 1; }
 
     # 2. Move missing sections from printer.base.cfg or defaults to printer.cfg
     if [ "$move_ready" -eq 1 ]; then
@@ -423,12 +433,12 @@ fix_config() {
         \"data\": \"$move_data_cfg\",
         \"params\": \"$actual_move_cfg\",
         \"avoid_writes\": true
-    }," >> $BATCH_FILE
+    }," >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
     fi
 
     # 3. Initialize display configuration
     local screen
-    screen="$("$SCRIPTS"/commands/zdisplay.sh test)"
+    screen="$("$SCRIPTS"/commands/zdisplay.sh test)" || { echo "@@ Cannot read display configuration."; return 1; }
     if [ "$screen" == "STOCK" ]; then
         # Stock screen enabled
         echo "
@@ -438,7 +448,7 @@ fix_config() {
             \"params\": \"/opt/config/mod/.cfg/init.display.stock.cfg\",
             \"no_data\": true,
             \"avoid_writes\": true
-        }," >> $BATCH_FILE
+        }," >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
     elif [ "$screen" == "FEATHER" ]; then
         # Feather screen enabled
         echo "
@@ -448,7 +458,7 @@ fix_config() {
             \"params\": \"/opt/config/mod/.cfg/init.display.feather.cfg\",
             \"no_data\": true,
             \"avoid_writes\": true
-        }," >> $BATCH_FILE
+        }," >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
     elif [ "$screen" == "HEADLESS" ]; then
         # Headless mode enabled
         echo "
@@ -458,7 +468,7 @@ fix_config() {
             \"params\": \"/opt/config/mod/.cfg/init.display.headless.cfg\",
             \"no_data\": true,
             \"avoid_writes\": true
-        }," >> $BATCH_FILE
+        }," >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
     elif [ "$screen" == "GUPPY" ]; then
         # Guppy mode enabled
         echo "
@@ -468,9 +478,10 @@ fix_config() {
             \"params\": \"/opt/config/mod/.cfg/init.display.guppy.cfg\",
             \"no_data\": true,
             \"avoid_writes\": true
-        }," >> $BATCH_FILE
+        }," >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
     else
-        echo @@ Invalid display parameter: "$screen"
+        echo "@@ Invalid display parameter: $screen"
+        return 1
     fi
 
     # 4. Init printer.cfg configuration
@@ -481,7 +492,7 @@ fix_config() {
         \"params\": \"/opt/config/mod/.cfg/init.cfg\",
         \"data\": \"/opt/config/mod/.cfg/data.init.cfg\",
         \"avoid_writes\": true
-    }," >> $BATCH_FILE
+    }," >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
 
     # 5. Init printer.base.cfg configuration
     echo "
@@ -491,10 +502,10 @@ fix_config() {
         \"params\": \"/opt/config/mod/.cfg/init.base.cfg\",
         \"data\": \"/opt/config/mod/.cfg/data.init.base.cfg\",
         \"avoid_writes\": true
-    }," >> $BATCH_FILE
+    }," >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
 
     # 6. Apply tunning parameters
-    TUNING_ENABLED=$("$CMDS"/zconf.sh "$VAR_PATH" --get "tune_config" "0")
+    TUNING_ENABLED=$("$CMDS"/zconf.sh "$VAR_PATH" --get "tune_config" "0") || { echo "@@ Cannot read tuning configuration."; return 1; }
     if [ "$TUNING_ENABLED" -eq 1 ]; then
         echo "
         {
@@ -503,7 +514,7 @@ fix_config() {
             \"params\": \"/opt/config/mod/.cfg/tuning.cfg\",
             \"no_data\": true,
             \"avoid_writes\": true
-        }," >> $BATCH_FILE
+        }," >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
     else
          echo "
         {
@@ -512,7 +523,7 @@ fix_config() {
             \"params\": \"/opt/config/mod/.cfg/tuning.off.cfg\",
             \"no_data\": true,
             \"avoid_writes\": true
-        }," >> $BATCH_FILE
+        }," >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
     fi
 
     # An optional plugin include must not prevent the other config repairs.
@@ -526,23 +537,25 @@ fix_config() {
             "params": "/opt/config/mod/.cfg/init.plugins.cfg",
             "no_data": true,
             "avoid_writes": true
-        },' >> "$BATCH_FILE"
+        },' >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
     else
         echo "@@ Cannot prepare user plugin config; skipping its include."
     fi
 
     # Finalize the batch file (remove last comma and close array)
-    sed -i '$s/,$//' $BATCH_FILE
-    echo "]" >> $BATCH_FILE
+    sed -i '$s/,$//' "$BATCH_FILE" || { echo "@@ Cannot finalize config restore batch."; return 1; }
+    echo "]" >> "$BATCH_FILE" || { echo "@@ Cannot write config restore batch."; return 1; }
 
     # Run the batch file
-    chroot "$MOD" /bin/python3 "$PY"/cfg_backup.py --batch $BATCH_FILE
+    chroot "$MOD" /bin/python3 "$PY"/cfg_backup.py --batch "$BATCH_FILE" \
+        || { echo "@@ Cannot restore printer configuration."; return 1; }
     sync
 
     # Clean up the temporary files
     rm -f "$BATCH_FILE" "$actual_move_cfg" "$move_data_cfg"
 
     restore_legacy_config
+    return 0
 }
 
 restore_legacy_config() {
@@ -557,7 +570,7 @@ restore_legacy_config() {
         --config /opt/config/printer.base.cfg \
         --params /opt/config/mod_data/backup.params.cfg \
         --data /opt/config/printer.base.cfg.bak \
-        || true
+        || echo "@@ Legacy config restore failed; continuing boot."
     sync
 }
 
@@ -565,11 +578,11 @@ rotate_logs() {
     path="$1"
 
     echo "// Rotating logs: $path"
-    mv -f "$path.4" "$path.5" &> /dev/null || true
-    mv -f "$path.3" "$path.4" &> /dev/null || true
-    mv -f "$path.2" "$path.3" &> /dev/null || true
-    mv -f "$path.1" "$path.2" &> /dev/null || true
-    mv -f "$path" "$path.1" &> /dev/null || true
+    mv -f "$path.4" "$path.5" &> /dev/null
+    mv -f "$path.3" "$path.4" &> /dev/null
+    mv -f "$path.2" "$path.3" &> /dev/null
+    mv -f "$path.1" "$path.2" &> /dev/null
+    mv -f "$path" "$path.1" &> /dev/null
 
     echo "// Created" | logged "$path" --no-print
 }
@@ -583,7 +596,14 @@ init_main() {
             rotate_logs "/opt/config/mod_data/log/skip.log"
             sync
 
-            initialize 2>&1 | logged "/opt/config/mod_data/log/init.log" --send-to-screen
+            # Keep draining the boot output even if the screen logger fails.
+            initialize 2>&1 | {
+                logged "/opt/config/mod_data/log/init.log" --send-to-screen || {
+                    echo "@@ Screen logger failed; continuing boot." >&2
+                    tee -a /opt/config/mod_data/log/init.log
+                }
+                cat
+            }
             return "${PIPESTATUS[0]}"
         ;;
 
@@ -596,7 +616,7 @@ init_main() {
                 fi
 
                 echo "// Update configs..."
-                fix_config
+                fix_config || exit 1
 
                 echo "// Configuration updated"
                 echo "// Restart klipper process to apply changes"
@@ -624,6 +644,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     status=$?
     if [ "$1" = "start" ] && [ "$status" -eq 0 ]; then
         if ! forge_x_publish_mod_ready; then
+            echo "@@ Cannot publish Forge-X boot readiness."
             status=1
         else
             sync
