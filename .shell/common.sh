@@ -133,11 +133,11 @@ mount_data_partition() {
 }
 
 init_chroot() {
-    mount -t proc /proc "$MOD"/proc
-    mount --rbind /sys "$MOD"/sys
-    mount --rbind /dev "$MOD"/dev
-    mount --bind /run "$MOD"/run
-    mount --bind /tmp "$MOD"/tmp
+    mount -t proc /proc "$MOD"/proc || { echo "@@ Cannot mount /proc in chroot."; return 1; }
+    mount --rbind /sys "$MOD"/sys || { echo "@@ Cannot mount /sys in chroot."; return 1; }
+    mount --rbind /dev "$MOD"/dev || { echo "@@ Cannot mount /dev in chroot."; return 1; }
+    mount --bind /run "$MOD"/run || { echo "@@ Cannot mount /run in chroot."; return 1; }
+    mount --bind /tmp "$MOD"/tmp || { echo "@@ Cannot mount /tmp in chroot."; return 1; }
 }
 
 dispose_chroot() {
