@@ -1,12 +1,14 @@
 #!/bin/sh
 #
-# Starts uinput
+# Starts touchscreen uinput support.
+#
+# Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>
+#
+# This file may be distributed under the terms of the GNU GPLv3 license
 #
 
-mkdir -p /var/run/
-
 BIN=/usr/bin/ts_uinput
-PIDFILE=/var/run/ts_uinput.pid
+PIDFILE=/run/ts_uinput.pid
 NICENESS=9
 
 # variables must be present or ts_uinput will fail.
@@ -18,8 +20,17 @@ export TSLIB_CALIBFILE=/etc/pointercal
 export TSLIB_FBDEVICE=/dev/fb0
 
 create_link() {
-    DEVICE=$(grep -l "ts_uinput" /sys/class/input/event*/device/name | head -n 1)
-    if [ "$DEVICE" = "" ]; then
+    attempts="${1:-1}"
+
+    while [ "$attempts" -gt 0 ]; do
+        DEVICE=$(grep -l "ts_uinput" /sys/class/input/event*/device/name | head -n 1)
+        [ -n "$DEVICE" ] && break
+
+        attempts=$((attempts - 1))
+        [ "$attempts" -gt 0 ] && sleep 0.1
+    done
+
+    if [ -z "$DEVICE" ]; then
         echo "Unable to obtain input device."
         return 1
     fi
@@ -27,11 +38,23 @@ create_link() {
     DEVICE=${DEVICE%/device/name}
     DEVICE="/dev/input/${DEVICE##*/}"
 
-    ln -fns "$DEVICE" /dev/input/guppy
+    ln -fns "$DEVICE" /dev/input/fgx_touch
+    # Guppy still uses this compatibility name.
+    ln -fns /dev/input/fgx_touch /dev/input/guppy
+}
+
+running() {
+    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
 }
 
 start() {
     echo "Starting tslib uinput interface..."
+
+    if running; then
+        create_link
+        echo "Already running"
+        return 0
+    fi
     
     # First start
     if ! lsmod | grep -q uinput; then
@@ -44,20 +67,32 @@ start() {
         ln -fns /tmp/parent_root/opt/tslib-1.12/etc/pointercal /etc/
     fi
     
-    start-stop-daemon -S -q -b -m -p $PIDFILE -N $NICENESS --exec $BIN
-    [ $? = 0 ] && sleep 3 && create_link && echo "OK" || echo "FAIL"
+    if start-stop-daemon -S -q -b -m -p $PIDFILE -N $NICENESS --exec $BIN && create_link 50; then
+        echo "OK"
+    else
+        echo "FAIL"
+        return 1
+    fi
 }
 
 stop() {
     echo "Stopping tslib uinput interface..."
     start-stop-daemon -K -q -p $PIDFILE
-    [ $? = 0 ] && echo "OK" || echo "FAIL"
+
+    # Keep the PID and device names until the daemon has released the device.
+    attempts=50
+    while running; do
+        [ "$attempts" -gt 0 ] || { echo "FAIL"; return 1; }
+        attempts=$((attempts - 1))
+        sleep 0.1
+    done
+
+    rm -f "$PIDFILE" /dev/input/fgx_touch /dev/input/guppy
+    echo "OK"
 }
 
 restart() {
-    stop
-    sleep 2
-    start
+    stop && start
 }
 
 case "$1" in

@@ -4,35 +4,125 @@ To quickly find answers, use the GitHub navigation button at the top-right corne
 
 <p align="center"> <img width="250" src="https://github.com/user-attachments/assets/b9d8e8bd-fcb2-4d9c-afaf-c75306573c55"> </p>
 
+## Quick answers
+
+- [What is Forge-X, and which printers does it support?](#what-is-forge-x)
+- [Why doesn't Forge-X use Klipper 0.13?](#why-doesnt-forge-x-use-klipper-013)
+- [Can I add my own macros, plugins, or software?](#can-i-add-my-own-macros-plugins-or-software)
+- [Can I go back to the stock firmware?](#is-forge-x-reversible-can-i-go-back-to-the-stock-firmware)
+- [The printer is stuck on the Forge-X logo](#my-printer-is-stuck-on-the-screen-with-the-forge-x-logo-how-can-i-fix-it)
+- [The printer will not boot at all](#my-printer-wont-boot-i-cant-skip-the-mod-flash-firmware-or-do-anything)
+- [I can't open Fluidd or Mainsail](#why-cant-i-access-mainsail-or-fluidd)
+- [The Stock screen freezes](#stock-screen-freezes-i-cant-print-anything)
+- [`Timer too close` or MCU errors](#what-causes-timer-too-close-or-mcu-errors-e0011)
+- [Memory usage is too high](#how-can-i-reduce-memory-usage-on-my-printer)
+- ["Bed pressure detected" error](#why-am-i-getting-a-bed-pressure-detected-error)
+- [Camera settings and problems](#how-do-i-adjust-the-camera-settings)
+- [Wi-Fi password was forgotten](#why-did-the-wi-fi-credentials-get-forgotten)
+
+All questions are grouped below: [General](#general-questions) · [Firmware and installation](#firmware-and-installation-issues) · [Network](#network-and-connectivity-issues) · [Resources and performance](#resource-and-performance-issues) · [Printing and configuration](#print-and-configuration-issues) · [Community and updates](#community-contributions-and-updates) · [Camera and other topics](#additional-configuration-and-troubleshooting)
+
 ---
 
 ## General Questions
 
-### What is the Forge-X mod?
-The Forge-X mod is an advanced firmware modification for the Flashforge Adventurer 5M (AD5M) 3D printer, built upon the Klipper firmware and extending the ZMod project. It enhances printer functionality with features like improved macros, optimized resource usage, and support for custom screens (e.g., Feather). The mod aims to provide a stable and extensible platform for advanced 3D printing, including tools for recovery, firmware management, and performance optimization.
+### What is Forge-X?
+Forge-X is a free, unofficial firmware mod for the **Flashforge Adventurer 5M and 5M Pro** (AD5M) 3D printers. It runs on top of the stock firmware and adds:
 
-### How do I install the Forge-X mod?
-To install the Forge-X mod:
-1. **Download the Latest Release**: Visit the [Forge-X GitHub releases page](https://github.com/DrA1ex/ff5m/releases) to download the latest firmware image (e.g., Forge-X 1.3.3).
-2. **Prepare a USB Drive**: Format a USB drive to FAT32 and copy the firmware image (e.g., `.tgz` file) to the root directory. Ensure files like `klipper_mod_skip` or `SKIP_MOD_SOFT` are included if needed.
-3. **Flash the Mod**: Insert the USB drive into the printer, power it on, and follow the on-screen prompts to flash the firmware. The process typically takes a few minutes.
-4. **Verify Installation**: After rebooting, check if the printer boots into the expected interface (e.g., GuppyScreen or Feather). If issues occur, refer to recovery steps.
-5. **Update Configurations**: Configure settings via Mainsail, Fluidd, or the printer’s interface. Check the [Forge-X documentation](https://github.com/DrA1ex/ff5m) for macro and configuration details.
+- **Klipper** with [fixes and hardening adapted for the AD5M](KLIPPER.md), plus **Moonraker**, **Fluidd**, and **Mainsail**;
+- **Feather**, a built-in lightweight touchscreen interface, along with Stock, Guppy, and Headless display modes;
+- guided calibration (bed screws, bed mesh, Z offset, extruder, PID, Input Shaper), KAMP adaptive meshing, and print-safety features such as bed collision protection and bed mesh validation;
+- [Power Loss Recovery](POWER_LOSS_RECOVERY.md) for non-Stock screens;
+- [forge-x-streamer](CAMERA.md), a camera service designed for the printer's 128 MiB of RAM;
+- OTA updates, backup and restore, and a [recovery system](RECOVERY.md) with a boot guard, a recovery menu, and fallback to the stock firmware.
 
-### What should I do if I encounter issues with the mod?
-If you encounter issues:
-1. **Check Logs**: Review logs like `clean.log` or `recovery.log` generated during flashing.
-2. **Use Recovery Tools**: Try the uninstaller or recovery images to restore the printer.
-3. **Consult Documentation**: Refer to the [Forge-X GitHub documentation](https://github.com/DrA1ex/ff5m) for troubleshooting guides.
-4. **Ask for Support**: Post in the Forge-X Telegram support group with details like error messages, logs, or photos.
-5. **Update Firmware**: Ensure both the stock firmware and Forge-X mod are updated to the latest versions.
-6. **Monitor Resources**: Run the `MEM` macro to check memory usage and free up resources if needed.
+The project focuses on reliability on limited hardware: memory and CPU use, handling of failures, recovery, and regression testing. See [Why Forge-X](../README.md#why-forge-x) and [Development, testing, and release validation](DEVELOPMENT.md).
 
-### Do I need to uninstall the earlier Klipper mod before installing the new mod?
-It is recommended to uninstall the earlier Klipper mod before installing the new mod. However, the two mods can work together in a dual-boot setup. By default, the printer boots into the Klipper mod. To boot into the Forge-X mod, insert a USB drive containing the file `klipper_mod_skip`, as described in the Klipper mod documentation under [Dual Boot](https://github.com/xblax/flashforge_ad5m_klipper_mod/blob/master/docs/INSTALL.md#dual-boot).
+### Which printers and firmware versions does Forge-X support?
+Forge-X supports only the **Flashforge Adventurer 5M** and **Adventurer 5M Pro**. Other Flashforge models are not supported.
 
-### Can I install the Klipper Mod over the Forge-X mod?
-Yes, you can. The Klipper Mod does not interfere with the Forge-X mod, and you can use it alongside the Dual Boot feature. To boot into the Forge-X mod, insert a USB drive containing the file `klipper_mod_skip`, as described in the Klipper Mod documentation under [Dual Boot](https://github.com/xblax/flashforge_ad5m_klipper_mod/blob/master/docs/INSTALL.md#dual-boot).
+Stock firmware versions from **2.6.5 to 5.2.0** (the newest checked) are supported. There is no need to update or downgrade stock firmware within this range. See [Compatibility](COMPATIBILITY.md).
+
+### Is Forge-X reversible? Can I go back to the stock firmware?
+Yes. Forge-X is installed as a layer on top of the stock firmware and is designed to be removed at any time:
+
+- the `REMOVE_MOD` / `REMOVE_MOD_SOFT` macros or USB files uninstall it (see [Uninstall](UNINSTALL.md));
+- every stock Klipper file that Forge-X replaces keeps a `.bak` copy, which uninstall restores;
+- the [Dual Boot and recovery menu](DUAL_BOOT.md) lets you start the stock firmware without Forge-X services;
+- if an update or initialization is interrupted, the next boot falls back to the stock firmware instead of repeating a broken start;
+- recovery, uninstall, and factory images are available for severe cases (see the [Recovery guide](RECOVERY.md)).
+
+After installing or uninstalling, always recalibrate the bed mesh and Z offset.
+
+### Which Klipper version does Forge-X use?
+Forge-X keeps the Klipper host that FlashForge ships with the AD5M (0.11 generation) and backports selected fixes and features from newer upstream Klipper. The MCU firmware is not reflashed. The complete list of backports and AD5M-specific changes is in [Klipper fixes and AD5M-specific hardening](KLIPPER.md).
+
+### Which web interfaces and screens are available?
+- **Web:** Fluidd at `http://<printer_ip>/fluidd/`, Mainsail at `http://<printer_ip>/mainsail/`, and the Moonraker API at `http://<printer_ip>:7125/`.
+- **Local screen:** Feather (default after a fresh installation), Stock, Guppy, or Headless. See [Screen Configuration](SCREEN.md). HelixScreen is available from its own project and is not an internal Forge-X display mode.
+
+### Which slicers can I use with Forge-X?
+Forge-X uploads G-code through Moonraker, so slicers that support a Moonraker/Klipper host work, such as OrcaSlicer. The start and end G-code, and the Moonraker host settings, are described in [Slicing](SLICING.md). KAMP requires object labels, with examples for OrcaSlicer and PrusaSlicer in [Printing](PRINTING.md#kamp).
+
+### Why does Forge-X support only the AD5M?
+Forge-X is built for one printer family, so each decision can be based on its real hardware: 128 MiB of RAM, the FlashForge Klipper 0.11 base, two MCUs, the load-cell bed sensor, and the stock boot process. Memory use, recovery, and testing are designed and verified on the AD5M and AD5M Pro. Other printers would need their own port, design work, and hardware testing.
+
+### Why doesn't Forge-X use Klipper 0.13?
+The AD5M is an older printer with older hardware. Klipper 0.13 is a good release, but you should know why you want it. For most tasks, the Klipper that FlashForge ships, together with the fixes and features that Forge-X backports from newer Klipper, is enough. Staying on it also means the MCU firmware is not reflashed and uninstall stays simple.
+
+At the moment there is no need for a full Klipper 0.13. If a real need appears, Forge-X can move to it. If you see one, tell the project in the [Telegram group](https://t.me/+ihE2Ry8kBNkwYzhi) or on [Discord](https://discord.gg/K7MH4hAfeX).
+
+Backported items include the `Timer too close` starvation fix, multi-MCU homing fixes, Adaptive Pressure Advance (so recent OrcaSlicer adaptive PA profiles can be used), and fixes for buttons, heaters, servos, and input shaper calibration. The full list, with upstream commit links, is in [Klipper fixes and AD5M-specific hardening](KLIPPER.md).
+
+### Can I add my own macros, plugins, or software?
+Yes. You can customize Forge-X without editing the mod's own files:
+
+- **Klipper:** add your own macros and sections, or override Forge-X macros and settings, in `mod_data/user.cfg`.
+- **Klipper modules:** add your own Python extras, or replace stock Klipper modules, as packages in `mod_data/plugins/` (Forge-X 1.4.2 and newer).
+- **Feather dialogs:** show your own dialogs on the Feather screen with standard Klipper `action:prompt_*` messages.
+- **Programs:** run your own scripts from G-code with `RUN_SHELL_COMMAND`.
+- **Services:** put a start/stop script named `S<number><name>` into `/etc/init.d` of the Forge-X environment, and Forge-X starts it at boot.
+- **Moonraker:** add your own configuration to `mod_data/user.moonraker.conf`.
+- **Linux software:** install packages with Entware.
+- **Display:** use `HEADLESS` mode with your own display process, draw with [Typer](TYPER.md), or use a third-party screen such as HelixScreen.
+
+Details and examples are in [Customizing and extending Forge-X](EXTENDING.md). Every added service uses some of the printer's 128 MiB of RAM, so check the result with the `MEM` macro.
+
+### How are Forge-X updates delivered?
+Forge-X releases contain changes to Forge-X itself: fixes, features, reviewed Klipper patches, or a dependency change that Forge-X needs. A new upstream version of Moonraker, Klipper, Fluidd, or Mainsail is not a reason for a release by itself (see the [release policy](DEVELOPMENT.md#release-policy)). Updates are installed from **Configuration → Software Update** (Moonraker Update Manager):
+
+- **Forge-X** updates within the same major version (for example, 1.4.1 → 1.4.2) over OTA. A new major version is flashed over the existing installation, and your settings and calibration are kept.
+- **Fluidd, Mainsail, and Guppy Screen** have their own update entries and update independently, so a new web interface version does not need a new Forge-X release.
+
+### Is Forge-X free?
+Yes. Forge-X is free to use, including for commercial use of a printer. Forge-X itself and its Klipper components are under the GPL-3.0 license, and the native binary components have a separate free-to-use [license](../LICENSE-BINARIES.md). Donations are optional; see [Support Forge-X](../README.md#support-forge-x).
+
+### Where can I get help?
+Read this FAQ and the documentation first. If that does not solve the problem, ask in the [Telegram support group](https://t.me/+ihE2Ry8kBNkwYzhi) or in the [Discord server](https://discord.gg/K7MH4hAfeX) (Forums → mods-and-projects → Forge-X). Open a [GitHub issue](https://github.com/DrA1ex/ff5m/issues) only if you are sure it is a bug.
+
+### How do I install Forge-X?
+In short:
+1. **Uninstall any other mods** first and back up your settings.
+2. **Download the image** from the [Forge-X releases page](https://github.com/DrA1ex/ff5m/releases). Do not unpack it.
+3. **Prepare a USB drive** formatted as FAT32 and copy the image to its root. For the Pro model, rename the file to `Adventurer5MPro-ForgeX-x.x.x.tgz`.
+4. **Insert the USB drive before powering on** the printer. The printer installs the update automatically and shows a message when it finishes.
+5. **Eject the drive, reboot, and recalibrate** the bed mesh and Z offset.
+
+The full procedure, prerequisites, and OTA update rules are in the [Installation guide](INSTALL.md).
+
+### What should I do if I run into problems with the mod?
+1. **Check the logs.** Review logs such as `clean.log` or `recovery.log` that are written to the USB drive during flashing.
+2. **Use the recovery tools.** Use the [recovery menu](DUAL_BOOT.md), the uninstaller, or the recovery images to restore the printer.
+3. **Read the documentation.** Start with the [Recovery guide](RECOVERY.md) and the troubleshooting sections below.
+4. **Ask for help.** Post in the Forge-X Telegram group with error messages, logs, or photos.
+5. **Keep everything up to date.** Use the latest Forge-X release and a supported stock firmware version.
+6. **Monitor resources.** Run the `MEM` macro to check memory usage and free up resources if needed.
+
+### Do I need to uninstall another mod before installing Forge-X?
+Yes. Uninstall any other mod and make a backup before installing Forge-X. Installing over another mod can cause conflicts, so this is not supported.
+
+### Can I install Klipper Mod over Forge-X?
+No. Running Forge-X together with Klipper Mod is not supported. [Uninstall](UNINSTALL.md) Forge-X before installing another mod.
 
 ---
 
@@ -46,38 +136,40 @@ A frozen spinner or boot failure typically indicates corrupted system files or c
 
 **Solutions**:
 - **Re-flash the Firmware**: Use a verified factory image or the Forge-X recovery image.
-- **Run the Uninstaller**: The uninstaller removes mod-related files and restores the original configuration.
+- **Uninstall Forge-X**: Use the [Recovery Menu](RECOVERY.md#forge-x-recovery-menu) or a documented [uninstall method](UNINSTALL.md) to remove Forge-X and restore stock configuration.
 - **Use Recovery Image**: The recovery image restores system files. Run a dry run first to verify compatibility, then perform a full recovery.
 
 ### How can I restore my printer if it’s bricked?
 A bricked printer (unable to boot or stuck on a frozen spinner) can be restored using:
-1. **Uninstaller**: Flash the uninstaller image to remove Forge-X/ZMod files and restore the original configuration.
+1. **Uninstall Forge-X**: If the Recovery Menu is available, choose **BACKUP / RESET → UNINSTALL FORGE-X**. Otherwise, use a supported USB or console [uninstall method](UNINSTALL.md) if the corresponding boot path is working.
 2. **Recovery Image**: Use the full recovery image (`Adventurer5M-3.x.x-2.2.3-recovery-full.tgz`) to restore system files. Start with a dry run (`Adventurer5M-3.x.x-2.2.3-recovery-dry.tgz`) to verify compatibility.
 3. **Factory Firmware**: Flash a verified Flashforge factory image to reset the printer to its original state.
-4. **Debugging Port**: As a last resort, use the motherboard’s debugging port to revive the printer (not detailed in the log).
+4. **Debugging port (UART/FEL)**: As a last resort, use the motherboard’s debugging port to revive the printer. See the [Recovery guide](RECOVERY.md#recovery-using-uart).
 
 **Steps**:
-- Download the recovery or uninstaller images from the support group or GitHub.
+- Download the recovery images from the [Recovery guide](RECOVERY.md#recovery-using-flashing-image).
 - Flash the image via USB, following the same process as mod installation.
 - Check logs (`recovery.log`) to confirm the process completed successfully.
 - Reboot and verify the printer boots into the stock UI.
 - If issues persist, contact the support group with detailed logs and error messages.
 
-### What is the difference between the recovery image and the uninstaller?
-- **Uninstaller**: Removes Forge-X and ZMod files, restoring the printer’s original configuration without modifying system files. It’s useful for resolving mod-related issues or configuration corruption.
+### What is the difference between the recovery image and uninstalling Forge-X?
+- **Uninstall**: Removes Forge-X and restores stock configuration. Use the soft or hard removal method described in [Uninstall](UNINSTALL.md).
 - **Recovery Image**: Restores corrupted system files, including those critical to the printer’s operation. It’s a more comprehensive fix for bricked printers or severe file corruption. It includes a dry run option to verify compatibility without making changes.
 
 **When to Use**:
-- Use the uninstaller for mod-related issues or to revert to stock firmware.
+- Uninstall Forge-X for mod-related issues or to revert to stock firmware.
 - Use the recovery image for severe issues like corrupted system files or persistent boot failures.
 
 ### How do I update the stock firmware?
+
+Updating the stock firmware is generally unnecessary for Forge-X. See [Compatibility](COMPATIBILITY.md).
 
 Stock firmware updates for the Flashforge Adventurer 5M (AD5M) can be performed via the Stock screen interface using Over-The-Air (OTA) updates or by flashing a firmware image via USB.
 
 **Updating via OTA**:
 
-1. Temporarily switch to the Stock screen if using Feather or Headless mode (refer to Screen Switching Guide).
+1. Temporarily switch to the Stock screen if using Feather or Headless mode (see [switching display modes](SCREEN.md#switching-display-modes)).
 2. Navigate to **Settings** &gt; **Check for Updates** on the Stock screen and follow the prompts to download and install the update.
 3. After the update, boot into the stock firmware at least once to ensure the update is applied correctly.
 4. Switch back to Feather or Headless mode if desired.
@@ -93,16 +185,16 @@ Stock firmware updates for the Flashforge Adventurer 5M (AD5M) can be performed 
 7. Switch back to Feather or Headless mode if desired.
 
 ### My printer is stuck on the Stock initialization screen. How can I fix it?
-This issue is likely caused by a bug in the newer Flashforge firmware (version `3.1.*`), where the firmware freezes if it fails to connect to a network during initialization. Reboot the printer by powering it off and back on. To avoid this issue, downgrade to firmware version `2.7.*` or switch to the Feather screen, which operates independently of the problematic firmware.
+This issue is likely caused by a bug in the Flashforge firmware (seen in `3.1.*`), where the Stock screen freezes if it fails to connect to a network during initialization. It only concerns the start of the printer and does not affect printing: `3.1.x` is still the recommended version for the Stock screen because it is the most stable one **while printing**. Reboot the printer by powering it off and back on, and make sure the printer can connect to the network at startup. To avoid this issue completely, switch to the Feather screen, which operates independently of the Stock screen, or use firmware version `2.7.*`.
 
 ### My printer is stuck on the screen with a black-and-white Flashforge logo. How can I fix it?
-This indicates a hardware or software issue preventing proper booting, not related to the mod. Try flashing the [Factory image](https://github.com/DrA1ex/ff5m/blob/main/docs/UNINSTALL.md#flashing-factory-firmware). If unsuccessful, flash the [Uninstall image](https://github.com/DrA1ex/ff5m/blob/main/docs/UNINSTALL.md#using-uninstall-image), then the [Recovery image](https://github.com/DrA1ex/ff5m/blob/main/docs/RECOVERY.md#recovery-using-flashing-image), and finally the Factory image again. Refer to the [Recovery Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/RECOVERY.md). If the issue persists, contact Flashforge support without mentioning mods to avoid warranty issues.
+This indicates a boot failure that may be caused by hardware, stock firmware, or modified system files. Try the [Recovery Menu](RECOVERY.md#forge-x-recovery-menu) if available. If USB flashing still works, follow the [Recovery guide](RECOVERY.md#recovery-using-flashing-image), including the dry-run and full recovery images, then try the [factory firmware](UNINSTALL.md#flashing-factory-firmware) if necessary. If the issue persists, contact FlashForge support.
 
 ### My printer is stuck on the screen with the Forge-X logo. How can I fix it?
-If the printer displays loading information and is stuck, it may be a Wi-Fi issue or a mod-related problem. Skip the mod during boot using the [Dual Boot instructions](https://github.com/DrA1ex/ff5m/blob/main/docs/DUAL_BOOT.md) or uninstall the mod following the [Uninstall guide](https://github.com/DrA1ex/ff5m/blob/main/docs/UNINSTALL.md). Avoid flashing over a different firmware version without removing the mod to prevent bricking. Refer to the [Recovery Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/RECOVERY.md) if needed.
+If the printer displays loading information and is stuck, it may be a Wi-Fi issue or a mod-related problem. Skip the mod during boot using the [Dual Boot instructions](DUAL_BOOT.md) or uninstall the mod following the [Uninstall guide](UNINSTALL.md). Avoid flashing over a different firmware version without removing the mod to prevent bricking. Refer to the [Recovery Guide](RECOVERY.md) if needed.
 
 ### My printer won’t boot. I can’t skip the mod, flash firmware, or do anything.
-This indicates a severe issue. Follow the [Recovery Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/RECOVERY.md) to unbrick the printer using recovery or uninstaller images. If unsuccessful, contact Flashforge support, avoiding mention of mods.
+This indicates a severe boot issue. Follow the [Recovery guide](RECOVERY.md) for the available recovery methods. If USB flashing is unavailable, see [Recovery using UART](RECOVERY.md#recovery-using-uart). If recovery fails, contact FlashForge support.
 
 ### Why do my custom settings persist in printer.cfg after uninstalling Forge-X and flashing stock firmware?
 
@@ -156,11 +248,11 @@ Issues accessing Mainsail or Fluidd on the Flashforge Adventurer 5M (AD5M) with 
 - **Verify IP Address**: Check the printer’s current IP address on the touchscreen or in your router’s device list. Update your browser’s URL or router’s static IP settings if the address has changed.
 - **Clear Browser Cache***: Clear your browser’s cache to resolve issues caused by outdated or corrupted cache data (refer to your browser’s documentation for instructions). Alternatively, try accessing Mainsail/Fluidd using a different browser.   
 - **Configure Wi-Fi Manually**:  If your router uses the same SSID for 5GHz and 2.4GHz bands, manually edit `/etc/wpa_supplicant.conf` to [force 2.4 GHz network](#the-mod-isnt-loading-and-is-stuck-at-the-network-connection-step). Restart the printer after editing.   
-- **Monitor Resources**: Run the `MEM` macro in Fluidd/Mainsail to check memory usage. If usage is high (e.g., >75%), reduce resource-intensive features like camera streaming or Spoolman (see [Resource Usage Reduction Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/PRINTING.md#reducing-resource-usage)).
-- **Ensure Mod Installation**: Confirm Forge-X is fully installed and running (e.g., GuppyScreen or Feather screen is active). Re-flash the mod if necessary (see [Installation Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/INSTALL.md)).
+- **Monitor Resources**: Run the `MEM` macro in Fluidd/Mainsail to check memory usage. If memory pressure is high, reduce resource-intensive features like camera streaming or Spoolman (see [Reliability and resources](PRINTING.md#reducing-resource-usage)).
+- **Ensure Mod Installation**: Confirm Forge-X is fully installed and running (e.g., GuppyScreen or Feather screen is active). Re-flash the mod if necessary (see [Installation Guide](INSTALL.md)).
 - **Restart Printer**: Reboot the printer to reset network services and clear potential resource bottlenecks.
 
-**Note**: If issues persist, consider testing with a different router or Wi-Fi channel to rule out interference. For hardware-related Wi-Fi module problems, contact Flashforge support, avoiding mention of mods to preserve warranty eligibility.
+**Note**: If issues persist, consider testing with a different router or Wi-Fi channel to rule out interference. For hardware-related Wi-Fi module problems, contact FlashForge support.
 
 ### Why can’t I connect via SSH?
 SSH connection issues may arise because:
@@ -179,8 +271,9 @@ SSH connection issues may arise because:
 
 ### The mod isn’t loading and is stuck at the network connection step.
 
-This can happen when you are using the Feather screen, and the mod cannot connect to the network.  
-Since the mod requires a network connection to function, it will keep attempting to connect until successful.
+On the **Stock Screen**, the boot workflow can wait for its configured network and eventually return to the stock application if the mod cannot establish it. The troubleshooting below remains applicable to that workflow.
+
+The **Feather Screen** does not wait for networking before loading. Its dashboard shows **CONNECTING** while the saved connection is being restored. Open **Network** to see the current connection step. You can keep waiting or press **CANCEL** to remain offline and return to the Network page. If the attempt has already ended, Feather remains usable offline and allows a new Wi-Fi or Ethernet connection.
 
 Printers are often metal-shielded, meaning Wi-Fi signals may struggle to reach the antenna.  
 Consider switching to a 2.4GHz Wi-Fi network. You can do this from the stock screen or by manually editing the `/etc/wpa_supplicant.conf` configuration file by adding `freq_list=2412 2417 2422 2427 2432 2437 2442 2447 2452 2457 2462` to the network section, example below.
@@ -194,51 +287,45 @@ network={
 }
 ```
 
-If the mod still cannot connect within 5 minutes, the stock screen will load instead.
+In the blocking Stock workflow, the stock screen loads if the mod still cannot connect within the configured retry period.
 
-If the mod doesn’t load at all, refer to [this instruction](https://github.com/DrA1ex/ff5m/blob/main/docs/SCREEN.md#switching-to-feather-screen) to switch back to the original stock screen.
+If the mod doesn’t load at all, use [screen-mode recovery](SCREEN.md#switching-commands) to switch back to the original stock screen.
 
 ### Why did the Wi-Fi credentials get forgotten?
 
-This isn’t a case of forgotten Wi-Fi credentials. They’re saved and preserved after every boot.
+On the **Stock Screen**, this is not a case of forgotten credentials: they are saved and preserved after every boot. The actual issue is usually the connection. The Stock connection menu does not reconnect a known network directly and may ask for its password again. Disable and re-enable Wi-Fi to make Stock reconnect with the saved credentials.
 
-The actual issue is with the connection - the Wi-Fi module on the Flashforge is weak. Sometimes, the printer can’t connect in time, and the connection menu doesn’t support reconnecting to known networks. Instead, it always tries to establish a new connection, which is why your credentials don’t auto-fill.
-
-To reconnect, you’ll need to disable Wi-Fi and then enable it again. This will force the printer to connect to the last known network with the saved credentials.
+The **Feather Screen** behaves differently. A saved network is marked in its scan list and reconnects without asking for the password. Use **RESET PASSWORD** when the credential really has changed.
 
 ---
 
 ## Resource and Performance Issues
 
 ### What causes “Timer Too Close” or MCU errors (E0011)?
-Complex prints (not necessarily large, but with intricate movement patterns like gyroid infill or fuzzy skin) can overload the printer and cause MCU shutdowns. This isn't fixable - it's an MCU processing overload issue, not memory or CPU-related.    
+`Timer too close` is a generic Klipper shutdown reason: the MCU received work scheduled too close to its current clock because the host or the MCU connection fell behind.
 
-Flashforge explicitly advises against such prints, so this isn't covered under warranty.    
-The mod (especially Moonraker) may increase resource overhead, potentially making these shutdowns more frequent.   
+**A known common cause is fixed in Forge-X 1.4.2.** Very dense G-code (for example gyroid infill or fuzzy skin) could keep the Klipper host busy for so long that it did not talk to the MCU in time. This is a host scheduling problem, and Forge-X 1.4.2 and newer fix it in Klipper itself (see [Klipper fixes and AD5M-specific hardening](KLIPPER.md#the-timer-too-close-problem)). The reproducer from [issue #40](https://github.com/DrA1ex/ff5m/issues/40) was marked fixed in 1.4.2 Beta 3. Avoiding these infill patterns is no longer the recommended workaround.
 
-Some units experience this more often due to defective components (like toolhead electronics). The only fixes are replacing the toolhead circuit or motherboard - but even this doesn't guarantee anything.   
+If you see the error on an older Forge-X version, update first. The stock firmware version does not matter for this error: the MCU firmware is the same in all supported versions ([Compatibility](COMPATIBILITY.md)).
 
-“Timer Too Close” or MCU errors occur due to:
-- **Resource Exhaustion**: High memory or CPU usage, often from running resource-intensive features like Spoolman, or KAMP with “exclude objects” in the slicer.
-- **MCU Issues**: Internal sensor read/write issues or loose wiring.
-- **Overheating**: Malfunctioning driver fan on the motherboard.
-- **Complex G-Code**: Features like Fuzzy Skin or advanced infill patterns (e.g., Gyroid) can significantly increase resource usage, potentially causing indirect errors.
+**If the error still happens on 1.4.2 or newer**, investigate other possible causes:
+- **MCU or hardware issues**: loose wiring (especially the toolhead), internal sensor read or write problems, or a malfunctioning driver fan on the motherboard. Some units have defective components (such as the toolhead electronics), and then the only fixes are replacing the toolhead board or the motherboard, and even that is not guaranteed to help.
+- **Resource exhaustion**: high memory or CPU usage, often from resource-intensive features such as Spoolman, or KAMP with “exclude objects” in the slicer. The mod (especially Moonraker) adds some overhead, which matters on a printer that is already close to its limits.
 
-**Solutions**:
-- **Check Memory Usage**: Run the `MEM` macro after boot to monitor memory consumption. Aim for usage below 75–80%.
-- **Enable `tune_klipper`**: This [mod parameter](/docs/CONFIGURATION.md) optimizes Klipper's internal configuration, which may reduce MCU usage and thereby decrease error rates..
-- **Reduce Resource Usage**: Disable features like `weight_check`, `filament_switch_sensor`, or camera streaming. Switch to the Feather screen or Headless mode for lower resource usage (10–15x less than Stock screen).
-- **Update Firmware**: Ensure the stock firmware (e.g., 3.1.4 or later) and Forge-X mod are updated.
-- **Check Hardware**: Inspect and reattach wiring, especially for the toolhead. Verify the driver fan is operational by removing the printer’s back plate.
-- **Optimize G-Code**: Avoid complex infill patterns like Gyroid and Fuzzy Skin option if errors persist. Test simpler infills or print single objects to isolate issues.
+**What to check:**
+- **Hardware**: Inspect the wiring, especially for the toolhead, with the printer powered off and disconnected. Check whether the motherboard driver fan operates correctly; follow the manufacturer's service instructions.
+- **Memory usage**: Run the `MEM` macro after boot and while reproducing the problem. Aim for usage below 75–80%.
+- **`tune_klipper`**: This [mod parameter](/docs/CONFIGURATION.md#system-tuning) adjusts Klipper timing for E0011 and E0017 and is on by default. Updates preserve an existing saved value; check it if you previously disabled the option.
+- **Resource usage**: Try temporarily disabling features like `weight_check`, `filament_switch_sensor`, or camera streaming to isolate the problem. Slow or unreliable responses from the filament sensor or camera can increase system load and cause timing issues. Switch to Feather or Headless mode to reduce memory usage.
+- **Isolate the print**: Only if the error persists, try a simpler infill or print a single object to see whether a particular file causes it.
 
 ### How can I reduce memory usage on my printer?
 To reduce memory usage:
 - **Run the `MEM` Macro**: Execute the `MEM` macro in the console after boot to check memory usage.
-- **Switch to Feather or Headless Mode**: The Feather screen uses ~10MB less memory, and Headless mode uses ~12MB less than the Stock screen.
+- **Switch to Feather or Headless Mode**: Feather uses less memory than the Stock screen, while Headless mode does not run a touchscreen UI. See [Reducing resource usage](PRINTING.md#reducing-resource-usage).
 - **Disable Resource-Intensive Features**: Spoolman, or KAMP’s “exclude objects” feature.
 - **Optimize Camera Settings**: Use the mod’s camera implementation for lower resource usage.
-- **Follow the Resource Guide**: Refer to the [Resource Usage Reduction Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/PRINTING.md#reducing-resource-usage).
+- **Follow the Resource Guide**: Refer to [Reliability and resources](PRINTING.md#reducing-resource-usage).
 
 ### Can I use KlipperScreen or other resource-heavy features with Forge-X?
 KlipperScreen can be used with Forge-X by moving configs/binaries from Klipper Mod, as they are binary compatible. However, it consumes significant resources (75–80% memory usage when running with Mainsail, Fluidd, and a camera). This may lead to “Timer Too Close” or MCU errors, especially on resource-constrained AD5M printers.
@@ -249,26 +336,19 @@ KlipperScreen can be used with Forge-X by moving configs/binaries from Klipper M
 - Alternatively, use a Raspberry Pi with a BTT screen for a richer interface without overloading the printer.
 
 ### What is the Feather screen, and how does it help?
-The Feather screen is a lightweight interface for the Forge-X mod, designed to minimize resource usage (10–15x less than the Stock screen). It displays essential printing information and is ideal for users prioritizing performance over UI features.
+Feather is Forge-X's lightweight interactive touchscreen. It uses much less memory than the Stock screen while still covering the main local workflows needed for normal printing.
 
-**Benefits**:
-- Reduces memory usage by ~10-15MB compared to the Stock screen.
-- Eliminates issues like the Stock screen freezing during Moonraker commands (e.g., `SAVE_CONFIG`).
-- Avoids firmware bugs in Flashforge 3.1.* versions (e.g., network-related freezes).
-- Supports displaying information with minimal overhead.
+From Feather you can browse and print local or USB files, control an active print, move and home the printer, manage temperatures and cooling, change filament, run supported calibrations, configure normal Wi-Fi or Ethernet, adjust lighting and sound, and change Forge-X settings. It also presents Forge-X power-loss recovery when a valid recovery state is available. See the [Power Loss Recovery guide](POWER_LOSS_RECOVERY.md) for limitations and safe use.
 
-**Limitations**:
-- Lacks some UI features of KlipperScreen or GuppyScreen (e.g., advanced macros like chamber LED control).
-
-Switch to Feather using the [Screen Switching Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/SCREEN.md#switching-to-feather-screen).
+Fluidd or Mainsail is still required for unrestricted G-code, file deletion, advanced networking, and detailed diagnostics. See the [Screen Configuration guide](SCREEN.md#feather-screen) for the current feature list and switching instructions.
 
 ### Why am I getting MCU shutdown with “Unable to obtain ‘endstop_state’ response” or “Timer too close” during START_PRINT?
 This occurs when the printer’s weight sensor fails to respond within the requested time due to insufficient system resources or loose wiring.
 
 **Solutions**:
 - **Check Connections**: Reattach all wiring, especially for the weight sensor.
-- **Reduce Resource Usage**: Follow the [Resource Usage Reduction Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/PRINTING.md#reducing-resource-usage) and use Feather or Headless mode.
-- **Update Firmware**: Use stock firmware 3.1.4+ or later and Forge-X 1.3.3+ for optimized performance.
+- **Reduce Resource Usage**: Follow [Reliability and resources](PRINTING.md#reducing-resource-usage) and use Feather or Headless mode.
+- **Update Forge-X**: Use the latest Forge-X release. The stock firmware version does not matter for this error.
 
 
 ### Why am I Getting "Shutdown due to sensor value exceeding the limit"?
@@ -283,19 +363,19 @@ For details on false triggers, see the next article.
 This safety feature is designed to prevent damage to the printer’s bed caused by the nozzle impacting it. By default, the weight limit is set to **1.2 kg**, but this can be adjusted using the `weight_check_max` parameter.
 
 The system has two stages:  
-1. **Warning**: Triggered if the weight exceeds `700g`. This serves as a precautionary notice.  
-2. **Error**: Triggered if the weight exceeds a more critical threshold (e.g., `1.2 kg`). At this stage, printing will stop to protect the printer.
+1. **Warning**: Triggered at `trigger_value` (default `1000g`). This serves as a precautionary notice.
+2. **Action**: Triggered at `weight_check_max` (default `1.2 kg`). `weight_check_mode` selects emergency shutdown, normal print pause with emergency fallback outside printing, or warning and alarm only.
 
 To customize the warning limit, you can modify the `user.cfg` file by adding the following:
 
 ```cfg
-[temperature_sensor weight_value]
+[temperature_sensor weightValue]
 trigger_value: 700
 ```
 
 Be careful: setting values greater than weight_check_max will increase the actual weight value when the error is triggered.
 
-For more information, refer to the [Printing Page](https://github.com/DrA1ex/ff5m/blob/main/docs/PRINTING.md) and the [Configuration Page](https://github.com/DrA1ex/ff5m/blob/main/docs/CONFIGURATION.md).  
+For more information, refer to the [Printing Page](PRINTING.md) and the [Configuration Page](CONFIGURATION.md).  
 
 
 #### Possible causes of this error include:  
@@ -328,8 +408,8 @@ This error may result from memory limitations, MCU issues, or overheating.
 **Solutions**:
 - **Memory Issues**:
   - Run the `MEM` macro to check memory usage.
-  - Switch to the mod’s [Camera Implementation](https://github.com/DrA1ex/ff5m/blob/main/docs/CAMERA.md) for lower resource usage.
-  - Follow the [Resource Usage Reduction Guide](https://github.com/DrA1ex/ff5m/blob/main/docs/PRINTING.md#reducing-resource-usage).
+  - Switch to the mod’s [Camera Implementation](CAMERA.md) for lower resource usage.
+  - Follow [Reliability and resources](PRINTING.md#reducing-resource-usage).
 - **MCU Issues**:
   - Disable `weight_check`, `filament_switch_sensor`, or similar parameters.
   - Avoid changing fan or LED settings during printing.
@@ -342,47 +422,52 @@ This error occurs when the camera streamer encounters an invalid configuration o
 
 **Solutions**:
 - **Run CAMERA_RESTART**: Execute the `CAMERA_RESTART` macro to reset the camera service, which typically resolves the error.
-- **Disable REDUCE_MEMORY**: Verify that the `REDUCE_MEMORY` option is disabled in `camera.conf` (see Camera Configuration Guide). This option can cause format errors.
+- **Disable REDUCE_MEMORY**: Verify that the `REDUCE_MEMORY` option is disabled in `camera.conf` (see [Camera settings](CAMERA.md#camera-settings)). This option can cause format errors.
 
 ### How do I fix camera issues without rebooting the printer?
 
 If the camera stream is unstable or stops working, you can restart the camera service without rebooting the printer.
 
 **Solutions**:
-- **Run CAMERA_RESTART Macro**: Execute the `CAMERA_RESTART` macro in Fluidd/Mainsail or add it to your slicer’s start G-code to reset the camera before printing. This resolves most camera issues without a reboot.
-- **Check Camera Configuration**: Ensure the `REDUCE_MEMORY` option is disabled in `camera.conf` to avoid compatibility issues (see Camera Configuration Guide).
+- **Run CAMERA_RESTART Macro**: Execute `CAMERA_RESTART` in Fluidd or Mainsail if the camera does not recover automatically. There is no need to restart it before every print.
+- **Check Camera Configuration**: Ensure the `REDUCE_MEMORY` option is disabled in `camera.conf` to avoid compatibility issues (see [Camera settings](CAMERA.md#camera-settings)).
 
 ---
 
 ## Print and Configuration Issues
 
 ### How do I change the parking Z position after a print?
-Currently, the parking Z position is hardcoded in Feather mode (50mm down after printing). To change it use `park_dz` mod parameter:
+Use the `park_dz` mod parameter to change the relative Z lift after a completed or cancelled print:
 ```
 SET_MOD PARAM=park_dz VALUE=100
 ```
 
+This is separate from `safe_z`, which controls the absolute safe height used before lateral parking, cleaning, and calibration moves.
+
+The final timelapse photo uses the same `park_dz` setting. The move is limited by the safe Z maximum, so tall prints may leave less room for lowering the bed.
+
 ### Why do I get errors when printing certain objects or using specific infill patterns?
-Errors during printing, especially with complex objects or infill patterns like Gyroid, are typically due to resource exhaustion rather than G-code issues. The same G-code may work multiple times but fail after a reboot due to memory constraints.
+Before Forge-X 1.4.2, very dense G-code (for example Gyroid infill or fuzzy skin) could cause `Timer too close`. This is fixed in Forge-X 1.4.2, so **update first** (see [What causes “Timer Too Close”](#what-causes-timer-too-close-or-mcu-errors-e0011)). The stock firmware version does not matter for this error.
+
+If errors still happen on 1.4.2 or newer, the usual cause is memory or CPU pressure: the same G-code may work several times and then fail after a reboot.
 
 **Solutions**:
 - **Check Memory Usage**: Run the `MEM` macro to ensure memory usage is below 75–80%.
-- **Simplify G-Code**: Use simpler infill patterns (e.g., Grid instead of Gyroid) or print single objects to reduce resource demands.
-- **Update Firmware**: Use stock firmware 3.1.4 or later and Forge-X 1.3.3 for optimizations.
 - **Switch to Feather**: Reduces resource usage significantly.
+- **Isolate the file**: Only if the error persists, try a simpler infill pattern or a single object to see whether a particular file causes it.
 
 ### How do I use macros for calibration or other tasks?
 Forge-X provides various macros for calibration and management, accessible via Fluidd or Mainsail:
 - **Calibration Macros**: Check the “calibration macros group” in Fluidd for macros like auto bed leveling.
 - **MEM Macro**: Run in the console to check memory usage.
 - **CAMERA_RELOAD**: Applies camera settings manually.
-- **SAVE_CONFIG**: Saves calibration results and restarts Klipper. For Stock-screen version requirements, see [restart and saving](SCREEN.md#klipper-restart-and-saving).
+- **SAVE_CONFIG**: Saves calibration results and restarts Klipper. It works with every screen, including Stock ([details](SCREEN.md#klipper-restart-and-saving)).
 - **SET_MOD**: Adjusts parameters like `weight_check` or `weight_check_max`.
 
-For a complete list, refer to the [Macro Documentation](https://github.com/DrA1ex/ff5m/blob/main/docs/MACROS.md). Update to Forge-X 1.3.3 to ensure all macros are available in both Fluidd and Mainsail.
+For a complete list, see the [Macro Documentation](MACROS.md). Use the latest Forge-X release to make sure all macros are available in both Fluidd and Mainsail.
 
 ### What changes are needed to the G-code start and end commands when migrating from the old Klipper mod?
-For the Stock screen, update the G-code start commands as outlined in [Slicing Documentation](https://github.com/DrA1ex/ff5m/blob/main/docs/SLICING.md):
+For the Stock screen, update the G-code start commands as outlined in [Slicing Documentation](SLICING.md#for-stock-screen-legacy):
 ```gcode
 START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single]
 M190 S[bed_temperature_initial_layer_single]
@@ -397,34 +482,43 @@ Yes, calibration via the Stock screen works, as it interacts directly with Klipp
 Use a stylus or thin object to press the console button more precisely.
 
 ### Stock screen freezes: I can’t print anything
-Fixed in Forge-X **1.4.1-29+ / 1.4.2-beta-3-101+**: use standard `SAVE_CONFIG`, `RESTART`, and `FIRMWARE_RESTART`. Older builds need `NEW_SAVE_CONFIG` / `NEW_RESTART` or an update. If already frozen, reboot after any print finishes.
+On old Forge-X builds, the Stock screen could freeze after `SAVE_CONFIG`, `RESTART`, or `FIRMWARE_RESTART`. This is fixed in Forge-X 1.4.1-29 and newer, including 1.4.2: update and use these commands normally (see [Klipper restart and saving](SCREEN.md#klipper-restart-and-saving)).
+
+If the screen is already frozen, wait until the current print finishes and then reboot the printer.
 
 ### Feather screen stuck on “Finishing boot...”
-This occurs if Klipper or the MCU fails to become ready, often due to a broken configuration or an unreset MCU after a `reboot` command. Perform a `FIRMWARE_RESET` or power cycle the printer. Access Fluidd or SSH to diagnose the issue.
+This occurs if Klipper or the MCU fails to become ready, often due to a broken configuration or an unreset MCU after a `reboot` command. Run `FIRMWARE_RESTART` or power cycle the printer. Access Fluidd or SSH to diagnose the issue.
 
 ### Why does the printer boot in Failsafe mode but still show Feather?
-Failsafe mode skips all mod code execution to prevent bricking but may still display Feather if the mod partially loads. Use [Dual Boot](https://github.com/DrA1ex/ff5m/blob/main/docs/DUAL_BOOT.md) to skip the mod gracefully and boot into the stock system.
+The stock boot path normally restores the stock display configuration before Klipper starts. If restoration fails or times out, boot may continue with the previous display configuration. Use the **STOCK ONLY** option in the [Recovery Menu](DUAL_BOOT.md), and collect boot logs if the problem persists.
 
-### #Why is my nozzle gouging the build plate during the first layer?
+### Why is my nozzle gouging the build plate during the first layer?
 
 Nozzle gouging, where the nozzle scrapes or digs into the build plate during the first layer, often occurs due to an incorrect Z-offset or bed mesh after installing Forge-X.
 
 **Solutions**:
-- **Recalibrate Z-Offset**: After installing Forge-X, recalibrate the Z-offset to ensure the nozzle is at the correct height above the bed. Follow the [Z-Offset Calibration Guide](/docs/PRINTING.md#z-offset). Use `SET_GCODE_OFFSET Z_ADJUST=+0.05 MOVE=1` to raise the nozzle if it’s too close.
-- **Run Bed Mesh Calibration**: Perform a full bed mesh calibration with `AUTO_FULL_BED_LEVEL` to ensure the bed mesh reflects the current plate and printer state. Save the mesh with `SAVE_CONFIG`. See [Stock-screen version requirements](SCREEN.md#klipper-restart-and-saving).
+- **Recalibrate Z-Offset**: After installing Forge-X, recalibrate the Z-offset to ensure the nozzle is at the correct height above the bed. Follow the [Z-Offset guidance](CALIBRATION.md#z-offset-calibration). On the FF5M, increase Z-Offset to move the bed farther from the nozzle when the first layer is too close.
+- **Run Bed Mesh Calibration**: Perform a full bed mesh calibration with `AUTO_FULL_BED_LEVEL` to ensure the bed mesh reflects the current plate and printer state. Save the mesh with `SAVE_CONFIG`.
 - **Check Weight Sensor**: Recalibrate the load cell following Flashforge’s guide.
 - **Verify Settings**: Ensure no old settings (e.g., Stock bed mesh) are being used. Flash the Factory firmware to reset all configurations if needed (see Uninstall Guide).
-- Refer to the [Printing Page](/docs/PRINTING.md) for calibration details.
+- Refer to the [Calibration Guide](CALIBRATION.md) for calibration details.
 
 ### How do I disable nozzle wiping to prevent scratching the build plate?
 
 Nozzle wiping, part of the cleaning procedure before printing, can sometimes scratch build plates.
 
-**Solution**   
-**Lower Nozzle Temperature**: Set the nozzle temperature below 120°C during bed leveling to skip the cleaning procedure. For example:
+To disable automatic nozzle cleaning before bed probing, use:
+
+```gcode
+SET_MOD PARAM=disable_cleaning VALUE=1
+```
+
+Cleaning is also skipped during bed leveling when the requested nozzle temperature is at or below `clear_cooldown_temp` (150°C by default). For example:
 ```gcode
 AUTO_FULL_BED_LEVEL EXTRUDER_TEMP=100 BED_TEMP=70
 ```
+
+Make sure the nozzle is clean before probing.
 
 ### How do I customize the KAMP purge line length?
 
@@ -440,7 +534,7 @@ The KAMP purge line length can be adjusted to suit your preferences, such as inc
   ```gcode
   SET_GCODE_VARIABLE MACRO='_KAMP_Settings' VARIABLE='purge_amount' VALUE=60
   ```
-- Refer to the [KAMP Configuration](https://github.com/DrA1ex/ff5m/blob/main/KAMP/KAMP_Settings.cfg#L27) for additional parameters.
+- Refer to the [KAMP Configuration](../KAMP/KAMP_Settings.cfg) for additional parameters.
 
 ---
 
@@ -463,36 +557,40 @@ Here’s how to update your configuration (example for a 20mm longer nozzle):
    ```
 
 2. **Update Slicer Settings**  
-   In your slicer software, reduce the maximum Z-height to match the new `Z-Position Max` (e.g., 200mm). This ensures the slicer doesn’t generate toolpaths that exceed the printer’s adjusted limits.
+   Reduce the maximum printable height in your slicer by the same amount as the nozzle length increase: from 220 mm to 200 mm in this example. Do not use `position_max` as the printable height. The original 230 mm travel limit is 10 mm above the nominal 220 mm build height; after the adjustment, the corresponding values are 210 mm and 200 mm.
 
-3. **Recalibrate the Bed Mesh**  
-  After updating the configuration, home the Z-axis and verify the new zero point. Ensure the nozzle is at the correct height above the bed to avoid collisions during printing.   
-  Clear all existing bed meshes first (as they are now invalid). Then perform a new bed mesh calibration.
+3. **Recalibrate the printer**  
+   After updating the configuration, verify the new Z travel limits and zero point. Recalibrate [Safe Z](CALIBRATION.md#safe-z-calibration) before lateral travel or bed probing. The old bed meshes are no longer valid: clear them, perform [bed mesh calibration](CALIBRATION.md#bed-mesh-calibration), and verify the [Z offset](CALIBRATION.md#z-offset-calibration) before printing.
 
 ---
 
 ## Community Contributions and Updates
 
-### What is the thumbnail display feature, and how do I use it?
-The thumbnail display feature, contributed by the community, shows print previews on the Feather screen, adding ~1 second to print start time. Download the script and instructions from the provided zip file in the support group. Follow the setup guide to enable it: https://t.me/FF_ForgeX/1906
+### How do I get print previews (thumbnails) on the screen?
+Feather shows previews out of the box, in the tile view of the file list and on the print screen. No extra script is needed. The preview comes from the thumbnail that the slicer embeds in the G-code, so set the thumbnail size in your slicer profile as described in [Slicing → Print preview thumbnails](SLICING.md#print-preview-thumbnails) and slice the model again.
+
+The older community script from the support group is no longer needed.
 
 ### How do I stay updated on new Forge-X releases?
-- Monitor the [Forge-X GitHub releases page](https://github.com/DrA1ex/ff5m/releases) for updates (e.g., Forge-X 1.3.3).
-- Join the Forge-X Telegram support group for announcements and support.
-- Check the [Macro Documentation](https://github.com/DrA1ex/ff5m/blob/main/docs/MACROS.md) and [Feather Drawing Utility Documentation](https://github.com/DrA1ex/ff5m/blob/main/docs/TYPER.md) for new features.
+- Watch the [Forge-X GitHub releases page](https://github.com/DrA1ex/ff5m/releases) for new versions.
+- Join the Forge-X Telegram support group for announcements and help.
+- Check the [Macro Documentation](MACROS.md) and [Feather Drawing Utility Documentation](TYPER.md) for new features.
 
 ### Can I use third-party tools like Obico with Forge-X?
-Obico, a Python-based tool, may work as a standalone application (not a Moonraker plugin) but consumes 5–10MB of memory. Test it with the `MEM` macro to ensure it doesn’t cause resource issues. Consider using Feather or Headless mode to free up resources.
+Obico, a Python-based tool, may work as a standalone application (not as a Moonraker plugin), but it uses 5–10 MB of memory. Test it with the `MEM` macro to ensure it doesn’t cause resource issues. Consider using Feather or Headless mode to free up resources.
 
 ---
 
 ## Additional Configuration and Troubleshooting
 
 ### How do I adjust the camera settings?
-Edit the `camera.conf` file or use the web control panel at `http://printer_IP:8080/control.htm`. Manually transfer web panel adjustments to `E_<parameter>` properties in `camera.conf`, as changes are not saved automatically. Apply settings manually with the `CAMERA_RELOAD` macro.
+Open `http://printer_IP:8080/control.htm` for a continuously updating preview and the supported image controls. Each edit is applied to the running camera automatically. The panel reads ranges and menu entries from the camera, and **Save** atomically writes the visible values to `camera.conf` so they survive a restart. If you edit `camera.conf` manually, run `CAMERA_RELOAD` to apply it without restarting the HTTP stream service. The panel uses the existing camera HTTP server and MJPEG endpoint; it does not start a second server.
+
+For numeric selectors whose camera-reported minimum is greater than zero, the panel adds `0 (special)` because some drivers still accept zero as an undocumented off value (for example, Gain). `Shift` + arrow changes numeric controls by ten steps instead of one. Holding an arrow key applies an intermediate value once per second, then applies the final value shortly after the key is released.
 
 ### I adjusted the camera settings, but they are not applied after a reboot
-Some camera settings are applied only when a print starts. Use the `CAMERA_RELOAD` macro to apply changes manually at any time.
+Make sure `POST_PROCESSING=1` and the desired `E_<parameter>` lines are uncommented in `camera.conf`, or use **Save** in the control panel.
+Saved controls are loaded on service start and applied after the camera's first completed frame. `CAMERA_RELOAD` can be used to reread the file manually.
 
 ### What should I do about the warning after an SSH connection: `wtmp_write: problem writing /dev/null/wtmp: Not a directory`?
 This warning is harmless and indicates an incomplete core system configuration in the firmware. It does not affect functionality and can be ignored.

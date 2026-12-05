@@ -2,7 +2,7 @@
 
 ## Synchronize local changes to the printer
 ##
-## Copyright (C) 2025, Alexander K <https://github.com/drA1ex>
+## Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>
 ##
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
@@ -13,10 +13,14 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No color
 
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 1
+cd "$SCRIPT_DIR" || exit 1
+
 REMOTE_HOST=""
 REMOTE_USER="root"
 REMOTE_DIR="/opt/config/"
-ARCHIVE_NAME="sync_$(date +%Y%m%d_%H%M%S).tar.gz"
+ARCHIVE_NAME="sync_$(date +%Y%m%d_%H%M%S)_$$.tar.gz"
+ARCHIVE_PATH="${TMPDIR:-/tmp}/${ARCHIVE_NAME}"
 
 SKIP_HEAVY=0
 
@@ -44,6 +48,7 @@ PROFILES_VALUES=(
     "
     "
         SKIP_MOON_RESTART=1
+        SKIP_MIGRATE=1
         SKIP_PLUGIN_RELOAD=1
         SKIP_HEAVY=1
     "
@@ -99,7 +104,7 @@ usage() {
     echo -e "    --hard-klipper-restart   Use Hard restart for Klipper."
     echo -e "    --force-restart, -fr     Force restart services."
     echo -e "    --verbose, -v            Enable verbose mode for detailed output."
-    echo -e "    --help, -h               Display this help message."
+    echo -e "    --help                   Display this help message."
     echo -e ""
     echo -e "${RED}Example:${NC} $0 --host 192.168.1.100 --skip-restart --verbose"
 }
@@ -133,10 +138,22 @@ while [ "$#" -gt 0 ]; do
     param=$1; shift
     case $param in
         --host|-h)
+            if [ -z "$1" ] || [[ "$1" == -* ]]; then
+                echo -e "${RED}Missing value for ${param}.${NC}"
+                HELP=1
+                break
+            fi
+
             REMOTE_HOST="$1"; shift
             print_label "!" "Remote host: ${REMOTE_HOST}."
         ;;
         --profile|-p)
+            if [ -z "$1" ] || [[ "$1" == -* ]]; then
+                echo -e "${RED}Missing value for ${param}.${NC}"
+                HELP=1
+                break
+            fi
+
             load_profile "$1"; shift
         ;;
         --skip-restart|-sr)
@@ -164,6 +181,7 @@ while [ "$#" -gt 0 ]; do
             fi
         ;;
         --force-restart|-fr)
+            SKIP_RESTART=0
             FORCE_RESTART=1
         ;;
         --verbose|-v)
@@ -223,7 +241,7 @@ fi
 
 
 cleanup() {
-    rm "./${ARCHIVE_NAME}"
+    rm -f "${ARCHIVE_PATH}"
 }
 
 abort() {
@@ -239,43 +257,56 @@ trap "abort" INT
 declare -a EXCLUDES=(
     "./${ARCHIVE_NAME}"
     ".git"
+    "./.env"
     ".idea"
     ".vscode"
+    "*/__pycache__"
+    ".venv"
     ".DS_Store"
     "./sync*.tar.gz"
     "./sync.sh"
+    "*/__pycache__"
     "./sync_remote.sh"
-    "./.bin/src/**/bin"
-    "./.bin/src/**/CMakeFiles"
-    "./.bin/src/**/Makefile"
-    "./.bin/src/**/CMakeCache.txt"
-    "./.bin/src/**/cmake_install.cmake"
-    "./.bin/src/**/.cmake"
-    "./.bin/src/**/Testing"
-    "./.bin/src/cmake-build-*"
+    "./tests"
+    "./.bin/src"
+    "./.bin/lib"
 )
 
 if [ "$SKIP_HEAVY" -eq 1 ]; then
     EXCLUDES+=(
-        "./.root/docs/"
-        "./.root/config/"
-        "./.root/klippy/"
-        "./.root/moonraker/"
-        "./.zsh/.oh-my-zsh/"
-        "./.bin/"
+        "./.root/docs"
+        "./.root/config"
+        "./.root/klippy"
+        "./.root/moonraker"
+        "./.zsh/.oh-my-zsh"
+        "./.bin"
     )
+fi
+
+# Git-ignored paths are local-only. Ordinary untracked paths remain eligible
+# for the archive so new deployment files can be tested before they are added.
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    while IFS= read -r ignored_path; do
+        [ -z "$ignored_path" ] && continue
+        EXCLUDES+=("./${ignored_path}")
+    done < <(git ls-files --others --ignored --exclude-standard --directory)
 fi
 
 echo
 print_label "Creating archive..."
 
-EXCLUDE_STR=""
+EXCLUDE_ARGS=()
 for e in "${EXCLUDES[@]}"; do
-    EXCLUDE_STR+="--exclude='$e' "
+    EXCLUDE_ARGS+=(--exclude="$e")
     if [ "$VERBOSE" -eq 1 ]; then echo "► Excluding: \"$e\""; fi
 done
 
-eval "tar $EXCLUDE_STR --disable-copyfile -czf \"${ARCHIVE_NAME}\" ."
+TAR_ARGS=("${EXCLUDE_ARGS[@]}")
+if [ "$(uname -s)" = "Darwin" ]; then
+    TAR_ARGS+=(--disable-copyfile)
+fi
+
+tar "${TAR_ARGS[@]}" -czf "${ARCHIVE_PATH}" .
 if [ $? -ne 0 ]; then
     echo -e "\n${RED}Unable to create sync archive.${NC}"
     
@@ -284,7 +315,7 @@ if [ $? -ne 0 ]; then
 fi
 
 print_label "Uploading archive to ${REMOTE_HOST}..."
-scp -O "./${ARCHIVE_NAME}" "${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_DIR}"
+scp -O "${ARCHIVE_PATH}" "${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_DIR}"
 
 if [ $? -ne 0 ]; then
     echo -e "\n${RED}Unable to upload sync archive to the printer at ${REMOTE_HOST}.${NC}"

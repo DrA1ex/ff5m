@@ -1,0 +1,61 @@
+name: Feather Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  feather-tests:
+    name: Feather tests (Python 3.11)
+    if: >-
+      github.event.repository.fork == false &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tests/requirements.txt
+
+      - name: Install test dependencies
+        run: python -m pip install -r tests/requirements.txt
+
+      # The Feather UI framework needs its native engine. The repository ships only the printer's ARM build, so
+      # the host wheel comes from the private feather-ui-designer runtime release, which GITHUB_TOKEN cannot read.
+      # Move the release, wheel and hash together with ENGINE_ABI in .py/klipper/plugins/ui/engine.py.
+      - name: Install the Feather native engine
+        env:
+          GH_TOKEN: ${{ secrets.FEATHER_RUNTIME_TOKEN }}
+          RUNTIME_RELEASE: runtime-v119.0.0
+          ENGINE_WHEEL: feather_engine-119.0.0-cp37-abi3-manylinux_2_28_x86_64.whl
+          ENGINE_SHA256: 11d1aacc5a686cbdf40fe3527166bc7775cd89dbbef0f35d883b6d77e4a481cb
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Set the FEATHER_RUNTIME_TOKEN secret: a token with Contents: read on DrA1ex/feather-ui-designer"
+            exit 1
+          fi
+          gh release download "$RUNTIME_RELEASE" --repo DrA1ex/feather-ui-designer --pattern "$ENGINE_WHEEL" --dir "$RUNNER_TEMP"
+          echo "$ENGINE_SHA256  $RUNNER_TEMP/$ENGINE_WHEEL" | sha256sum -c -
+          python -m pip install --no-deps "$RUNNER_TEMP/$ENGINE_WHEEL"
+          python -c "import feather_engine; print('feather_engine ABI', feather_engine.ABI)"
+
+      - name: Run Feather tests
+        run: python tests/run_host_tests.py --suite feather --verbose

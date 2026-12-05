@@ -2,7 +2,7 @@
 
 ## Mod's parameters change handle
 ##
-## Copyright (C) 2025, Alexander K <https://github.com/drA1ex>
+## Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>
 ##
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
@@ -11,6 +11,8 @@ source /opt/config/mod/.shell/common.sh
 
 key=$1
 value=$2
+apply_only=0
+[ "$3" = "--apply-only" ] && apply_only=1
 
 if [ -z "$key" ]; then
     echo "Usage: $0 <key> <value>"
@@ -50,32 +52,54 @@ case "$key" in
     camera)
         if [ "$value" -eq 1 ]; then
             message "You can change camera parameters here: Configuration -> mod_data -> camera.conf"
-            
-            cam_pid_file="/run/camera.pid"
-            ss -tuln | grep -q ":8080"; STREAM_ACTIVE=$(( $? == 0 ))
-            [ -f "$cam_pid_file" ] && kill -0 "$(cat $cam_pid_file)" 2>/dev/null; MOD_CAM_ACTIVE=$(( $? == 0 ))
-            
-            if [ "$STREAM_ACTIVE" -eq 1 ] && [ "$MOD_CAM_ACTIVE" -eq 0 ]; then
-                command "action:prompt_begin Camera"
-                command 'action:prompt_text The camera is currently in use! Disable it in the Stock Screen settings and try again.'
-                command "action:prompt_end"
-                command "action:prompt_show"
-                
+
+            # Something other than our camera already serves the port: the stock camera.
+            if ss -tuln | grep -q ":8080 " && ! process_running "$CAMERA_PID_F"; then
+                printer_command "action:prompt_begin Camera"
+                printer_command 'action:prompt_text The camera is currently in use! Disable it in the Stock Screen settings and try again.'
+                printer_command "action:prompt_end"
+                printer_command "action:prompt_show"
+
                 exit 1
             fi
-            
-            /etc/init.d/S98camera start
+
+            if ! /etc/init.d/S98camera start; then
+                message "Camera failed to start. Details: /data/logFiles/streamer.log" "!!"
+            fi
         else
             /etc/init.d/S98camera stop
         fi
+        "$CMDS/zstreams.sh" webcams
+    ;;
+
+    screen_stream)
+        "$CMDS/zstreams.sh" apply
+    ;;
+
+    touch_interface)
+        "$CMDS/ztouch.sh" apply
+    ;;
+
+    screen_stream_fps|screen_stream_quality)
+        /etc/init.d/S98screen restart
+    ;;
+
+    timelapse)
+        DISABLE_MOONRAKER=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_moonraker" "0")
+
+        if [ "$DISABLE_MOONRAKER" != "1" ]; then
+            chroot "$MOD" /opt/config/mod/.root/S65moonraker try-restart
+        fi
     ;;
     
+    user_plugins_override_patches)
+        message "Reboot the printer to apply user plugin patch priority."
+    ;;
+
     tune_klipper)
-        if "$SCRIPTS"/commands/ztune_klipper.sh "$value"; then
-            message "Klipper was changed. Printer will reboot now"
-            sleep 5
-            reboot
-        fi
+        [ "$apply_only" -eq 1 ] && exit 0
+        message "Klipper will be restarted to apply tuning."
+        "$SCRIPTS"/restart_klipper.sh --hard
     ;;
 
     klipper_rt)
@@ -114,11 +138,16 @@ case "$key" in
                 --params /opt/config/mod/.cfg/tuning.off.cfg
         fi
 
+        status=$?
+        [ "$status" -eq 0 ] || exit "$status"
+        [ "$apply_only" -eq 1 ] && exit 0
+
         message "Klipper will be restarted to apply changes."
         "$SCRIPTS"/restart_klipper.sh
     ;;
     power_loss_recovery)
-        rm -f /opt/config/mod_data/resurrection.json
+        rm -f /opt/config/mod_data/resurrection.json || exit $?
+        [ "$apply_only" -eq 1 ] && exit 0
 
         screen=$("$CMDS"/zdisplay.sh test)
         if [ "$screen" != "STOCK" ]; then
