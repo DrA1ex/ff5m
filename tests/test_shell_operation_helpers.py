@@ -1,7 +1,9 @@
 """Exercise the actual shell operation helpers, not their source layout."""
 
 from pathlib import Path
+import shlex
 import subprocess
+import tempfile
 import unittest
 
 COMMON = Path(__file__).resolve().parents[1] / ".shell" / "common.sh"
@@ -55,6 +57,58 @@ class ShellOperationHelpersTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.splitlines(), ["2:two words:", "0"])
                 self.assertEqual(result.stderr, "")
+
+    def test_logger_exit_does_not_interrupt_producer(self):
+        for logger_body, expected_status in (
+                ("exit 17", 17), ("read -r line; exit 23", 23), ("exit 0", 0)):
+            with self.subTest(logger=logger_body), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                logger = root / "logged"
+                logger.write_text("#!/bin/sh\n" + logger_body + "\n")
+                logger.chmod(0o755)
+                result = self.run_shell(f"""
+                    BINS={shlex.quote(directory)}
+                    VAR_PATH="$BINS/missing.cfg"
+                    stage() {{
+                        echo begin
+                        printf '%262144s\\n' x
+                        echo end
+                        touch "$BINS/completed"
+                        return 37
+                    }}
+                    stage | logged "$BINS/output.log" --no-print
+                    statuses=("${{PIPESTATUS[@]}}")
+                    printf '%s:%s\\n' "${{statuses[0]}}" "${{statuses[1]}}"
+                """, errexit=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "37:0")
+                self.assertTrue((root / "completed").exists())
+                if expected_status:
+                    self.assertRegex(result.stderr, rf"\b{expected_status}\b")
+                    output = (root / "output.log").read_text()
+                    self.assertRegex(output.splitlines()[0], rf"\b{expected_status}\b")
+                    self.assertTrue(output.endswith("end\n"))
+
+    def test_logger_and_fallback_write_failure_do_not_interrupt_producer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logger = root / "logged"
+            logger.write_text("#!/bin/sh\nexit 17\n")
+            logger.chmod(0o755)
+            result = self.run_shell(f"""
+                BINS={shlex.quote(directory)}
+                VAR_PATH="$BINS/missing.cfg"
+                stage() {{
+                    printf '%262144s\\n' x
+                    touch "$BINS/completed"
+                }}
+                stage | logged "$BINS/missing/output.log" --no-print
+                statuses=("${{PIPESTATUS[@]}}")
+                printf '%s:%s\\n' "${{statuses[0]}}" "${{statuses[1]}}"
+            """, errexit=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "0:0")
+            self.assertTrue((root / "completed").exists())
 
     def test_required_does_not_publish_stage_variables(self):
         result = self.run_shell("""

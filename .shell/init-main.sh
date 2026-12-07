@@ -581,7 +581,7 @@ rotate_logs() {
     mv -f "$path.1" "$path.2" &> /dev/null
     mv -f "$path" "$path.1" &> /dev/null
 
-    echo "// Created" | logged "$path" --no-print
+    printf '// Created\n' > "$path"
 }
 
 init_main() {
@@ -593,14 +593,7 @@ init_main() {
             rotate_logs "/opt/config/mod_data/log/skip.log"
             sync
 
-            # Keep draining the boot output even if the screen logger fails.
-            initialize 2>&1 | {
-                logged "/opt/config/mod_data/log/init.log" --send-to-screen || {
-                    echo "@@ Screen logger failed; continuing boot." >&2
-                    tee -a /opt/config/mod_data/log/init.log
-                }
-                cat
-            }
+            initialize 2>&1 | logged "/opt/config/mod_data/log/init.log" --send-to-screen
             return "${PIPESTATUS[0]}"
         ;;
 

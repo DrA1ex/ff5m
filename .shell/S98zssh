@@ -179,4 +179,4 @@ switch() {
 [ "$SILENT" -eq 1 ] && LOGGED_ARGS=("--no-print")
 
 switch "$@" 2>&1 | logged "/data/logFiles/ssh.log" "${LOGGED_ARGS[@]}"
-exit $?
+exit "${PIPESTATUS[0]}"

@@ -34,7 +34,8 @@ class OptionalBootFailuresTest(unittest.TestCase):
                               ("opt/config/mod/.cfg/init.move.cfg", "[heater_bed]\n")):
             (self.root / path).write_text(content)
         # Rebase absolute device filesystem paths, not paths relative to $MOD.
-        for name in ("init-main.sh", "S99root", "common.sh", "klipper_overlay.sh", "boot/boot_mode.sh", "commands/zdisplay.sh"):
+        for name in ("init-main.sh", "S55boot", "S99root", "common.sh",
+                     "klipper_overlay.sh", "boot/boot_mode.sh", "commands/zdisplay.sh"):
             source = (ROOT / ".shell" / name).read_text()
             source = re.sub(
                 r'(?<!\$MOD")(?<![\w$])(/opt/config|/opt/PROGRAM/software|/opt/lib|/usr/bin/python3|/etc|/data|/root|/tmp)'
@@ -43,7 +44,7 @@ class OptionalBootFailuresTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(source)
             path.chmod(0o755)
-        for name in ("boot/prepare-wired-link.sh", "boot/install-image.sh",
+        for name in ("boot/boot.sh", "boot/prepare-wired-link.sh", "boot/install-image.sh",
                      "commands/zversion.sh", "commands/ztouch.sh", "commands/zstreams.sh",
                      "motd.sh"):
             self.script(self.scripts / name, "exit 0")
@@ -63,7 +64,12 @@ if [ "$3" = display ]; then
     exit "$DISPLAY_STATUS"
 fi
 echo 0''')
-        self.script(self.bins / "logged", '[ "$LOGGER_STATUS" = 0 ] || exit "$LOGGER_STATUS"; cat')
+        self.script(self.bins / "logged", r'''
+record=$(mktemp "$ATTEMPTED/logger-args.XXXXXX") || exit 1
+printf '%s\n' "$@" > "$record"
+[ "$LOGGER_STATUS" = 0 ] || exit "$LOGGER_STATUS"
+cat''')
+        self.script(self.bins / "fstrim", "exit 0")
         self.script(self.bins / "mount", '''
 if [ "$#" = 0 ]; then
     [ "$DATA_MOUNT_STATUS" = 0 ] && echo '/dev/mmcblk0p7 mounted'
@@ -77,6 +83,13 @@ exit 0''')
         self.script(self.bins / "fsck", "exit 0")
         self.script(self.bins / "date", "exit 0")
         self.script(self.bins / "sync", "exit 0")
+        # BSD sed requires an explicit backup suffix for in-place edits.
+        self.script(self.bins / "sed", '''
+if [ "$1" = -i ] && ! /usr/bin/sed --version > /dev/null 2>&1; then
+    shift
+    exec /usr/bin/sed -i '' "$@"
+fi
+exec /usr/bin/sed "$@"''')
         self.script(self.bins / "chroot", '''
 case "$2" in
     git) [ "$GIT_STATUS" = 0 ] || exit "$GIT_STATUS"; echo main ;;
@@ -107,6 +120,28 @@ esac''')
         env.update({key: str(value) for key, value in statuses.items()})
         return subprocess.run(["bash", str(self.scripts / name), "start"], env=env,
                               text=True, capture_output=True, timeout=20)
+
+    def test_boot_screen_logging_until_services_are_running(self):
+        for script, log_path, show_on_screen in (
+                ("init-main.sh", "opt/config/mod_data/log/init.log", True),
+                ("S55boot", "data/logFiles/boot.log", True),
+                ("S99root", "data/logFiles/boot.log", True),
+                ("S99root", "data/logFiles/boot.log", False)):
+            with self.subTest(script=script, show_on_screen=show_on_screen):
+                result = self.run_boot(script)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                calls = []
+                for record in self.attempted.glob("logger-args.*"):
+                    args = record.read_text().splitlines()
+                    if str(self.root / log_path) in args:
+                        calls.append(args)
+                    record.unlink()
+
+                self.assertEqual(len(calls), 1, calls)
+                args = calls[0]
+                self.assertEqual("--send-to-screen" in args, show_on_screen)
+                self.assertNotIn("--screen-queue", args)
+                self.assertEqual("--screen-no-followup" in args, script == "S99root")
 
     def test_normal_boot_continues_after_optional_failures(self):
         (self.config / "mod_data/database/moonraker-sql.db").touch()
@@ -176,8 +211,26 @@ esac''')
     def test_required_config_failure_still_prevents_ready(self):
         result = self.run_boot("init-main.sh", CONFIG_STATUS=7, LOGGER_STATUS=9)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((self.attempted / "config").exists())
+        self.assertTrue((self.attempted / "config").exists(), result.stdout + result.stderr)
         self.assertFalse(self.ready.exists())
+
+    def test_logger_failure_does_not_prevent_late_boot(self):
+        self.ready.touch()
+        failure = self.mod / "BOOT_FLAG_FAILURE"
+        failure.touch()
+        self.script(self.scripts / "boot/boot.sh", r'''
+printf '%262144s\n' x
+touch "$ATTEMPTED/boot"
+echo done''')
+
+        result = self.run_boot("S55boot", LOGGER_STATUS=17)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.attempted / "boot").exists())
+
+        result = self.run_boot("S99root", LOGGER_STATUS=17)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.running.exists())
+        self.assertFalse(failure.exists())
 
     def test_database_bootstrap_failure_does_not_prevent_services(self):
         self.ready.touch()

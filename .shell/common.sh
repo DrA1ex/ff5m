@@ -85,8 +85,38 @@ screen_theme_args() {
 # All shell callers get the same theme lookup and override semantics without
 # repeating screen theme paths at every logging callsite.
 logged() {
-    screen_theme_args
-    "$BINS/logged" "${SCREEN_THEME_ARGS[@]}" "$@"
+    local status=0 arg silent=0 warning
+    screen_theme_args || status=$?
+    if [ "$status" -eq 0 ]; then
+        "$BINS/logged" "${SCREEN_THEME_ARGS[@]}" "$@" || status=$?
+    fi
+
+    if [ "$status" -ne 0 ]; then
+        warning="?? Logger failed ($status); continuing without screen logging."
+        printf '%s\n' "$warning" >&2
+
+        for arg in "$@"; do
+            if [ "$arg" = --no-print ]; then
+                silent=1
+            fi
+        done
+
+        if [ -n "${1:-}" ] && [[ "$1" != -* ]]; then
+            printf '%s\n' "$warning" >> "$1" || true
+            if [ "$silent" -eq 1 ]; then
+                tee -a "$1" >/dev/null || true
+            else
+                tee -a "$1" || true
+            fi
+        elif [ "$silent" -eq 0 ]; then
+            cat || true
+        fi
+    fi
+
+    # Keep the pipe open until its producer finishes, even if logging fails
+    # or the logger returns success without consuming all of its input.
+    cat >/dev/null || true
+    return 0
 }
 
 firmware_download_prompt() {
