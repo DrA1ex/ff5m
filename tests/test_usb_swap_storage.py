@@ -181,7 +181,7 @@ class UsbStorageTest(unittest.TestCase):
         self.init_main = self._patched_script(
             INIT_MAIN, "init-main.sh", {
                 boot_mode_path: str(self.boot_mode),
-                "/opt/config/mod/.shell/common.sh": "/dev/null",
+                "/opt/config/mod/.shell/common.sh": str(ROOT / ".shell/common.sh"),
                 "/opt/config/mod/.shell/klipper_overlay.sh": "/dev/null",
             })
 
@@ -935,11 +935,11 @@ class UsbStorageTest(unittest.TestCase):
             ["bash", "-c", r'''
                 expected_parent_pid=$PPID
                 export FIRMWARE_INSTALL_PARENT_PID="$expected_parent_pid"
+                source "$1"
                 VERSION_PATCH_F="$2/version-patch"
                 BOOT_FAILURE_F="$2/boot-failure"
                 SCRIPTS="$2/scripts"
                 export SPECIAL_BOOT_PID_LOG="$2/special-boot-parent-pid"
-                source "$1"
                 SPECIAL_BOOT_SCRIPT="$2/special-boot-success.sh"
                 logged() { cat; }
                 date() { echo normal-initialize-continued; }
@@ -976,9 +976,9 @@ class UsbStorageTest(unittest.TestCase):
 
         result = subprocess.run(
             ["bash", "-c", r'''
+                source "$1"
                 VERSION_PATCH_F="$2/version-patch"
                 SCRIPTS="$2/scripts"
-                source "$1"
                 SPECIAL_BOOT_SCRIPT="$2/missing-special-boot-handler"
                 date() { echo normal-initialize-continued; }
                 mount_data_partition() { echo normal-mount-continued; }

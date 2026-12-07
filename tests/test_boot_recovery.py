@@ -3061,7 +3061,7 @@ shift
         special.chmod(0o755)
         init_main = self._patched_script(INIT_MAIN, "interrupted-init-main.sh", {
             DEPLOYED_BOOT_MODE_SH: str(self.boot_mode_sh),
-            "/opt/config/mod/.shell/common.sh": "/dev/null",
+            "/opt/config/mod/.shell/common.sh": str(ROOT / ".shell/common.sh"),
             "/opt/config/mod/.shell/klipper_overlay.sh": "/dev/null",
         })
         result = subprocess.run([
