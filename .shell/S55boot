@@ -139,7 +139,7 @@ case "$1" in
             ;;
         esac
 
-        start 2>&1 | logged "/data/logFiles/boot.log" --send-to-screen
+        start 2>&1 | logged "/data/logFiles/boot.log" "${BOOT_SCREEN_LOG_ARGS[@]}"
         # wait_for_internet &
     ;;
 

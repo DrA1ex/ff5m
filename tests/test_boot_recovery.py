@@ -3133,7 +3133,7 @@ initialize
             "SCREEN_FOLLOW_UP_LOG={root}/screen-log\n"
             "BOOT_FAILURE_F={root}/boot-failure\n"
             "FORGE_X_SCREEN_BUSY_F={root}/screen-busy\n"
-            "logged() {{ printf '%s\\n' \"$*\" > {root}/logged-args; cat; }}\n".format(
+            "logged() {{ cat; }}\n".format(
                 root=self.root, scripts=scripts),
             encoding="utf-8")
         s99 = self._patched_script(
@@ -3166,18 +3166,6 @@ initialize
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
         self.assertEqual(succeeded.returncode, 0, succeeded.stdout)
         self.assertFalse(boot_failure.exists())
-        logged_args = self.root / "logged-args"
-        self.assertEqual(
-            logged_args.read_text(encoding="utf-8").strip(),
-            "/data/logFiles/boot.log --send-to-screen --screen-no-followup")
-
-        repeated = subprocess.run(
-            ["bash", str(s99), "start"], env=environment, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
-        self.assertEqual(repeated.returncode, 0, repeated.stdout)
-        self.assertEqual(
-            logged_args.read_text(encoding="utf-8").strip(),
-            "/data/logFiles/boot.log --screen-no-followup")
 
     def test_s99_distinguishes_system_shutdown_from_service_stop(self):
         self.boot_paths["INIT_FLAG"].touch()

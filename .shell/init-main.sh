@@ -593,7 +593,7 @@ init_main() {
             rotate_logs "/opt/config/mod_data/log/skip.log"
             sync
 
-            initialize 2>&1 | logged "/opt/config/mod_data/log/init.log" --send-to-screen
+            initialize 2>&1 | logged "/opt/config/mod_data/log/init.log" "${BOOT_SCREEN_LOG_ARGS[@]}"
             return "${PIPESTATUS[0]}"
         ;;
 

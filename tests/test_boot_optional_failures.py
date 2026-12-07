@@ -121,7 +121,7 @@ esac''')
         return subprocess.run(["bash", str(self.scripts / name), "start"], env=env,
                               text=True, capture_output=True, timeout=20)
 
-    def test_boot_screen_logging_until_services_are_running(self):
+    def test_boot_screen_uses_eight_rows_until_services_are_running(self):
         for script, log_path, show_on_screen in (
                 ("init-main.sh", "opt/config/mod_data/log/init.log", True),
                 ("S55boot", "data/logFiles/boot.log", True),
@@ -140,7 +140,11 @@ esac''')
                 self.assertEqual(len(calls), 1, calls)
                 args = calls[0]
                 self.assertEqual("--send-to-screen" in args, show_on_screen)
-                self.assertNotIn("--screen-queue", args)
+                if show_on_screen:
+                    self.assertIn("--screen-queue", args)
+                    self.assertEqual(args[args.index("--screen-queue") + 1], "8")
+                else:
+                    self.assertNotIn("--screen-queue", args)
                 self.assertEqual("--screen-no-followup" in args, script == "S99root")
 
     def test_normal_boot_continues_after_optional_failures(self):

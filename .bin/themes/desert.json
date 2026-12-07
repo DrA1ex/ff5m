@@ -9,17 +9,17 @@
     "text": "e0ad45",
     "text_highlight": "f7e6b0",
     "accent": "f0c65a",
-    "wire": "d8c28f",
+    "flame_top": "a94d25",
+    "flame_bottom": "e0ad45",
     "shadow": "694719",
     "beam": "f7e6b0",
     "glitch_primary": "8c682b",
     "glitch_secondary": "d84b32",
-    "glitch_cut": "030201",
     "subtitle": "d8c28f",
-    "debug": "806c49",
+    "debug": "877453",
     "info": "d8c28f",
     "warn": "f0c65a",
-    "error": "d84b32",
+    "error": "f05b43",
     "uptime": "e0ad45"
   }
 }

@@ -152,7 +152,7 @@ restart() {
 }
 
 if [ "$first_launch" -eq 1 ]; then
-    logged_args=(--send-to-screen --screen-no-followup)
+    logged_args=("${BOOT_SCREEN_LOG_ARGS[@]}" --screen-no-followup)
 else
     logged_args=(--screen-no-followup)
 fi
