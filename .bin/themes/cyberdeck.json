@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "CYBERDECK",
+  "description": "Rugged cyberdeck: amber accents, gray metal and red faults",
+  "colors": {
+    "background": "080d12",
+    "text": "c9d2cb",
+    "text_highlight": "f2edd8",
+    "accent": "eeb038",
+    "flame_top": "ed5948",
+    "flame_bottom": "eeb038",
+    "shadow": "3c5055",
+    "beam": "ffc057",
+    "glitch_primary": "eeb038",
+    "glitch_secondary": "ed5948",
+    "subtitle": "c9d2cb",
+    "debug": "77847f",
+    "info": "c9d2cb",
+    "warn": "f0bd55",
+    "error": "ed5948",
+    "uptime": "eeb038"
+  }
+}

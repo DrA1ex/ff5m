@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "CYBERDECK",
+  "description": "Rugged terminal, amber and phosphor mint",
+  "colors": {
+    "background": "080d12",
+    "panel": "111920",
+    "primary": "d9a441",
+    "primary_dark": "6f5423",
+    "secondary": "62c7b5",
+    "secondary_dark": "1a4e49",
+    "warning": "f0bd55",
+    "danger": "df5b52",
+    "danger_background": "291213",
+    "text": "c9d2cb",
+    "bright": "f2edd8",
+    "dim": "77847f",
+    "border": "3c5055",
+    "muted": "283238",
+    "success": "69c98d",
+    "pressed_background": "243038",
+    "overlay": "030609"
+  },
+  "roles": {
+    "button_background": "151e25",
+    "button_border": "primary",
+    "button_text": "bright",
+    "button_selected_background": "173532",
+    "button_selected_border": "secondary",
+    "button_selected_text": "bright",
+    "header_background": "0c151a",
+    "header_text": "primary",
+    "header_border": "border",
+    "temperature_nozzle": "danger",
+    "temperature_bed": "warning",
+    "temperature_fan": "secondary"
+  }
+}

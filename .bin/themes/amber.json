@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "AMBER",
+  "description": "Green phosphor with warm orange and amber instrumentation",
+  "colors": {
+    "background": "030802",
+    "text": "55c52a",
+    "text_highlight": "a6f05a",
+    "accent": "ff9824",
+    "flame_top": "ff790e",
+    "flame_bottom": "ffc93b",
+    "shadow": "2d511a",
+    "beam": "ffe8a3",
+    "glitch_primary": "80ed39",
+    "glitch_secondary": "ffc34d",
+    "subtitle": "a5e66a",
+    "debug": "70975a",
+    "info": "b9e7a5",
+    "warn": "f2c14e",
+    "error": "e66b3d",
+    "uptime": "ff9824"
+  }
+}

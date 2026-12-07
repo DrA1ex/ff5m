@@ -2,7 +2,7 @@
 
 ## Apply SQL migrations to Moonraker's database with detailed output
 ##
-## Copyright (C) 2025, Alexander K <https://github.com/drA1ex>
+## Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>
 ##
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
@@ -11,6 +11,11 @@ MIGRATION_DIR="/opt/config/mod/sql"
 DATABASE_PATH="/opt/config/mod_data/database/moonraker-sql.db"
 LAST_MIGRATION_FILE="/opt/config/mod/sql/version"
 
+
+database_ready() {
+    [ -f "$DATABASE_PATH" ] && sqlite3 "$DATABASE_PATH" \
+        "SELECT 1 FROM namespace_store LIMIT 1;" >/dev/null 2>&1
+}
 
 get_last_migration() {
     if [ -f "$LAST_MIGRATION_FILE" ]; then
@@ -21,6 +26,11 @@ get_last_migration() {
 }
 
 apply_migrations() {
+    if ! database_ready; then
+        echo "Error: Moonraker database is not ready. Skipping migrations."
+        return 0
+    fi
+
     echo "Fetching last migration version..."
     last_migration=$(get_last_migration)
     migrations=($(ls $MIGRATION_DIR/*.sql | sort))
@@ -37,7 +47,8 @@ apply_migrations() {
         if [[ "$migration_number" > "$last_migration" ]]; then
             echo "Applying migration: $migration_file"
             
-            if sqlite3 "$DATABASE_PATH" < "$migration"; then
+            # Stop before COMMIT on errors; closing the connection rolls back.
+            if sqlite3 -bail "$DATABASE_PATH" < "$migration"; then
                 echo "$migration_number" > "$LAST_MIGRATION_FILE"
                 sync
                 migration_applied=1
@@ -55,5 +66,10 @@ apply_migrations() {
         echo "All migrations have been processed"
     fi
 }
+
+if [ "${1-}" = "--check" ]; then
+    database_ready
+    exit $?
+fi
 
 apply_migrations

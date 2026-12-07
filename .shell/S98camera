@@ -2,162 +2,155 @@
 
 ## Service for forge-x camera
 ##
-## Copyright (C) 2025, Alexander K <https://github.com/drA1ex>
+## Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>
 ## Copyright (C) 2025, Sergei Rozhkov <https://github.com/ghzserg>
 ##
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 
-if [ -f /tmp/SKIP_MOD ] || [ -f /tmp/SKIP_MOD_SOFT ] || [ -f /tmp/SKIP_MOD_HARD ]; then
-    echo "Custom camera disabled due to SKIP_MOD mode"
-    exit 0
-fi
+source /opt/config/mod/.shell/boot/boot_mode.sh || exit 0
+BOOT_MODE=$(forge_x_boot_mode)
+
+case "$BOOT_MODE" in
+    mod)
+    ;;
+
+    *)
+        echo "Custom camera disabled in $BOOT_MODE mode"
+        exit 0
+    ;;
+esac
 
 source /opt/config/mod/.shell/common.sh
+
 CFG_PATH="/opt/config/mod_data/camera.conf"
-
-# Create default configuration if needed
-if [ ! -f "$CFG_PATH" ]; then
-    cp "/opt/config/mod/.cfg/default/camera.conf" "$CFG_PATH"
-fi
-
-
-VIDEO="video0"
-
-PID_FILE=/run/camera.pid
-source "/opt/config/mod_data/camera.conf"
-
-_VIDEO_P="/dev/${VIDEO}"
-
-_REDUCE_MEM_PARAMS=""
-if [ -z "$REDUCE_MEMORY" ] || [ "$REDUCE_MEMORY" == "1" ]; then
-    _REDUCE_MEM_PARAMS="-fs $(( WIDTH * HEIGHT * 2 ))"
-fi
-
-if [ "$VIDEO" = "auto" ]; then
-    _VIDEO_P="/dev/video0"
-    
-    for device in /dev/video*; do
-        v4l2-ctl -d $device -V &> /dev/null
-        
-        if [ "$?" -eq 0 ]; then
-            _VIDEO_P=$device
-            break;
-        fi
-    done
-fi
+PID_FILE="$CAMERA_PID_F"
 
 [[ " $* " =~ " --silent " ]] && SILENT=1 || SILENT=0
+
+
+# Reads camera.conf (creating it from the default on first use).
+# Defaults are set before `source` so a config that omits a parameter still gets a sane value.
+load_config() {
+    [ -f "$CFG_PATH" ] || cp "/opt/config/mod/.cfg/default/camera.conf" "$CFG_PATH"
+
+    WIDTH=640
+    HEIGHT=480
+    FPS=15
+    VIDEO="auto"
+    BUFFERS=1
+    REDUCE_MEMORY=0
+
+    source "$CFG_PATH"
+}
+
+camera_enabled() { [ "$($CFG_SCRIPT "$VAR_PATH" --get "camera" "0")" -eq 1 ]; }
 
 start() {
     echo "Starting camera..."
 
-    enabled=$($CFG_SCRIPT "$VAR_PATH" --get "camera" "0")
-    if [ "$enabled" -eq 1 ]; then
-        v4l2-ctl -d "${_VIDEO_P}" --set-fmt-video=width="${WIDTH}",height="${HEIGHT}"
-        start-stop-daemon -Sbm -p $PID_FILE --exec /opt/bin/mjpg_streamer -- -o "/opt/lib/mjpg-streamer/output_http.so -w /opt/mjpg-streamer/www -p 8080" -i  "/opt/lib/mjpg-streamer/input_uvc.so -d ${_VIDEO_P} -r ${WIDTH}x${HEIGHT} -f $FPS -b 1 ${_REDUCE_MEM_PARAMS}"
-        
-        touch "$CAMERA_F"
-        echo "OK"
-
-        apply_effects
-    else
-        [ "$SILENT" -eq 0 ] && echo "Camera disabled in configuration"
+    if ! camera_enabled; then
+        if [ "$SILENT" -eq 0 ]; then echo "Camera disabled in configuration"; fi
+        return 0
     fi
+
+    if process_running "$PID_FILE"; then
+        echo "Already running"
+        return 0
+    fi
+
+    load_config
+
+    # "auto" lets the streamer detect the device; otherwise the user's videoN is used.
+    local device="/dev/$VIDEO"; [ "$VIDEO" = "auto" ] && device="auto"
+
+    local args=(
+        --device "$device"
+        --controls-file "$CFG_PATH"
+        --resolution "${WIDTH}x${HEIGHT}"
+        --fps "$FPS"
+        --buffers "$BUFFERS"
+        --listen 0.0.0.0
+        --port 8080
+        --clients 5
+        --log-file /data/logFiles/streamer.log
+    )
+
+    # Some cameras allocate a full-HD sized buffer even at 640x480; --frame-cap limits it.
+    # Only an explicit 1 turns it on.
+    [ "$REDUCE_MEMORY" = "1" ] && args+=(--frame-cap)
+
+    start-stop-daemon -Sbm -p "$PID_FILE" --exec "$BINS/forge_x_streamer" -- "${args[@]}"
+    local status=$?
+
+    if [ "$status" -ne 0 ]; then
+        echo "FAIL"
+        return "$status"
+    fi
+
+    echo "OK"
 }
 
 stop() {
     echo "Stopping camera..."
-    start-stop-daemon -K -p $PID_FILE > /dev/null 2>&1
-    rm -f "$CAMERA_F"
+    start-stop-daemon -K -p "$PID_FILE" > /dev/null 2>&1
+
+    # A streamer that ignores the request must not be forgotten: a new one could not take over its port.
+    if ! wait_process_exit "$PID_FILE"; then
+        echo "Camera did not stop in time, killing it" >&2
+        start-stop-daemon -K -s KILL -p "$PID_FILE" > /dev/null 2>&1
+
+        if ! wait_process_exit "$PID_FILE" 1; then
+            echo "FAIL"
+            return 1
+        fi
+    fi
+
+    rm -f "$PID_FILE"
     echo "OK"
 }
 
 restart() {
-    if [ -f $PID_FILE ] && kill -0 "$(cat $PID_FILE)" 2> /dev/null; then
-        stop
-        sleep 2
-    fi
+    if process_running "$PID_FILE"; then stop || return $?; fi
 
     start
 }
 
+# Rereads the image controls of a running camera. Resolution, fps, device and buffers need `restart`.
 reload() {
-    local enabled=$($CFG_SCRIPT "$VAR_PATH" --get "camera" "0")
-
-    if [ "$enabled" -eq "0" ]; then
+    if ! camera_enabled; then
         if [ "$SILENT" -eq 0 ]; then
             echo "Camera disabled in configuration."
             echo "To enable the camera, run: SET_MOD PARAM='camera' VALUE=1"
             echo "A detailed guide can be found here: https://github.com/DrA1ex/ff5m/blob/main/docs/CAMERA.md"
         fi
 
-        exit 1
-    fi
-
-    if ! [ -f $PID_FILE ] || ! kill -0 "$(cat $PID_FILE)" 2>/dev/null; then
-        restart
-        exit 0
-    fi
-
-    if apply_effects; then
-        [ "$SILENT" -eq 0 ] && echo "Effects applied"
-    fi
-}
-
-set_effect() {
-    local control="$1"
-    local var_name="$2"
-    local var="$(eval echo '$'"$var_name")"
-
-    if [ -n "$var" ]; then
-        v4l2-ctl -d "${_VIDEO_P}" --set-ctrl "$control=$var" &> /dev/null
-
-        if [ $? -ne 0 ]; then
-            echo "Camera effect '$control' not supported"
-        fi
-    fi
-}
-
-apply_effects() {
-    local effects_on="$($CFG_SCRIPT "$CFG_PATH" --get "POST_PROCESSING" "1")"
-    if [ "$effects_on" -eq 0 ]; then
         return 1
     fi
 
-    set_effect brightness                   E_BRIGHTNESS
-    set_effect contrast                     E_CONTRAST
-    set_effect gain                         E_GAIN
-    set_effect gamma                        E_GAMMA
-    set_effect hue                          E_HUE
-    set_effect saturation                   E_SATURATION
-    set_effect sharpness                    E_SHARPNESS
-    set_effect power_line_frequency         E_POWER_LINE_FREQUENCY
-    set_effect white_balance_temperature    E_WHITE_BALANCE_TEMPERATURE
-    set_effect backlight_compensation       E_BACKLIGHT_COMPENSATION
-    set_effect exposure_auto                E_EXPOSURE_AUTO
-    set_effect exposure_absolute            E_EXPOSURE_ABSOLUTE
+    # Nothing to signal: start it with the current configuration instead.
+    if ! process_running "$PID_FILE"; then
+        restart
+        return $?
+    fi
 
-    return 0
+    if ! kill -HUP "$(cat "$PID_FILE")"; then
+        echo "Failed to request camera effects reload" >&2
+        return 1
+    fi
+
+    if [ "$SILENT" -eq 0 ]; then echo "Effects applied"; fi
 }
 
 
 case "$1" in
-    start)
-        start
-    ;;
-    stop)
-        stop
-    ;;
-    restart)
-        restart
-    ;;
-    reload)
-        reload "$2"
-    ;;
+    start) start ;;
+    stop) stop ;;
+    restart) restart ;;
+    reload) reload ;;
+
     *)
         echo "Usage: $0 {start|stop|restart|reload}"
         exit 1
+    ;;
 esac
-
-exit $?

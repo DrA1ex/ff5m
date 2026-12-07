@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "INDUSTRIAL",
+  "description": "Charcoal industrial console with steel and hot amber accents",
+  "colors": {
+    "background": "0a0b0a",
+    "text": "7f8e98",
+    "text_highlight": "d6e5ec",
+    "accent": "ffaa20",
+    "flame_top": "c6491b",
+    "flame_bottom": "ffb835",
+    "shadow": "37434b",
+    "beam": "ffe091",
+    "glitch_primary": "ffb426",
+    "glitch_secondary": "da5125",
+    "subtitle": "e5c27b",
+    "debug": "8a8378",
+    "info": "e6dfcf",
+    "warn": "f0c36a",
+    "error": "d65c46",
+    "uptime": "93a27a"
+  }
+}

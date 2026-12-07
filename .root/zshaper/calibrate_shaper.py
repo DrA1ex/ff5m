@@ -2,7 +2,7 @@
 #
 # Shaper plot generation script
 #
-# Copyright (C) 2025, Alexander K <https://github.com/drA1ex>
+# Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>
 #
 # Based on Klipper's shaper calculation script
 #
@@ -14,10 +14,15 @@
 import json
 import optparse
 import os
+import sys
 import matplotlib
 import numpy as np
 
 from textwrap import wrap
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, ".py", "klipper", "plugins"))
+from shaper_storage import ResultHistory, display_max_freq
 
 MAX_TITLE_LENGTH = 65
 
@@ -31,11 +36,12 @@ def plot_freq_response(data):
     max_freq = data.max_freq
 
     freqs = calibration_data.freq_bins
-    psd = calibration_data.psd_sum[freqs <= max_freq]
-    px = calibration_data.psd_x[freqs <= max_freq]
-    py = calibration_data.psd_y[freqs <= max_freq]
-    pz = calibration_data.psd_z[freqs <= max_freq]
-    freqs = freqs[freqs <= max_freq]
+    visible = freqs <= max_freq
+    psd = calibration_data.psd_sum[visible]
+    px = calibration_data.psd_x[visible]
+    py = calibration_data.psd_y[visible]
+    pz = calibration_data.psd_z[visible]
+    freqs = freqs[visible]
 
     fontP = matplotlib.font_manager.FontProperties()
     fontP.set_size('x-small')
@@ -69,9 +75,9 @@ def plot_freq_response(data):
         linestyle = 'dotted'
         if shaper.name == data.best_shaper:
             linestyle = 'dashdot'
-            best_shaper_vals = shaper.vals
-        ax2.plot(freqs, shaper.vals, label=label, linestyle=linestyle)
-    ax.plot(freqs, psd * best_shaper_vals,
+            best_shaper_vals = shaper.vals[visible]
+        ax2.plot(freqs, shaper.vals[visible], label=label, linestyle=linestyle)
+    ax.plot(freqs, psd * best_shaper_vals ** 2,
             label='After\nshaper', color='cyan')
     # A hack to add a human-readable shaper recommendation to legend
     ax2.plot([], [], ' ',
@@ -101,11 +107,10 @@ def setup_matplotlib():
 
 def load_shapers(filename):
     with open(filename, "r") as f:
-        data = json.load(f)
+        return plot_data(json.load(f))
 
-    axis = lambda: None
-    axis.name = data["axis"]
 
+def plot_data(data):
     calibration_data = lambda: None
     calibration_data.freq_bins = np.array(data["calibration_data"]["freq_bins"])
     calibration_data.psd_sum = np.array(data["calibration_data"]["psd_sum"])
@@ -139,9 +144,22 @@ def load_shapers(filename):
     result.best_shaper = best_shaper
     result.scv = scv
     result.axis = axis
-    result.max_freq = 200
+    result.max_freq = display_max_freq(data["calibration_data"])
 
     return result
+
+
+def history_graphs(directory, result_id, axes, output):
+    results, saved_at = ResultHistory(directory).load(result_id)
+    if axes not in ("x", "y", "xy") or any(axis not in results for axis in axes):
+        raise ValueError("Requested axes are not present in this shaper result")
+    for axis in axes:
+        result = results[axis]
+        data = dict(axis=axis, scv=result["scv"], calibration_data=result, best_shaper=result["recommended"],
+                    all_shapers=[dict(fit, vals=fit["response"]) for fit in result["shapers"]
+                                 if not fit.get("reference_only", False)])
+        metadata = {"Description": "Forge-X shaper result %s; saved_at=%.6f; axis=%s" % (result_id, saved_at, axis)}
+        yield os.path.join(output, axis + ".png"), plot_data(data), metadata
 
 
 def main():
@@ -151,19 +169,25 @@ def main():
                     help="filename of output graph")
     opts.add_option("-d", "--data", type="string", dest="data",
                     help="filename of json file with precalculated shaper data")
+    opts.add_option("--history", action="store_true", help="export binary history: DIRECTORY RESULT_ID AXES OUTPUT_DIR")
     options, args = opts.parse_args()
 
-    data_filename = options.data
-    if not os.path.isfile(data_filename):
-        opts.error(f"File {data_filename} doesn't exists!")
-
-    result = load_shapers(data_filename)
-
+    if options.history:
+        if len(args) != 4:
+            opts.error("--history requires DIRECTORY RESULT_ID AXES OUTPUT_DIR")
+        graphs = history_graphs(*args)
+    else:
+        if not options.data or not os.path.isfile(options.data):
+            opts.error("Input JSON file does not exist")
+        graphs = [(options.output, load_shapers(options.data), {})]
     setup_matplotlib()
-    fig = plot_freq_response(result)
-
-    fig.set_size_inches(8, 6)
-    fig.savefig(options.output)
+    for output, result, metadata in graphs:
+        fig = plot_freq_response(result)
+        try:
+            fig.set_size_inches(8, 6)
+            fig.savefig(output, metadata=metadata)
+        finally:
+            matplotlib.pyplot.close(fig)
 
 
 if __name__ == '__main__':

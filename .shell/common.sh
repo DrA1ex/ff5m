@@ -2,7 +2,7 @@
 
 ## Mod's common variables and functions
 ##
-## Copyright (C) 2025, Alexander K <https://github.com/drA1ex>
+## Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>
 ##
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
@@ -14,35 +14,158 @@ CMDS=$SCRIPTS/commands
 BINS=/opt/config/mod/.bin/exec
 MOD_DATA=/opt/config/mod_data
 
-INIT_FLAG="/tmp/init_finished_f"
 NOT_FIRST_LAUNCH_F="/tmp/not_first_launch_f"
 CUSTOM_BOOT_F="/tmp/custom_boot_f"
 WIFI_CONNECTED_F="/tmp/wifi_connected_f"
-ETHERNET_CONNECTED_F="/tmp/ethernet_connected_f"
-CAMERA_F="/tmp/camera_f"
+CAMERA_PID_F="/run/camera.pid"
 NET_IP_F="/tmp/net_ip"
 
-BOOT_FAILURE_F="/opt/config/mod/BOOT_FLAG_FAILURE"
-BOOT_SKIP_F="/opt/config/mod/BOOT_FLAG_SKIP"
-
 SCREEN_FOLLOW_UP_LOG="/tmp/logged_message_queue"
+FORGE_X_SCREEN_BUSY_F="/tmp/forge_x_screen_busy"
+BOOT_SCREEN_LOG_ARGS=(--send-to-screen --screen-queue 8)
 
 CFG_SCRIPT="$CMDS/zconf.sh"
 VAR_PATH="$MOD_DATA/variables.cfg"
 
 FLASHED_VERSION_F="$MOD"/version.txt
 VERSION_F=/opt/config/mod/version.txt
+FIRMWARE_VERSION_F=/root/version
+VERSION_PATCH_F=/tmp/version_patch
 
-LOAD_IMG_XZ="/opt/config/mod/load.img.xz"
-[ -f /opt/config/mod_data/load.img.xz ] && LOAD_IMG_XZ="/opt/config/mod_data/load.img.xz"
+SCREEN_THEME_BUILTIN_DIR="/opt/config/mod/.bin/themes"
+SCREEN_THEME_USER_DIR="/opt/config/mod_data/themes/splash"
+SPLASH_CONTROL_FIFO="/tmp/forge_x_splash_control"
 
-SPLASH_IMG_XZ="/opt/config/mod/splash.img.xz"
-[ -f /opt/config/mod_data/splash.img.xz ] && SPLASH_IMG_XZ="/opt/config/mod_data/splash.img.xz"
 
 PATH="$BINS:$PATH"
 
+# Call required directly, never in an if/!/|| condition: Bash disables
+# errexit in those contexts, including inside the called functions.
+# Required stages run in an isolated shell and must not publish shell variables.
+required() {
+    local status
+
+    (
+        set -Ee
+        trap 'printf "@@ Command failed (%s): %s\n" "$?" "$BASH_COMMAND" >&2' ERR
+        "$@"
+    )
+    status=$?
+
+    if [ "$status" -ne 0 ]; then
+        printf "@@ Required operation failed (%s): %s\n" "$status" "$*" >&2
+        exit 1
+    fi
+}
+
+optional() {
+    "$@" || printf "?? Optional operation failed (%s): %s\n" "$?" "$*" >&2
+    return 0
+}
+
+screen_theme_name() {
+    if [ -f "$VAR_PATH" ]; then
+        "$CFG_SCRIPT" "$VAR_PATH" --get "feather_theme" "DEFAULT"
+    else
+        echo "DEFAULT"
+    fi
+}
+
+screen_theme_args() {
+    local theme
+    theme="$(screen_theme_name)"
+    [ -n "$theme" ] || theme="DEFAULT"
+
+    SCREEN_THEME_ARGS=(
+        --themes-path "$SCREEN_THEME_BUILTIN_DIR"
+        --themes-path "$SCREEN_THEME_USER_DIR"
+        --theme "$theme"
+    )
+}
+
+# All shell callers get the same theme lookup and override semantics without
+# repeating screen theme paths at every logging callsite.
+logged() {
+    local status=0 arg silent=0 warning
+    screen_theme_args || status=$?
+    if [ "$status" -eq 0 ]; then
+        "$BINS/logged" "${SCREEN_THEME_ARGS[@]}" "$@" || status=$?
+    fi
+
+    if [ "$status" -ne 0 ]; then
+        warning="?? Logger failed ($status); continuing without screen logging."
+        printf '%s\n' "$warning" >&2
+
+        for arg in "$@"; do
+            if [ "$arg" = --no-print ]; then
+                silent=1
+            fi
+        done
+
+        if [ -n "${1:-}" ] && [[ "$1" != -* ]]; then
+            printf '%s\n' "$warning" >> "$1" || true
+            if [ "$silent" -eq 1 ]; then
+                tee -a "$1" >/dev/null || true
+            else
+                tee -a "$1" || true
+            fi
+        elif [ "$silent" -eq 0 ]; then
+            cat || true
+        fi
+    fi
+
+    # Keep the pipe open until its producer finishes, even if logging fails
+    # or the logger returns success without consuming all of its input.
+    cat >/dev/null || true
+    return 0
+}
+
+firmware_download_prompt() {
+    local percent=$1 message=$2
+    local filled=$((percent / 5)) bar empty
+    printf -v bar '%*s' "$filled" ''; bar=${bar// /#}
+    printf -v empty '%*s' "$((20 - filled))" ''; empty=${empty// /-}
+    echo "// action:prompt_begin Downloading firmware"
+    echo "// action:prompt_text $message"
+    echo "// action:prompt_text [$bar$empty] $percent%"
+    echo "// action:prompt_show"
+}
+
+# One-shot shell screen rendering can run while another process (notably logged)
+# is mapped to a specific framebuffer page. Keep Typer double-buffered to avoid
+# visible intermediate drawing, but publish by copying to the currently visible
+# page only. A short-lived Typer must never leave FBIOPAN_DISPLAY on another page.
+screen_typer() {
+    "$BINS/typer" -db --framebuffer-copy-only "$@"
+}
+
 unset LD_PRELOAD
 unset LD_LIBRARY_PATH
+
+# Whether the process named in a pid file is alive.
+process_running() {
+    local pid_file=$1
+
+    if [ ! -f "$pid_file" ]; then
+        return 1
+    fi
+
+    kill -0 "$(cat "$pid_file")" 2> /dev/null
+}
+
+# Waits until the process named in a pid file is gone; fails when it is still alive after $2 seconds (default 5).
+wait_process_exit() {
+    local pid_file=$1 attempts=$(( ${2:-5} * 10 ))
+
+    while process_running "$pid_file"; do
+        if [ "$attempts" -le 0 ]; then
+            return 1
+        fi
+
+        attempts=$((attempts - 1))
+        sleep 0.1
+    done
+}
 
 mount_data_partition() {
     # mount data - this would otherwise be mounted later by Flashforge's firmware
@@ -65,11 +188,11 @@ mount_data_partition() {
 }
 
 init_chroot() {
-    mount -t proc /proc "$MOD"/proc
-    mount --rbind /sys "$MOD"/sys
-    mount --rbind /dev "$MOD"/dev
-    mount --bind /run "$MOD"/run
-    mount --bind /tmp "$MOD"/tmp
+    mount -t proc /proc "$MOD"/proc || { echo "@@ Cannot mount /proc in chroot."; return 1; }
+    mount --rbind /sys "$MOD"/sys || { echo "@@ Cannot mount /sys in chroot."; return 1; }
+    mount --rbind /dev "$MOD"/dev || { echo "@@ Cannot mount /dev in chroot."; return 1; }
+    mount --bind /run "$MOD"/run || { echo "@@ Cannot mount /run in chroot."; return 1; }
+    mount --bind /tmp "$MOD"/tmp || { echo "@@ Cannot mount /tmp in chroot."; return 1; }
 }
 
 dispose_chroot() {
@@ -87,239 +210,8 @@ message() {
     echo "RESPOND PREFIX='$prefix' MSG='$text'" > /tmp/printer
 }
 
-command() {
+printer_command() {
     local value="$1"
     
     echo "RESPOND TYPE=command MSG='$value'" > /tmp/printer
-}
-
-save_array_to_file() {
-    local array_name=$1
-    local file_name=$2
-    
-    # Use name reference to access the array
-    declare -n arr_ref="$array_name"
-    {
-        for value in "${arr_ref[@]}"; do
-            echo "$value"
-        done
-    } > "$file_name"
-}
-
-load_array_from_file() {
-    local array_name=$1
-    local file_name=$2
-    
-    # Use name reference to create the array
-    declare -n arr_ref="$array_name"
-    
-    if [ -f "$file_name" ]; then
-        arr_ref=()
-        while IFS= read -r line; do
-            arr_ref+=("$line")
-        done < "$file_name"
-    fi
-}
-
-logged_() {
-    local default_log_level="     "
-    
-    local print=true
-    local print_level=0
-    local print_formatted=false
-    local send_to_screen=false
-    local screen_followup=true
-    local screen_level=1
-    local screen_queue_max=5
-    local benchmark=false
-    local log=true
-    local log_file=""
-    local log_level=0
-    local log_format="%date% | %level% | %pid% | %script%:%line% | %message%"
-    
-    while [[ $# -gt 0 ]]; do
-        local param="$1"; shift
-        case "$param" in
-            --no-print)
-                print=false
-            ;;
-            --print-formatted)
-                print_formatted=true
-            ;;
-            --print-level)
-                print_level="$1"; shift
-            ;;
-            --no-log)
-                log=false
-            ;;
-            --log-level)
-                log_level="$1"; shift
-            ;;
-            --log-format)
-                log_format="$1"; shift
-            ;;
-            --send-to-screen)
-                send_to_screen=true
-            ;;
-            --screen-level)
-                screen_level="$1"; shift;
-            ;;
-            --screen-no-followup)
-                screen_followup=false
-            ;;
-            --screen-queue)
-                screen_queue_max="$1"; shift;
-            ;;
-            --benchmark)
-                benchmark=true
-            ;;
-            --help)
-                logged_help
-                return 1
-            ;;
-            *)
-                if [[ -z "$log_file" ]]; then
-                    log_file="$param"
-                else
-                    echo "Unknown option: $param" >&2
-                    return 1
-                fi
-            ;;
-        esac
-    done
-    
-    if $log && [ -z "$log_file" ]; then
-        log=false
-    fi
-    
-    if ! $log && ! $print && ! $send_to_screen; then
-        echo "Error: Printing and logging disabled." >&2
-        return 1
-    fi
-    
-    
-    if $send_to_screen && $screen_followup; then
-        load_array_from_file messages_queue $SCREEN_FOLLOW_UP_LOG
-        messages_queue=("${messages_queue[@]:0:$screen_queue_max}")
-    else
-        messages_queue=()
-    fi
-    
-    add_to_queue() {
-        local new_item="$1"
-        if [ "${#messages_queue[@]}" -ge "$screen_queue_max" ]; then
-            messages_queue=("${messages_queue[@]:1}")
-        fi
-        
-        messages_queue+=("$new_item")
-    }
-    
-    
-    if $benchmark; then
-        last_time=$(awk '{print $1}' < /proc/uptime)
-    fi
-
-    local pid=$$
-    local script_name=$(basename "$0")
-
-    trap "kill -INT $pid" INT
-    
-    while IFS= read -r line; do
-        local date_str="$(date '+%Y-%m-%d %H:%M:%S')"
-        local line_number=${BASH_LINENO[0]:-"n/a"}
-        local func_name=${FUNCNAME[1]:-global}
-        local line_log_level="$default_log_level"
-        
-        local line_bench=""
-        if $benchmark; then
-            local now=$(awk '{print $1}' < /proc/uptime)
-            local diff=$(awk 'BEGIN{ print ('$now' - '$last_time') * 1000 }')
-            local line_bench="$diff ms >> "
-            last_time=$now
-        fi
-        
-        local level=0
-        if [[ $line = "@@"* ]]; then
-            line_log_level="ERROR"; line="${line:2}"; level=3
-            elif [[ $line = "??"* ]]; then
-            line_log_level="WARN "; line="${line:2}"; level=2
-            elif [[ $line = "//"* ]]; then
-            line_log_level="INFO "; line="${line:2}"; level=1
-        fi
-        
-        line="${line#"${line%%[![:space:]]*}"}"
-        
-        if $log || $print_formatted; then
-            local log_entry="$log_format"
-            log_entry="${log_entry//'%date%'/$date_str}"
-            log_entry="${log_entry//'%level%'/$line_log_level}"
-            log_entry="${log_entry//'%pid%'/$pid}"
-            log_entry="${log_entry//'%func%'/$func_name}"
-            log_entry="${log_entry//'%line%'/$line_number}"
-            log_entry="${log_entry//'%script%'/$script_name}"
-            log_entry="${log_entry//'%message%'/$line}"
-        fi
-        
-        if $print && [ "$level" -ge "$print_level" ]; then
-            if $print_formatted; then
-                printf "%s\n" "$log_entry"
-            else
-                printf "%s\n" "${line_bench}${line}"
-            fi
-        fi
-        
-        if $send_to_screen && [ -n "$line" ] && [ "$level" -ge "$screen_level" ]; then
-            add_to_queue "$level;;$line"
-            $SCRIPTS/screen.sh boot_message "${messages_queue[@]}"
-        fi
-        
-        if $log && [ "$level" -ge "$log_level" ]; then
-            printf "%s\n" "${line_bench}${log_entry}" >> "$log_file"
-        fi
-    done
-
-    trap SIGINT
-    
-    if $send_to_screen && $screen_followup; then
-        save_array_to_file messages_queue $SCREEN_FOLLOW_UP_LOG
-    fi
-}
-
-logged_help() {
-    echo "Usage: <script-name> <script-args> | logged [OPTIONS] [LOG_FILE]"
-    echo
-    echo "This script configures logging, printing, and screen output settings."
-    echo
-    echo "OPTIONS:"
-    echo "  --no-print                 Disable printing to the console."
-    echo "  --print-formatted          Enable formatted output for prints."
-    echo "  --print-level LEVEL        Set print verbosity level (integer). Default: 0."
-    echo "  --no-log                   Disable logging to a file."
-    echo "  --log-level LEVEL          Set logging verbosity level (integer). Default: 0."
-    echo "  --log-format FORMAT        Specify log message format."
-    echo "                             Default: \"%date% | %level% | %pid% | %script%:%line% | %message%\"."
-    echo "                             Supported fields: %date%, %level%, %pid%, %func%,"
-    echo "                             %line%, %script%, %message%"
-    echo "  --send-to-screen           Send messages to the screen, not just log/print."
-    echo "  --screen-queue COUNT       Set screen lines to draw (integer). Default: 5."
-    echo "  --screen-level LEVEL       Set screen verbosity level (integer). Default: 1."
-    echo "  --screen-no-followup       Disable follow-up messages from other scripts."
-    echo "  --benchmark                Enable benchmarking mode."
-    echo "  --help                     Display this help message and exit."
-    echo
-    echo "LOG_FILE:"
-    echo "  Optional: Path to the log file. If omitted, logging to a file is disabled."
-    echo
-    echo "LEVEL:"
-    echo "  Verbosity levels for messages:"
-    echo "    DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3"
-    echo
-    echo "EXAMPLE USAGE:"
-    echo "  <script-name> | logged --print-formatted --print-level 2 \\"
-    echo "                 --log-level 3 /path/to/log-file"
-    echo
-    echo "NOTES:"
-    echo "  - Flags without arguments (e.g., --no-print) toggle boolean options."
-    echo "  - Arguments like --log-level require a single numeric value."
-    echo
 }

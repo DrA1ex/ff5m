@@ -6,7 +6,8 @@
         "ORCA": "_CLEAR1",
         "FF1": "_CLEAR2",
         "FF2": "_CLEAR3",
-        "SCHREIDER": "_CLEAR4"
+        "SCHREIDER": "_CLEAR4",
+        "WILD_BILL": "_CLEAR5"
       }
     },
     "AutoRebootEnum": {
@@ -50,14 +51,488 @@
         "HEADLESS": 2,
         "GUPPY": 3
       }
+    },
+    "ChamberLightModeEnum": {
+      "type": "str",
+      "values": {
+        "MANUAL": "MANUAL",
+        "AT_BOOT": "AT_BOOT",
+        "PRINT_ONLY": "PRINT_ONLY"
+      }
+    },
+    "BedCollisionModeEnum": {
+      "type": "str",
+      "values": {
+        "EMERGENCY": "EMERGENCY",
+        "PAUSE": "PAUSE",
+        "WARNING": "WARNING"
+      }
+    },
+    "BedMeshValidationActionEnum": {
+      "type": "int",
+      "values": {
+        "CANCEL": 0,
+        "RECALIBRATE": 1,
+        "Z_OFFSET": 2
+      }
+    },
+    "BedMeshValidationZOffsetModeEnum": {
+      "type": "int",
+      "values": {
+        "ADJUST": 0,
+        "REPLACE": 1
+      }
+    },
+    "TimelapseModeEnum": {
+      "type": "str",
+      "values": {
+        "LAYER": "LAYER",
+        "TIME": "TIME",
+        "PERCENT": "PERCENT"
+      }
+    },
+    "FeatherFileViewEnum": {
+      "type": "str",
+      "values": {
+        "list": "list",
+        "tiles": "tiles"
+      }
+    },
+    "FeatherStatusBarEnum": {
+      "type": "str",
+      "values": {
+        "METRICS": "METRICS",
+        "COLORFUL": "COLORFUL",
+        "VANILLA": "VANILLA"
+      }
+    },
+    "FeatherPreviewTypeEnum": {
+      "type": "str",
+      "values": {
+        "SOLID": "SOLID",
+        "STACKED": "STACKED",
+        "POINTS": "POINTS",
+        "MODEL_EDGES": "MODEL_EDGES",
+        "LAYER_LINES": "LAYER_LINES"
+      }
+    },
+    "FeatherPreviewGridEnum": {
+      "type": "int",
+      "values": {
+        "128": 128,
+        "192": 192,
+        "256": 256
+      }
+    },
+    "TouchInterfaceModeEnum": {
+      "type": "str",
+      "values": {"AUTO": "AUTO", "ON": "ON"}
+    },
+    "AutoSwitchEnum": {
+      "type": "str",
+      "values": {"AUTO": "AUTO", "ON": "ON", "OFF": "OFF"}
+    },
+    "FeatherPreviewFitEnum": {
+      "type": "str",
+      "values": {
+        "TURN": "TURN",
+        "VIEW": "VIEW"
+      }
     }
   },
+  "ui": {
+    "schema_version": 1,
+    "categories": [
+      {
+        "id": "printing",
+        "label": "PRINTING",
+        "order": 0,
+        "parameters": [
+          "print_leveling",
+          "use_kamp",
+          "disable_priming",
+          "zclear",
+          "filament_switch_sensor",
+          "z_offset",
+          "load_zoffset",
+          "load_zoffset_cleaning"
+        ]
+      },
+      {
+        "id": "display",
+        "label": "DISPLAY",
+        "order": 1,
+        "parameters": [
+          "display",
+          "backlight",
+          "display_eco",
+          "backlight_eco"
+        ]
+      },
+      {
+        "id": "bed_protection",
+        "label": "BED PROTECTION",
+        "order": 3,
+        "parameters": [
+          "weight_check",
+          "weight_check_mode",
+          "nozzle_contact_check",
+          "weight_check_max",
+          "cell_weight"
+        ]
+      },
+      {
+        "id": "bed_mesh",
+        "label": "BED MESH VALIDATION",
+        "order": 4,
+        "parameters": [
+          "bed_mesh_validation",
+          "bed_mesh_validation_action",
+          "bed_mesh_validation_z_offset_mode",
+          "bed_mesh_validation_tolerance",
+          "bed_mesh_validation_clear"
+        ]
+      },
+      {
+        "id": "camera_timelapse",
+        "label": "CAMERA & TIMELAPSE",
+        "order": 5,
+        "parameters": [
+          "camera",
+          "timelapse",
+          "timelapse_park",
+          "timelapse_final_frame",
+          "timelapse_mode",
+          "timelapse_every_layers",
+          "timelapse_every_seconds",
+          "timelapse_every_percent"
+        ]
+      },
+      {
+        "id": "chamber_light",
+        "label": "CHAMBER LIGHT",
+        "order": 6,
+        "parameters": [
+          "chamber_light",
+          "chamber_light_mode"
+        ]
+      },
+      {
+        "id": "sound",
+        "label": "SOUND & MIDI",
+        "order": 7,
+        "parameters": [
+          "sound",
+          "midi_on",
+          "midi_start",
+          "midi_end"
+        ]
+      },
+      {
+        "id": "print_start",
+        "label": "PRINT START",
+        "order": 8,
+        "parameters": [
+          "disable_cleaning",
+          "clear_cooldown_temp",
+          "seal_nozzle_on_heat",
+          "disable_skew",
+          "check_md5"
+        ]
+      },
+      {
+        "id": "pause_end",
+        "label": "PAUSE, END & RECOVERY",
+        "order": 9,
+        "parameters": [
+          "safe_z",
+          "pause_z_min",
+          "park_dz",
+          "stop_motor",
+          "auto_reboot",
+          "power_loss_recovery"
+        ]
+      },
+      {
+        "id": "interface_options",
+        "label": "INTERFACE OPTIONS",
+        "order": 10,
+        "parameters": [
+          "feather_theme",
+          "feather_status_bar",
+          "feather_preview_back_to_files",
+          "close_dialogs",
+          "disable_screen_led"
+        ]
+      },
+      {
+        "id": "screen_stream_touch",
+        "label": "SCREEN MIRRORING & TOUCH",
+        "order": 11,
+        "parameters": [
+          "screen_stream",
+          "screen_stream_fps",
+          "screen_stream_quality",
+          "touch_interface"
+        ]
+      },
+      {
+        "id": "network_cloud",
+        "label": "NETWORK & SERVICES",
+        "order": 12,
+        "parameters": [
+          "zssh",
+          "disable_web",
+          "disable_moonraker",
+          "block_cloud"
+        ]
+      },
+      {
+        "id": "updates_integrity",
+        "label": "UPDATES",
+        "order": 13,
+        "parameters": [
+          "mod_check_update",
+          "mod_check_update_interval"
+        ]
+      },
+      {
+        "id": "system_tuning",
+        "label": "SYSTEM TUNING",
+        "order": 14,
+        "parameters": [
+          "tune_config",
+          "tune_klipper",
+          "use_swap",
+          "zram_algo"
+        ]
+      },
+      {
+        "id": "experimental",
+        "label": "EXPERIMENTAL",
+        "order": 15,
+        "parameters": [
+          "klipper_rt",
+          "user_plugins_override_patches"
+        ]
+      },
+      {
+        "id": "print_preview",
+        "label": "PRINT PREVIEW",
+        "order": 16,
+        "parameters": [
+          "feather_preview_type",
+          "feather_preview_cache",
+          "feather_preview_grid",
+          "feather_preview_yaw",
+          "feather_preview_pitch",
+          "feather_preview_scale",
+          "feather_preview_fit",
+          "feather_preview_rotation_speed",
+          "feather_preview_fps"
+        ]
+      },
+      {
+        "id": "other",
+        "label": "OTHER",
+        "order": 17,
+        "fallback": true,
+        "parameters": []
+      }
+    ],
+    "strict_visibility_dependencies": [
+      {
+        "parameter": "close_dialogs",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": "STOCK"
+      },
+      {
+        "parameter": "disable_screen_led",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": "STOCK"
+      },
+      {
+        "parameter": "block_cloud",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": "STOCK"
+      },
+      {
+        "parameter": "feather_theme",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": "FEATHER"
+      },
+      {
+        "parameter": "feather_status_bar",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": "FEATHER"
+      },
+      {
+        "parameter": "feather_preview_back_to_files",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": "FEATHER"
+      },
+      {
+        "parameter": "backlight",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": ["FEATHER", "GUPPY", "HEADLESS"]
+      },
+      {
+        "parameter": "display_eco",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": ["FEATHER", "GUPPY", "HEADLESS"]
+      },
+      {
+        "parameter": "screen_stream_fps",
+        "depends_on": "screen_stream",
+        "operator": "equals",
+        "value": ["AUTO", "ON"]
+      },
+      {
+        "parameter": "screen_stream_quality",
+        "depends_on": "screen_stream",
+        "operator": "equals",
+        "value": ["AUTO", "ON"]
+      },
+      {
+        "parameter": "timelapse",
+        "depends_on": "camera",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "timelapse_park",
+        "depends_on": "timelapse",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "timelapse_final_frame",
+        "depends_on": "timelapse",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "timelapse_mode",
+        "depends_on": "timelapse",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "timelapse_every_layers",
+        "depends_on": "timelapse_mode",
+        "operator": "equals",
+        "value": "LAYER"
+      },
+      {
+        "parameter": "timelapse_every_seconds",
+        "depends_on": "timelapse_mode",
+        "operator": "equals",
+        "value": "TIME"
+      },
+      {
+        "parameter": "timelapse_every_percent",
+        "depends_on": "timelapse_mode",
+        "operator": "equals",
+        "value": "PERCENT"
+      },
+      {
+        "parameter": "mod_check_update_interval",
+        "depends_on": "mod_check_update",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "backlight_eco",
+        "depends_on": "display_eco",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "weight_check_mode",
+        "depends_on": "weight_check",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "weight_check_max",
+        "depends_on": ["weight_check", "nozzle_contact_check"],
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "bed_mesh_validation_action",
+        "depends_on": "bed_mesh_validation",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "bed_mesh_validation_z_offset_mode",
+        "depends_on": "bed_mesh_validation_action",
+        "operator": "equals",
+        "value": "Z_OFFSET"
+      },
+      {
+        "parameter": "bed_mesh_validation_clear",
+        "depends_on": "bed_mesh_validation",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "bed_mesh_validation_tolerance",
+        "depends_on": "bed_mesh_validation_action",
+        "operator": "equals",
+        "value": ["CANCEL", "RECALIBRATE"]
+      },
+      {
+        "parameter": "zram_algo",
+        "depends_on": "use_swap",
+        "operator": "equals",
+        "value": "ZRAM"
+      }
+    ],
+    "independent_but_grouped": [
+      {
+        "parameter": "cell_weight",
+        "note": "Keep near load-cell safety but do not hide behind weight_check."
+      },
+      {
+        "parameters": [
+          "tune_config",
+          "tune_klipper"
+        ],
+        "note": "Group together; they are independent settings."
+      }
+    ],
+    "warning_only_not_dependencies": [
+      "disable_web",
+      "disable_moonraker"
+    ]
+  },
   "parameters": [
+    {
+      "key": "user_plugins_override_patches",
+      "type": "bool",
+      "default": 0,
+      "label": "User patch overrides",
+      "description": "Allow replacing Forge-X patches.",
+      "restart": "printer",
+      "order": 90000,
+      "warning": "Stock Klipper modules can always be patched. Enable this to also replace Forge-X patches. Forge-X plugins remain protected.\nA conflicting package is skipped. Reboot to apply."
+    },
     {
       "key": "auto_reboot",
       "type": "AutoRebootEnum",
       "default": "OFF",
       "label": "Auto-restart",
+      "description": "Restart after a completed print.",
       "options": {
         "OFF": "disabled",
         "SIMPLE_90": "after 1.5 minutes",
@@ -70,6 +545,7 @@
       "type": "CloseDialogsEnum",
       "default": "OFF",
       "label": "Dialogs",
+      "description": "Choose how stock dialogs are closed.",
       "options": {
         "OFF": "do not close",
         "SLOW": "close after 20 seconds (legacy)",
@@ -82,7 +558,12 @@
       "type": "bool",
       "default": 0,
       "label": "Nozzle priming before print",
+      "description": "Control the purge line before printing.",
       "options": ["YES", "NO"],
+      "ui": {
+        "setup_help": "Prime the nozzle before printing when enabled in the UI. KAMP normally uses its own LINE_PURGE instead of the conventional purge algorithm.",
+        "inverted": true
+      },
       "order": 20000
     },
     {
@@ -90,7 +571,11 @@
       "type": "bool",
       "default": 0,
       "label": "Nozzle cleaning before calibration",
+      "description": "Clean the nozzle before calibration.",
       "options": ["YES", "NO"],
+      "ui": {
+        "inverted": true
+      },
       "order": 20000
     },
     {
@@ -98,7 +583,11 @@
       "type": "bool",
       "default": 0,
       "label": "Allow stock firmware to control LED",
+      "description": "Let stock firmware control the LED.",
       "options": ["YES", "NO"],
+      "ui": {
+        "inverted": true
+      },
       "order": 100
     },
     {
@@ -106,20 +595,29 @@
       "type": "bool",
       "default": 1,
       "label": "SKEW correction",
+      "description": "Apply the configured skew correction.",
       "options": ["YES", "NO"],
+      "ui": {
+        "inverted": true
+      },
       "order": 20000
     },
     {
       "key": "klipper_rt",
       "type": "bool",
       "default": 0,
-      "label": "Klipper real-time priority (SCHED_RR)"
+      "label": "Klipper real-time priority (SCHED_RR)",
+      "description": "Give Klipper low real-time priority.",
+      "restart": "klipper"
     },
     {
       "key": "tune_klipper",
       "type": "bool",
-      "default": 0,
+      "default": 1,
       "label": "Tune klipper parameters",
+      "ui": {"setup_description": "Reduce communication errors during prints.", "setup_help": "Forge-X timing adjustments reduce communication timeouts and move-queue errors. Applying a change requires a hard restart of the Klipper process, not a printer reboot."},
+      "description": "Apply Forge-X Klipper tuning.",
+      "restart": "klipper_hard",
       "deprecated": {
         "key": "fix_e0017",
         "mapping": {
@@ -133,13 +631,32 @@
       "type": "bool",
       "default": 1,
       "label": "MD5 verification",
+      "ui": {"setup_description": "Check files from a slicer with addMD5.", "setup_help": "Check G-code files for incomplete transfers or corruption. For the addMD5 script and slicer setup, see Slicing > MD5 Checksum Validation in the README documentation."},
+      "description": "Verify supported G-code file checksums.",
       "warning": "To make the checksum validation work, you need to add a post-processing script to your slicer.\nScripts can be downloaded from 'Configuration -> mod' (addMD5.sh or addMD5.bat)"
+    },
+    {
+      "key": "mod_check_update",
+      "type": "bool",
+      "default": 1,
+      "label": "Check for Forge-X updates",
+      "description": "Check for Forge-X updates."
+    },
+    {
+      "key": "mod_check_update_interval",
+      "type": "int",
+      "default": 360,
+      "minimum": 1,
+      "label": "Update check interval",
+      "description": "Minutes between successful checks."
     },
     {
       "key": "cell_weight",
       "type": "int",
       "default": 0,
+      "minimum": 0,
       "label": "Allowed threshold weight on load cell",
+      "description": "Set the allowed load-cell threshold.",
       "order": 100
     },
     {
@@ -147,6 +664,8 @@
       "type": "bool",
       "default": 0,
       "label": "Load Z-OFFSET",
+      "ui": {"setup_description": "Use your saved nozzle height after startup.", "setup_help": "Automatically restore the saved Z Offset. This does not calibrate Z Offset or create a saved result. Check Z Offset separately under Control > Calibration > Z Offset."},
+      "description": "Load the saved Z offset during startup.",
       "order": 10000
     },
     {
@@ -154,6 +673,8 @@
       "type": "bool",
       "default": 0,
       "label": "Load Z-OFFSET during cleaning",
+      "description": "Apply saved Z offset while cleaning.",
+      "hidden": true,
       "order": 10001
     },
     {
@@ -161,34 +682,142 @@
       "type": "float",
       "default": 0,
       "label": "Z-OFFSET",
+      "description": "Set the saved nozzle-to-bed Z offset.",
+      "fraction_digits": 3,
       "order": 10002
+    },
+    {
+      "key": "safe_z",
+      "type": "float",
+      "default": 10.0,
+      "label": "Safe Z height, mm",
+      "description": "Set the Z height before lateral moves.",
+      "minimum": 1.0,
+      "fraction_digits": 3,
+      "ui": {"setup_help": "Bed leveling and a non-standard nozzle can reduce the real nozzle-to-bed clearance. Use a value that is safe for your printer and verify Z-offset calibration after changing the bed or nozzle."},
+      "order": 10003
+    },
+    {
+      "key": "pause_z_min",
+      "type": "float",
+      "default": 50.0,
+      "label": "Pause minimum Z, mm",
+      "description": "Set the minimum Z for pause parking.",
+      "ui": {"setup_help": "When parking for a pause, the bed lowers to at least this Z coordinate or by the normal clearance distance, whichever moves it farther. Z travel limits still apply."},
+      "minimum": 0.0,
+      "fraction_digits": 1,
+      "order": 10004,
+      "deprecated": {
+        "key": "m600_z_min",
+        "carry_over": true
+      }
     },
     {
       "key": "sound",
       "type": "bool",
       "default": 1,
       "label": "Sound indication",
+      "description": "Enable local sound feedback.",
+      "order": 50000
+    },
+    {
+      "key": "feather_theme",
+      "type": "str",
+      "default": "DEFAULT",
+      "label": "Feather color theme",
+      "description": "Choose the Feather color palette.",
+      "order": 49999
+    },
+    {
+      "key": "feather_status_bar",
+      "type": "FeatherStatusBarEnum",
+      "default": "METRICS",
+      "label": "Feather status bar",
+      "description": "Choose the bottom status bar layout.",
+      "options": {
+        "METRICS": "Compact temperatures, CPU and available RAM",
+        "COLORFUL": "Full temperature labels with theme colors",
+        "VANILLA": "Original single-color status bar"
+      },
+      "order": 49999
+    },
+    {
+      "key": "feather_preview_back_to_files",
+      "type": "bool",
+      "default": 1,
+      "label": "Preview back to files",
+      "description": "Back from preview opens file browser.",
       "order": 50000
     },
     {
       "key": "backlight",
       "type": "int",
-      "default": 50,
+      "default": 80,
       "label": "Screen brightness",
+      "description": "Set normal display brightness percent.",
       "order": 50001
+    },
+    {
+      "key": "display_eco",
+      "type": "bool",
+      "default": 1,
+      "label": "Display ECO mode",
+      "description": "Dim the display after inactivity.",
+      "order": 50002
     },
     {
       "key": "backlight_eco",
       "type": "int",
-      "default": 10,
+      "default": 30,
       "label": "Screen brightness in ECO mode",
-      "order": 50002
+      "description": "Set dimmed display brightness percent.",
+      "order": 50003
+    },
+    {
+      "key": "chamber_light",
+      "type": "int",
+      "default": 50,
+      "label": "Chamber light brightness",
+      "description": "Set the chamber light level.",
+      "order": 50003
+    },
+    {
+      "key": "chamber_light_mode",
+      "type": "ChamberLightModeEnum",
+      "default": "AT_BOOT",
+      "label": "Chamber light mode",
+      "description": "Choose when the chamber light turns on.",
+      "options": {
+        "MANUAL": "Control the light manually.",
+        "AT_BOOT": "Restore saved brightness at startup.",
+        "PRINT_ONLY": "Turn on at print start and off at print end."
+      },
+      "order": 50004
+    },
+    {
+      "key": "current_material",
+      "type": "str",
+      "default": "n/a",
+      "label": "Current material",
+      "description": "Last selected filament material.",
+      "hidden": true,
+      "order": 50005
+    },
+    {
+      "key": "feather_file_view",
+      "type": "FeatherFileViewEnum",
+      "default": "tiles",
+      "label": "Feather file view",
+      "description": "Last selected Feather file-browser view.",
+      "hidden": true,
+      "order": 50006
     },
     {
       "key": "midi_on",
       "type": "str",
       "default": "",
       "label": "MIDI on startup",
+      "description": "Set the MIDI played at startup.",
       "order": 50010
     },
     {
@@ -196,6 +825,7 @@
       "type": "str",
       "default": "",
       "label": "MIDI when starting print",
+      "description": "Set the MIDI played at print start.",
       "order": 50011
     },
     {
@@ -203,21 +833,26 @@
       "type": "str",
       "default": "",
       "label": "MIDI when completing print",
+      "description": "Set the MIDI played after printing.",
       "order": 50012
     },
     {
       "key": "print_leveling",
+      "ui": {"setup_description": "Measure the entire bed before printing."},
       "type": "bool",
       "default": 0,
       "label": "Mesh bed before printing",
+      "description": "Run bed meshing before each print.",
       "order": 100
     },
     {
       "key": "stop_motor",
       "type": "bool",
       "default": 1,
-      "label": "Motors",
-      "options": ["Do not turn off", "Turn off automatically"],
+      "label": "Disable Motors",
+      "description": "Turn off motors after a print.",
+      "options": ["OFF", "ON"],
+      "ui": {"setup_help": "ON schedules motor shutdown 90 seconds after a print finishes or is cancelled. OFF skips this timer. The idle timeout can still turn off the motors."},
       "order": 30000
     },
     {
@@ -225,6 +860,8 @@
       "type": "bool",
       "default": 0,
       "label": "Use KAMP",
+      "ui": {"setup_description": "Slicer labels and start G-code required.", "setup_help": "KAMP meshes the print area and uses Line Purge when priming is enabled. It needs slicer object labels and start G-code that defines the print area. See Printing > KAMP in the README documentation."},
+      "description": "Use adaptive meshing and purging.",
       "order": 20000
     },
     {
@@ -232,6 +869,7 @@
       "type": "SwapEnum",
       "default": "MMC",
       "label": "SWAP",
+      "description": "Select the swap storage backend.",
       "options": {
         "OFF": "not used",
         "MMC": "used on eMMC",
@@ -244,6 +882,7 @@
       "type": "ZramAlgoEnum",
       "default": "zstd",
       "label": "zram compression",
+      "description": "Select the zram compression algorithm.",
       "options": {
         "zstd": "zstd (best ratio ~4x)",
         "lzo-rle": "lzo-rle (faster, ~2.7x)",
@@ -255,27 +894,60 @@
       "type": "LinePurgeEnum",
       "default": "ORCA",
       "label": "Purge algorithm",
+      "ui": {
+        "setup_help": "Choose which purge line runs before printing with conventional priming.",
+        "visible_if": {
+          "all_of": [
+            {"parameter": "disable_priming", "operator": "equals", "value": false},
+            {"parameter": "use_kamp", "operator": "equals", "value": false}
+          ]
+        }
+      },
+      "description": "Select the purge-line implementation.",
+      "options": {
+        "ORCA": "Two round trips at different Z heights",
+        "FF1": "Front-edge line with pre-prime and retract",
+        "FF2": "Shorter front-edge line without pre-prime",
+        "SCHREIDER": "Single line along the right edge",
+        "WILD_BILL": "Two passes near the print, then a wipe"
+      },
       "order": 20000
     },
     {
       "key": "park_dz",
       "type": "int",
       "default": 50,
-      "label": "Parking offset after print completion, mm",
+      "label": "Parking offset, mm",
+      "description": "Set the Z move before parking.",
+      "ui": {"setup_help": "Relative Z move before end-of-print parking, including for the final timelapse photo. Positive values lower the bed. If parking on cancel is enabled, the offset sets the requested drop."},
       "order": 20000
     },
     {
       "key": "clear_cooldown_temp",
       "type": "int",
-      "default": 120,
-      "label": "Cooldown temperature for CLEAR_NOZZLE, Cº",
+      "default": 150,
+      "label": "CLEAR_NOZZLE temperature, Cº",
+      "ui": {"setup_help": "Nozzle-cleaning preparation cooldown temperature, not purge extrusion temperature. A lower temperature allows more cooling before cleaning; preserve your verified setting."},
+      "description": "Set the nozzle cooldown temperature.",
+      "order": 20000
+    },
+    {
+      "key": "seal_nozzle_on_heat",
+      "type": "bool",
+      "default": 0,
+      "label": "Nozzle contact during final heating",
+      "description": "Reduce ooze during heating.",
+      "ui": {"setup_help": "During final nozzle heating before printing or nozzle cleaning, the nozzle may be held against the build plate to reduce filament ooze. This feature is intended for rigid, durable PEI build surfaces. Prolonged contact with a hot nozzle may leave dents or permanent marks on soft or delicate coatings. Keep this option disabled if your build surface is sensitive to heat or pressure."},
+      "warning": "!! If enabled, nozzle sealing may dent soft or delicate build surfaces. Use a rigid, durable, heat-resistant PEI plate.",
       "order": 20000
     },
     {
       "key": "display",
       "type": "DisplayEnum",
-      "default": "STOCK",
+      "default": "FEATHER",
       "label": "Display",
+      "description": "Choose the active local screen.",
+      "restart": "klipper",
       "options": {
         "STOCK": "Use Stock Screen",
         "FEATHER": "Use Feather Screen",
@@ -291,19 +963,130 @@
       }
     },
     {
+      "key": "show_feather_promo",
+      "type": "bool",
+      "default": 1,
+      "label": "Show Feather upgrade prompt",
+      "description": "Offer Feather screen after startup.",
+      "hidden": true
+    },
+    {
       "key": "camera",
       "type": "bool",
       "default": 0,
-      "label": "Alt. camera",
-      "options": ["not used", "enabled"],
+      "label": "Camera",
+      "ui": {"setup_help": "Enable the physical camera service. A compatible camera can be connected later. Explicit user preferences override automatic detection."},
+      "description": "Enable the low-memory camera service.",
       "order": 100
+    },
+    {
+      "key": "screen_stream",
+      "type": "AutoSwitchEnum",
+      "default": "AUTO",
+      "label": "Screen mirroring",
+      "ui": {"setup_help": "View the printer display in a browser. AUTO follows the active display. ON always enables mirroring. OFF turns it off."},
+      "description": "View the printer screen in a browser.",
+      "order": 100
+    },
+    {
+      "key": "touch_interface",
+      "type": "TouchInterfaceModeEnum",
+      "default": "AUTO",
+      "label": "Touch interface",
+      "description": "AUTO follows the screen input.",
+      "order": 100
+    },
+    {
+      "key": "screen_stream_fps",
+      "type": "int",
+      "default": 30,
+      "minimum": 1,
+      "maximum": 120,
+      "label": "Screen mirroring FPS",
+      "description": "Set the mirroring frame rate.",
+      "order": 100
+    },
+    {
+      "key": "screen_stream_quality",
+      "type": "int",
+      "default": 90,
+      "minimum": 1,
+      "maximum": 100,
+      "label": "Screen JPEG quality",
+      "description": "Set the mirroring JPEG quality.",
+      "order": 100
+    },
+    {
+      "key": "timelapse",
+      "type": "bool",
+      "default": 0,
+      "label": "Timelapse",
+      "description": "Capture print photos and make a video.",
+      "order": 101
+    },
+    {
+      "key": "timelapse_park",
+      "type": "bool",
+      "default": 0,
+      "label": "Park for photos",
+      "description": "Park the head for each photo.",
+      "order": 102
+    },
+    {
+      "key": "timelapse_final_frame",
+      "type": "bool",
+      "default": 1,
+      "label": "Final photo",
+      "description": "Park and take final photo.",
+      "order": 103
+    },
+    {
+      "key": "timelapse_mode",
+      "type": "TimelapseModeEnum",
+      "default": "LAYER",
+      "label": "Timelapse interval",
+      "description": "Choose layer, time, or print progress.",
+      "options": {
+        "LAYER": "layers",
+        "TIME": "time",
+        "PERCENT": "progress"
+      },
+      "order": 104
+    },
+    {
+      "key": "timelapse_every_layers",
+      "type": "int",
+      "default": 1,
+      "minimum": 1,
+      "label": "Every N layers",
+      "description": "Take a photo every N layers.",
+      "order": 105
+    },
+    {
+      "key": "timelapse_every_seconds",
+      "type": "int",
+      "default": 30,
+      "minimum": 1,
+      "label": "Every N seconds",
+      "description": "Take a photo every N seconds.",
+      "order": 106
+    },
+    {
+      "key": "timelapse_every_percent",
+      "type": "float",
+      "default": 0.5,
+      "minimum": 0.1,
+      "maximum": 99,
+      "label": "Every N percent",
+      "description": "Take a photo at each progress step.",
+      "order": 107
     },
     {
       "key": "zssh",
       "type": "bool",
       "default": 0,
       "label": "SSH tunnel",
-      "options": ["not used", "enabled"],
+      "description": "Enable the remote SSH tunnel service.",
       "order": 100
     },
     {
@@ -311,6 +1094,7 @@
       "type": "bool",
       "default": 0,
       "label": "Block stock cloud/telemetry",
+      "description": "Block stock cloud and telemetry hosts.",
       "order": 100
     },
     {
@@ -318,6 +1102,22 @@
       "type": "bool",
       "default": 0,
       "label": "Bed collision protection",
+      "ui": {"setup_description": "Detect unexpected force with the load cell.", "setup_help": "Detect unexpected force with the load cell. Incorrect measurements can cause false alarms. Review the action and keep the advanced load limit in Mod Parameters; do not enable until measurements are reliable."},
+      "description": "Enable load-cell collision protection.",
+      "order": 10
+    },
+    {
+      "key": "weight_check_mode",
+      "type": "BedCollisionModeEnum",
+      "default": "EMERGENCY",
+      "label": "Collision action",
+      "ui": {"setup_help": "EMERGENCY stops immediately. PAUSE pauses an active print when possible, otherwise shuts down. PAUSE cannot immediately interrupt commands already queued. WARNING reports the load without stopping."},
+      "description": "Pause print, stop printer, or warn.",
+      "options": {
+        "EMERGENCY": "Emergency shutdown",
+        "PAUSE": "Pause while printing, shutdown otherwise",
+        "WARNING": "Print message only"
+      },
       "order": 10
     },
     {
@@ -325,35 +1125,78 @@
       "type": "int",
       "default": 1200,
       "label": "Bed collision protection, weight",
+      "description": "Load limit for bed checks.",
       "order": 11
+    },
+    {
+      "key": "nozzle_contact_check",
+      "type": "bool",
+      "default": 1,
+      "label": "Nozzle contact check",
+      "description": "Cancel if the nozzle touches the bed.",
+      "order": 16
     },
     {
       "key": "bed_mesh_validation",
       "type": "bool",
       "default": 0,
       "label": "Bed Mesh Validation",
+      "ui": {"setup_help": "Validate the existing mesh before a print. Advanced tolerance and nozzle-cleaning options remain in Mod Parameters."},
+      "description": "Validate bed mesh measurements.",
       "order": 12
+    },
+    {
+      "key": "bed_mesh_validation_action",
+      "type": "BedMeshValidationActionEnum",
+      "default": "CANCEL",
+      "label": "Bed Mesh Validation Action",
+      "ui": {"setup_help": "CANCEL stops the print on disagreement. RECALIBRATE recreates the mesh. Z_OFFSET applies temporary compensation; it never replaces normal Z Offset calibration. Unsafe corrections or a significant bed-shape change cancel the print."},
+      "description": "Choose mesh validation behavior.",
+      "options": {
+        "CANCEL": "Cancel print",
+        "RECALIBRATE": "Generate a new bed mesh",
+        "Z_OFFSET": "Apply temporary Z-offset"
+      },
+      "order": 13
+    },
+    {
+      "key": "bed_mesh_validation_z_offset_mode",
+      "type": "BedMeshValidationZOffsetModeEnum",
+      "default": "ADJUST",
+      "label": "Bed Mesh Validation Z-Offset Mode",
+      "ui": {"setup_help": "ADJUST adds a temporary correction to the current Z Offset. REPLACE uses the temporary correction instead. This correction is not saved as permanent calibration."},
+      "description": "Add to or replace the current Z-offset.",
+      "options": {
+        "ADJUST": "Add correction to current Z-offset",
+        "REPLACE": "Replace current Z-offset with correction"
+      },
+      "order": 14
     },
     {
       "key": "bed_mesh_validation_clear",
       "type": "bool",
       "default": 0,
       "label": "Clear before Bed Mesh Validation",
-      "order": 13
+      "description": "Clean the nozzle before validation.",
+      "order": 15
     },
     {
       "key": "bed_mesh_validation_tolerance",
       "type": "float",
       "default": 0.2,
       "label": "Bed Mesh Validation Z-Offset Tolerance",
-      "order": 14
+      "description": "Set allowed mesh Z-offset variation.",
+      "order": 16
     },
     {
       "key": "tune_config",
       "type": "bool",
       "default": 0,
       "label": "Firmware parameter tuning",
-      "order": 15,
+      "ui": {"setup_description": "Retune motors and bed probing.", "setup_help": "Apply optimized baseline motor, extruder and probing configuration. Klipper must restart before calibration. Changing this can invalidate Bed Mesh, Z Offset and dimensional calibration; flow and Pressure Advance may also need recalibration."},
+      "description": "Apply tuned Forge-X printer parameters.",
+      "restart": "klipper",
+      "order": 17,
       "warning": "!! After changing the value, be sure to recreate the bed mesh and adjust the Z-Offset.\n!! If you have performed dimension calibration, it must also be updated.\n!! Additionally, you may need to recalibrate the flow and Pressure Advance.\n!! Printing with an old bed mesh or Z-Offset may damage the printer!\nYou can view the changing parameters in the Configuration -> 'mod' -> 'tuning.cfg' section."
     },
     {
@@ -361,6 +1204,8 @@
       "type": "bool",
       "default": 1,
       "label": "Use filament switch sensor",
+      "ui": {"setup_help": "Pause when the filament runout switch detects missing filament."},
+      "description": "Pause when the sensor triggers.",
       "order": 100
     },
     {
@@ -368,6 +1213,7 @@
       "type": "bool",
       "default": 0,
       "label": "Disable Web UI",
+      "description": "Disable local HTTP web interfaces.",
       "order": 30000
     },
     {
@@ -375,15 +1221,152 @@
       "type": "bool",
       "default": 0,
       "label": "Disable Moonraker",
+      "description": "Printer restart required.",
       "warning": "Restart the printer to apply this change.",
       "order": 30000
     },
     {
       "key": "power_loss_recovery",
       "type": "bool",
-      "default": 0,
+      "default": 1,
       "label": "Enable Power Loss Recovery Feature",
+      "ui": {"setup_help": "Offer recovery after a print is interrupted by power loss. Recovery is not guaranteed in every situation. Changing this option requires a Klipper restart."},
+      "description": "Offer recovery after power loss.",
+      "restart": "klipper",
       "order": 30000
+    },
+    {
+      "key": "feather_preview_stacked_density",
+      "type": "int",
+      "default": 100,
+      "minimum": 100,
+      "maximum": 200,
+      "label": "Layer density, percent",
+      "description": "More visible layers; 200 is twice 100.",
+      "order": 80009,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_points_density",
+      "type": "int",
+      "default": 30,
+      "minimum": 5,
+      "maximum": 100,
+      "label": "Point density, percent",
+      "description": "Higher values show more points.",
+      "order": 80010,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_type",
+      "type": "FeatherPreviewTypeEnum",
+      "default": "LAYER_LINES",
+      "label": "Preview style",
+      "description": "Choose model style (experimental).",
+      "options": {
+        "SOLID": "Filled model surface",
+        "STACKED": "Selected layers spread through the model",
+        "POINTS": "Dots sampled from the print paths",
+        "MODEL_EDGES": "Outer edges of the model",
+        "LAYER_LINES": "Layer outlines on the model surface"
+      },
+      "order": 80000,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_grid",
+      "type": "FeatherPreviewGridEnum",
+      "default": "192",
+      "label": "Preview geometry detail",
+      "description": "More detail needs more work.",
+      "options": {
+        "128": "Less detail; lighter preparation",
+        "192": "Balanced detail and preparation",
+        "256": "More detail; heavier preparation"
+      },
+      "order": 80001,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_yaw",
+      "type": "float",
+      "default": 0,
+      "minimum": -180,
+      "maximum": 360,
+      "fraction_digits": 1,
+      "label": "Default rotation, degrees",
+      "description": "Turn left or right; 0 faces the front.",
+      "order": 80002,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_pitch",
+      "type": "float",
+      "default": 30,
+      "minimum": -90,
+      "maximum": 90,
+      "fraction_digits": 1,
+      "label": "Default tilt, degrees",
+      "description": "0 is level; 90 looks down from above.",
+      "order": 80003,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_scale",
+      "type": "float",
+      "default": 1.0,
+      "minimum": 0.25,
+      "maximum": 3.0,
+      "fraction_digits": 2,
+      "label": "Default zoom multiplier",
+      "description": "1 is auto-fit size; 2 zooms in twice.",
+      "order": 80008,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_fit",
+      "type": "FeatherPreviewFitEnum",
+      "default": "TURN",
+      "label": "Preview automatic framing",
+      "description": "How the base zoom adapts to rotation.",
+      "options": {
+        "TURN": "Stable size while turning left/right",
+        "VIEW": "Fit each angle; size changes as you turn"
+      },
+      "order": 80004,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_rotation_speed",
+      "type": "float",
+      "default": 24,
+      "minimum": 1,
+      "maximum": 90,
+      "fraction_digits": 1,
+      "label": "Auto-rotation, degrees/second",
+      "description": "Auto-turn speed in the preview lab.",
+      "order": 80005,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_fps",
+      "type": "int",
+      "default": 30,
+      "minimum": 1,
+      "maximum": 60,
+      "label": "Preview frames per second",
+      "description": "FPS limit; higher uses more CPU.",
+      "order": 80006,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_cache",
+      "type": "bool",
+      "default": 1,
+      "label": "Model preview cache",
+      "description": "ON reuses; OFF rebuilds each frame.",
+      "order": 80007,
+      "hidden": true
     }
   ]
 }

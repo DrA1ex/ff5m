@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "name": "CLASSIC",
+  "description": "Windows 98-style white, navy, teal and warm highlights",
+  "colors": {
+    "background": "ffffff",
+    "text": "000080",
+    "text_highlight": "1084d0",
+    "accent": "008080",
+    "flame_top": "c03020",
+    "flame_bottom": "d99b18",
+    "shadow": "7f7f7f",
+    "beam": "d4d0c8",
+    "glitch_primary": "1084d0",
+    "glitch_secondary": "008080",
+    "subtitle": "111111",
+    "debug": "666666",
+    "info": "111111",
+    "warn": "805000",
+    "error": "a80000",
+    "uptime": "000080"
+  }
+}

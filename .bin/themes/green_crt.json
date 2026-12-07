@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "GREEN_CRT",
+  "description": "Bright green phosphor CRT",
+  "colors": {
+    "background": "010702",
+    "text": "12c916",
+    "text_highlight": "83ff43",
+    "accent": "36ff18",
+    "flame_top": "119e13",
+    "flame_bottom": "a4ff46",
+    "shadow": "095c12",
+    "beam": "c3ff80",
+    "glitch_primary": "20ff08",
+    "glitch_secondary": "96ff38",
+    "subtitle": "6dff37",
+    "debug": "4c9f49",
+    "info": "8df58a",
+    "warn": "f2db4b",
+    "error": "ff5b45",
+    "uptime": "78ff6a"
+  }
+}

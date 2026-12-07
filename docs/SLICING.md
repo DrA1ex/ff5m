@@ -1,156 +1,207 @@
 # Slicing
 
-To use the mod, you need to replace your slicer's default start and end G-code with the following configurations. These snippets are for _OrcaSlicer_. If you use a different slicer, adjust the placeholders accordingly.
+To print with Forge-X, configure your slicer's start and end G-code, printer connection, and file format.
 
-### For Stock Screen
+The examples below are for **OrcaSlicer**. If you use another slicer, adjust the placeholders accordingly.
 
-Start Gcode
+## Start and End G-code
+
+Open **Printer Settings → Machine G-code** and replace the default start and end G-code. Keep the entire `START_PRINT` command on a single line, including all its parameters.
+
+### For Feather, Guppy, or Headless
+
+**Start G-code**
+
+```gcode
+START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single]
 ```
+
+**End G-code**
+
+```gcode
+END_PRINT
+```
+
+<a id="for-stock-screen"></a>
+
+### For Stock Screen (legacy)
+
+**Start G-code**
+
+```gcode
 START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single]
 M190 S[bed_temperature_initial_layer_single]
 M104 S[nozzle_temperature_initial_layer]
 ```
 
-End Gcode
-```
+**End G-code**
+
+```gcode
 END_PRINT
 ```
 
-### For Alternative Screen (Feather Screen)
 
-Start Gcode
-```
-START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single]
-```
+## Configuring Moonraker / Klipper connection
 
-End Gcode
-```
-END_PRINT
-```
-
-### Configuring Moonraker / Klipper connection
-
-Forge-X connects to the printer through Moonraker, so OrcaSlicer should be configured to upload regular G-code files directly to the printer.
-
-> [!TIP]
-> Starting with OrcaSlicer 2.4.0, sliced jobs can optionally be sent as packaged `.gcode.3mf` files instead of plain `.gcode`.
->
-> Forge-X currently does not support this packaged format. If you use OrcaSlicer 2.4.0 or newer, make sure 3MF output is disabled for this printer profile:
->
-> **Printer Settings → Basic information → Advanced**
->
-> Set **G-code flavor** to **Klipper** and turn off **Use 3MF instead of G-code**.
-
-To connect OrcaSlicer to the printer, open the **Physical Printer** settings and use the Moonraker endpoint:
+Open the **Physical Printer** settings and configure the connection:
 
 ```text
-Host type: Octo/Klipper
+Host type: Moonraker / Klipper
 Hostname, IP or URL: http://<printer_ip>:7125
 ```
 
-In older OrcaSlicer versions, or depending on the build, the same connection type may be listed as:
+Depending on the slicer version, the host type may also be called **Klipper (via Moonraker)** or **Octo/Klipper**.
+
+Click **Test** to verify the connection. You can now upload sliced files and start prints directly from the slicer.
+
+## 3MF support (recommended)
+
+Starting with **Forge-X 1.4.2**, OrcaSlicer 2.4.0 and newer can upload packaged `.gcode.3mf` files directly to the printer.
+
+Open **Printer Settings → Basic information → Advanced**:
+
+- Set **G-code flavor** to **Klipper**.
+- Enable **Use 3MF instead of G-code**.
+
+Forge-X automatically verifies the embedded MD5 checksum during import. No additional checksum scripts are required.
+
+> [!NOTE]
+> If you use Forge-X 1.4.1 or older, disable **Use 3MF instead of G-code** and configure [MD5 checksum validation](#md5-checksum-validation) for plain G-code files.
+
+## Print preview thumbnails
+
+Feather displays model previews in the file browser and on the print screen.
+
+Open **Printer Settings → Basic information → Advanced** and set **G-code thumbnails** to:
 
 ```text
-Host type: moonraker / klipper / klipper (via moonraker)
+512x512/PNG
 ```
 
-This is also valid for Klipper printers that are accessed through Moonraker.
+Save the profile and re-slice your models to include the new thumbnails.
 
-Click **Test** to verify the connection. Once the test succeeds, OrcaSlicer can upload regular `.gcode` files directly to Forge-X after slicing.
+## Bed coordinates
 
+The default OrcaSlicer profiles for the AD5M and AD5M Pro already use the correct bed center origin (`0, 0`).
 
+When creating a custom profile, use the following corners in **Printer Settings → Basic information → Printable area**:
+
+```text
+-110x-110
+110x-110
+110x110
+-110x110
+```
+
+Do not include `G92 X0 Y0 Z0` in your start G-code. Re-slice existing files after changing the profile.
 
 ## START_PRINT
-The `START_PRINT` macro is used to initialize the printing process with customizable parameters. It allows you to configure the extruder temperature, bed temperature, and various leveling options to suit your specific needs.
 
-### Parameters
+The `START_PRINT` macro controls print preparation, heating, and bed meshing.
 
-- `EXTRUDER_TEMP`: Sets the extruder temperature for the print. This is typically configured by the slicer.  
-  **Default**: 245  
-  **Example**: `EXTRUDER_TEMP=230`  
+In addition to the required `EXTRUDER_TEMP` and `BED_TEMP` parameters, you can customize the preparation process:
 
-- `BED_TEMP`: Sets the bed temperature for the print. This is also typically configured by the slicer.  
-  **Default**: 80  
-  **Example**: `BED_TEMP=60`  
+<a id="parameters"></a>
 
-- `FORCE_KAMP`: Forces the KAMP (Klipper Adaptive Meshing and Purging) bed leveling process if set to 1.  
-  **Default**: 0  
-  **Example**: `FORCE_KAMP=1`  
+| Parameter | Description |
+| --- | --- |
+| `FORCE_KAMP=1` | Force adaptive bed meshing |
+| `FORCE_LEVELING=1` | Force full-bed meshing |
+| `SKIP_LEVELING=1` | Skip bed mesh generation |
+| `MESH=PLA_profile` | Load a specific mesh profile |
 
-  > [!CAUTION]
-  > Releases before **1.4.1-11** contain a Smart Park / `MOVE_SAFE` bug. Do **not** enable or use KAMP, or call `MOVE_SAFE`, while relative positioning (`G91`) is active. Upgrade to **1.4.1-11 or later** first.
+These parameters are optional. Normally, the printer uses its configured defaults.
 
-- `FORCE_LEVELING`: Forces the bed leveling process if set to 1.  
-  **Default**: 0  
-  **Example**: `FORCE_LEVELING=1`  
+See [Macros](/docs/MACROS.md#feather--headless-specific-macros) for the full parameter reference and [Calibration](/docs/CALIBRATION.md#before-you-start) for details on bed meshing.
 
-- `SKIP_LEVELING`: Skips the bed leveling process if set to 1.  
-  **Default**: 0  
-  **Example**: `SKIP_LEVELING=1`  
+> [!CAUTION]
+> Releases before **1.4.1-11** contain a Smart Park / `MOVE_SAFE` bug. Do not enable or use KAMP, or call `MOVE_SAFE`, while relative positioning (`G91`) is active. Upgrade to **1.4.1-11 or later** first.
 
-- `MESH`: Loads specific mesh instead of default one.
-  **Default**: None  
-  **Example**: `MESH=PLA_profile`
+## Layer tracking
 
-## Pause at Layer
+Layer tracking enables layer-based timelapse capture and pause-at-layer functionality.
 
-To enable the pause-at-layer feature, add the following commands to your slicer configuration:
+Open **Printer Settings → Machine G-code** and add the following commands if they are missing.
 
-#### Start G-code
-Add this line before `START_PRINT`:
-```
+**Start G-code**, before `START_PRINT`:
+
+```gcode
 SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]
 ```
 
-#### After Layer Change G-code
-```
+**After layer change G-code**:
+
+```gcode
 SET_PRINT_STATS_INFO CURRENT_LAYER={layer_num + 1}
 ```
 
-#### Example
-To make a pause at 20 layer use this command after print started:
+Save the profile and re-slice the model.
 
-```
+### Timelapse
+
+Forge-X automatically captures photos at the configured interval. Layer mode requires the layer information above; time and progress modes do not.
+
+Do not add `TIMELAPSE_TAKE_FRAME` to your slicer profile. Remove it if present.
+
+See [Timelapse](/docs/CAMERA.md#timelapse) for configuration.
+
+### Pause at Layer
+
+Available with Feather, Guppy, and Headless.
+
+<a id="example"></a>
+
+For example, to pause at layer 20, run the following command during printing:
+
+```gcode
 SET_PAUSE_AT_LAYER ENABLE=1 LAYER=20 MACRO=PAUSE
 ```
 
+See [Layer Pauses](/docs/MACROS.md#layer-pauses) for more options.
+
 ## MD5 Checksum Validation
 
-One of the main reasons for print failures on the AD5M printer is corrupted G-code files after sending them over the network. To prevent this issue, the mod implements MD5 checksum validation before starting a print. If a file has a corrupted checksum, the print will be canceled automatically, and the G-code file will be deleted to prevent accidentally printing it again.
+MD5 validation protects against printing corrupted G-code files.
+
+**If you use OrcaSlicer 3MF files with Forge-X 1.4.2 or newer, no additional configuration is required.** The embedded checksum is verified automatically during import.
+
+For plain G-code, `check_md5` is enabled by default, but the slicer must add a checksum using the script below.
 
 ### Enabling MD5 Checksum Validation
 
-To use MD5 checksum validation, you need to add an MD5 checksum to your G-code file. This can be done by adding a post-processing script in your slicer.
+<a id="downloading-the-script"></a>
+<a id="configuring-the-script-in-orcaslicer"></a>
 
-#### Downloading the Script
+1. Download the post-processing script for your operating system:
+   - **Windows:** [addMD5.bat](/addMD5.bat)
+   - **Linux / macOS:** [addMD5.sh](/addMD5.sh)
 
-You can download the required script from the repository:
-- For Windows: [addMD5.bat](/addMD5.bat)
-- For Linux/Mac: [addMD5.sh](/addMD5.sh)
+2. Open **Print Profile → Other → Post-Processing Scripts** in OrcaSlicer.
+3. Enter the full path to the downloaded script.
+4. Save the profile and re-slice your models.
 
-> [!NOTE]  
-> Ensure the script has the correct **permissions** to execute (on *Linux/Mac*).   
-> You may need to run `chmod +x ./addMD5.sh` to make it executable.   
-> For macOS, if the script doesn’t run, remove the quarantine flag with:   
-> `xattr -d com.apple.quarantine ./addMD5.sh`
+On Linux and macOS, make the script executable if necessary:
 
-#### Configuring the Script in OrcaSlicer
+```bash
+chmod +x ./addMD5.sh
+```
 
-1. **Download the Script**: Save the appropriate script (addMD5.bat for Windows or addMD5.sh for Linux/Mac) to your computer.
+On macOS, if the script is blocked, you may also need to remove its quarantine flag:
 
-2. **Open OrcaSlicer**: Launch OrcaSlicer and go to Print profile > Other.
+```bash
+xattr -d com.apple.quarantine ./addMD5.sh
+```
 
-3. **Add Post-Processing Script**:
-   - Find the Post-Processing Scripts section.
-   - Enter the full path to the downloaded script (e.g., C:\path\to\addMD5.bat for Windows or /path/to/addMD5.sh for Linux/Mac).
-   - Save Profile settings for future prints.
+### How it works
 
-4. **Slice and Export**: When you slice a model and export the G-code, the script will automatically add the MD5 checksum to the file.
+The script adds the MD5 checksum as a comment on the first line of the G-code file.
 
-### How It Works
-- The script calculates the MD5 checksum of the G-code file and appends it to the file as a comment.
-- Before starting a print, the mod verifies the checksum. If the checksum does not match, the file is considered corrupted, and the print is canceled.
+Forge-X verifies the checksum before printing:
 
-### Notes
-- If the checksum validation fails, the G-code file will be deleted to prevent accidental use in the future.
-- This feature is enabled by default in the mod but requires the MD5 checksum to be added to the G-code file for it to work.
+<a id="notes"></a>
+
+- **Valid checksum:** printing continues normally.
+- **Missing checksum:** a warning is displayed, but printing is allowed.
+- **Invalid checksum:** printing is canceled and the corrupted file is deleted by default.
+
+See [Configuration](/docs/CONFIGURATION.md) for additional mod settings.

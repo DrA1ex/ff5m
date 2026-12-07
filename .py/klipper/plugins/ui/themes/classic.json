@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "CLASSIC",
+  "description": "Gray, navy and teal",
+  "colors": {
+    "background": "c0c0c0",
+    "panel": "d4d0c8",
+    "primary": "000080",
+    "primary_dark": "000000",
+    "secondary": "008080",
+    "secondary_dark": "d4d0c8",
+    "warning": "808000",
+    "danger": "800000",
+    "danger_background": "f3d6d6",
+    "text": "000000",
+    "bright": "000080",
+    "dim": "808080",
+    "border": "808080",
+    "muted": "808080",
+    "success": "008000",
+    "pressed_background": "a0a0a0",
+    "overlay": "808080"
+  },
+  "roles": {
+    "button_background": "panel",
+    "button_border": "border",
+    "button_text": "text",
+    "button_selected_background": "primary",
+    "button_selected_border": "primary_dark",
+    "button_selected_text": "ffffff",
+    "accent_background": "secondary",
+    "accent_border": "primary_dark",
+    "accent_text": "ffffff",
+    "header_background": "primary",
+    "header_text": "ffffff",
+    "header_border": "primary_dark",
+    "temperature_nozzle": "primary",
+    "temperature_bed": "primary",
+    "temperature_fan": "secondary"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "YELLOW",
+  "description": "Hazard yellow and orange on black with emergency red glitches",
+  "colors": {
+    "background": "080700",
+    "text": "f2c000",
+    "text_highlight": "ffff45",
+    "accent": "ff8500",
+    "flame_top": "ff6800",
+    "flame_bottom": "ffe900",
+    "shadow": "705400",
+    "beam": "fff87b",
+    "glitch_primary": "ffef00",
+    "glitch_secondary": "ff4d00",
+    "subtitle": "ffe66b",
+    "debug": "8a8150",
+    "info": "fff8cc",
+    "warn": "ffd166",
+    "error": "ff3b30",
+    "uptime": "ff9f1c"
+  }
+}

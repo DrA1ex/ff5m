@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "SYNTH",
+  "description": "Synthwave magenta and violet",
+  "colors": {
+    "background": "090314",
+    "text": "d719d8",
+    "text_highlight": "ff83ed",
+    "accent": "914dff",
+    "flame_top": "ff219b",
+    "flame_bottom": "ff7ce8",
+    "shadow": "4d147c",
+    "beam": "ffc1ff",
+    "glitch_primary": "ff29df",
+    "glitch_secondary": "9a45ff",
+    "subtitle": "f8a6ff",
+    "debug": "876e95",
+    "info": "f5e8ff",
+    "warn": "ffd166",
+    "error": "ff3864",
+    "uptime": "b084ff"
+  }
+}

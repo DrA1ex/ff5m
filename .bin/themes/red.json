@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "RED",
+  "description": "Neon red on black with saturated orange accent",
+  "colors": {
+    "background": "080204",
+    "text": "d90925",
+    "text_highlight": "ff4c42",
+    "accent": "ff8800",
+    "flame_top": "ff080e",
+    "flame_bottom": "ff6940",
+    "shadow": "690619",
+    "beam": "ff8e72",
+    "glitch_primary": "ff1238",
+    "glitch_secondary": "ff8b38",
+    "subtitle": "ff7269",
+    "debug": "ab7178",
+    "info": "ffe5e8",
+    "warn": "ffb000",
+    "error": "ff3548",
+    "uptime": "ff8800"
+  }
+}

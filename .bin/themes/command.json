@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "copyright": "Copyright (C) 2026, Alexander K <https://github.com/drA1ex>",
+  "license": "GNU GPLv3",
+  "name": "COMMAND",
+  "description": "Olive command terminal with amber indicators and red faults",
+  "colors": {
+    "background": "090a07",
+    "text": "738b32",
+    "text_highlight": "c4e26c",
+    "accent": "ffb82a",
+    "flame_top": "e73b17",
+    "flame_bottom": "ffaf21",
+    "shadow": "394b16",
+    "beam": "f9dc79",
+    "glitch_primary": "ffbf32",
+    "glitch_secondary": "ff4326",
+    "subtitle": "c8dc80",
+    "debug": "7d8669",
+    "info": "dde5c8",
+    "warn": "f2c66d",
+    "error": "d94a32",
+    "uptime": "d8a63f"
+  }
+}
