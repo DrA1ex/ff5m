@@ -65,14 +65,24 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 ## Features
 
 <p align="center">
-<img width="250" src="https://github.com/user-attachments/assets/7837ec81-6a88-4a1b-81d1-2266a87025bf" />
-<img width="250" src="https://github.com/user-attachments/assets/7767b54c-1438-4029-a345-9b46563e4bb5" />
-<img width="250" src="https://github.com/user-attachments/assets/216f003c-6223-4812-b2f0-bd419211c46e" />
-<img width="250" src="https://github.com/user-attachments/assets/7580aa3a-01e6-4758-98e1-c2263d18c808" />
-<img width="250" src="https://github.com/user-attachments/assets/51d381fd-e98c-44c4-9518-c4a64c88bcf4" />
-<img width="250" src="https://github.com/user-attachments/assets/28a0ef3f-e7cf-4648-aff8-7f273d2b055b" />
-<img width="250" src="https://github.com/user-attachments/assets/8dbce423-3991-43d6-a6dd-4907ce692b4c" />
-<img width="250" src="https://github.com/user-attachments/assets/18db119a-917a-4557-a859-74209ad9f77d" />
+
+<img width="200" alt="01-dashboard" src="https://github.com/user-attachments/assets/e9ca3c47-90e3-4ff9-98e5-9ae6b2c9c80e" />
+<img width="200" alt="03-print-files-grid" src="https://github.com/user-attachments/assets/be69c7da-bd15-4bcc-a387-455daad1555c" />
+<img width="200" alt="04-model-preview" src="https://github.com/user-attachments/assets/9e366cb4-7d2c-4601-9b79-1f63f6f54ebe" />
+
+<img width="200" alt="05-printing-progress" src="https://github.com/user-attachments/assets/c8fbe77e-d0a7-40f5-96ef-351df2cbf69e" />
+<img width="200" alt="07-heat-fan" src="https://github.com/user-attachments/assets/cfa7e742-1a7b-44e5-b057-5ef1b1f69e95" />
+<img width="200" alt="13-move-joystick" src="https://github.com/user-attachments/assets/2edcbf2f-2739-4485-8f28-343ca97d5a2a" />
+
+
+<img width="200" alt="12-bed-mesh" src="https://github.com/user-attachments/assets/150c5d4c-3691-4e5d-ae1a-2686f0bef00e" />
+<img width="200" alt="08-bed-screws" src="https://github.com/user-attachments/assets/84976e0e-7b77-48e5-850a-f4aee1c65991" />
+<img width="200" alt="09-input-shaper-x" src="https://github.com/user-attachments/assets/1cb5f9b7-cf79-485a-8f65-d350e25c3672" />
+
+<img width="200" alt="02-setup-wizard" src="https://github.com/user-attachments/assets/3c8949a6-8c10-4baa-9ead-9e66e79ea72b" />
+<img width="200" alt="11-theme-picker" src="https://github.com/user-attachments/assets/350a9206-e882-4b05-8313-11168ca2eb63" />
+<img width="200" alt="14-advanced-recovery" src="https://github.com/user-attachments/assets/2aad5933-64a9-44a1-a07a-b6e66827e277" />
+
 </p>
 
 ### Screen and interfaces
