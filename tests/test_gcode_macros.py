@@ -5,6 +5,8 @@
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 import ast
+import importlib.util
+from functools import lru_cache
 import pathlib
 import shlex
 import unittest
@@ -25,6 +27,7 @@ SMART_PARK = ROOT / "KAMP" / "Smart_Park.cfg"
 MOTION_MACROS = (
     (BASE, "M600"),
     (BASE, "MOVE_SAFE"),
+    (BASE, "_PARK_XY"),
     (TIMELAPSE, "_TIMELAPSE_FINAL_PARK"),
     (CLIENT, "PAUSE"),
     (CLIENT, "_CLIENT_PAUSE"),
@@ -45,6 +48,24 @@ def macro_status(path, name, **overrides):
     return status
 
 
+@lru_cache(maxsize=None)
+def _client_config(screen):
+    spec = importlib.util.spec_from_file_location(
+        "parking_configfile", ROOT / ".py/klipper/patches/configfile.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    reader = module.PrinterConfig.__new__(module.PrinterConfig)
+    reader.printer = None
+    config = reader.read_config(str(ROOT / "config" / (screen + ".cfg")))
+    client = config.getsection("gcode_macro _CLIENT_VARIABLE")
+    return {option[len("variable_"):]: ast.literal_eval(client.get(option))
+            for option in client.get_prefix_options("variable_")}
+
+
+def client_status(screen="headless"):
+    return dict(_client_config(screen))
+
+
 def material_config():
     return macro_status(MATERIAL, "_MATERIAL_CONFIG")
 
@@ -58,6 +79,9 @@ def start_print_printer(display, bed_mesh, mesh="", zforce_leveling=False,
             zforce_leveling=zforce_leveling,
             zskip_leveling=zskip_leveling),
         "gcode_macro START_PRINT": {"preparation_done": True},
+        "gcode_macro _CLIENT_VARIABLE": client_status(
+            "stock" if display == 0 else "headless"),
+        "gcode_macro MOVE_SAFE": macro_status(BASE, "MOVE_SAFE"),
         "mod_params": {"variables": {
             "safe_z": 10,
             "chamber_light_mode": "MANUAL",
@@ -81,6 +105,7 @@ def start_print_printer(display, bed_mesh, mesh="", zforce_leveling=False,
 # stay terminal and are asserted as the observable handoff.
 START_PRINT_EXECUTION_CHAIN = (
     (BASE, "_START_PRINT"),
+    (BASE, "_PARK_XY"),
     (BASE, "_START_PRINT_PREPARE"),
     (BASE, "_CANCEL_DELAYED_COMMANDS"),
     (BASE, "_ENSURE_SERVICES_STARTED"),
@@ -144,6 +169,9 @@ def start_print_state(
     printer = {
         "gcode_macro _START_PRINT": start_status,
         "gcode_macro START_PRINT": {"preparation_done": preparation_done},
+        "gcode_macro _CLIENT_VARIABLE": client_status(
+            "stock" if display == 0 else "headless"),
+        "gcode_macro MOVE_SAFE": macro_status(BASE, "MOVE_SAFE"),
         "gcode_macro _ENSURE_SERVICES_STARTED": {"initialized": True},
         "mod_params": {"variables": {
             "safe_z": 10,
@@ -1107,8 +1135,7 @@ class MotionAndIntegrationMacroTest(unittest.TestCase):
                         pause_z_min=50, park_dz=50, homed="xyz"):
         return {
             "resurrection": {"supports_pause_markers": False},
-            "gcode_macro _CLIENT_VARIABLE": macro_status(
-                HEADLESS, "_CLIENT_VARIABLE"),
+            "gcode_macro _CLIENT_VARIABLE": client_status(),
             "gcode_macro RESUME": {"restore_idle_timeout": 0},
             "gcode_macro MOVE_SAFE": macro_status(BASE, "MOVE_SAFE"),
             "configfile": {"settings": {
@@ -1143,9 +1170,9 @@ class MotionAndIntegrationMacroTest(unittest.TestCase):
         targets = []
         for command in commands:
             tokens = command.split()
-            if not tokens or tokens[0] != "G1":
+            if not tokens or tokens[0] not in ("G1", "MOVE_PHYSICAL"):
                 continue
-            targets.extend(float(token[1:]) for token in tokens[1:]
+            targets.extend(float(token[1:].lstrip("=")) for token in tokens[1:]
                            if token.startswith(axis))
         return targets
 
@@ -1196,7 +1223,7 @@ class MotionAndIntegrationMacroTest(unittest.TestCase):
                     self.assertEqual(
                         self._axis_targets(commands, "Z"), [expected])
 
-    def test_pause_cancel_and_end_print_use_same_default_xy_park(self):
+    def test_pause_and_end_print_use_custom_park_and_cancel_keeps_override(self):
         for entry in ("PAUSE", "CANCEL_PRINT", "END_PRINT"):
             with self.subTest(entry=entry):
                 commands = execute_macro_chain(
@@ -1207,6 +1234,56 @@ class MotionAndIntegrationMacroTest(unittest.TestCase):
 
                 self.assertEqual(self._axis_targets(commands, "X"), [110])
                 self.assertEqual(self._axis_targets(commands, "Y"), [110])
+
+    def test_all_screen_configs_share_default_parking_coordinates(self):
+        for screen in ("stock", "headless", "feather", "guppy"):
+            with self.subTest(screen=screen):
+                client = client_status(screen)
+                self.assertEqual((client["custom_park_x"], client["custom_park_y"]),
+                                 (110., 110.))
+                if screen != "stock":
+                    self.assertTrue(client["park_at_cancel"])
+                    self.assertEqual(client["speed_move"], 300.)
+
+    def test_physical_park_defaults_and_overrides(self):
+        for client, params, expected in (
+                (None, {}, (110., 110., 6000.)),
+                ({}, {}, (110., 110., 6000.)),
+                ({"custom_park_x": 0.}, {}, (0., 110., 6000.)),
+                ({"custom_park_y": 104.}, {}, (110., 104., 6000.)),
+                ({"custom_park_x": None, "custom_park_y": "invalid"}, {},
+                 (110., 110., 6000.)),
+                ({"custom_park_x": 103., "custom_park_y": -999.},
+                 {"F": 3000}, (103., -110., 3000.))):
+            with self.subTest(client=client, params=params):
+                printer = {"gcode_macro MOVE_SAFE": macro_status(BASE, "MOVE_SAFE")}
+                if client is not None:
+                    printer["gcode_macro _CLIENT_VARIABLE"] = client
+                commands = render_macro(
+                    BASE, "_PARK_XY", printer=printer, params=params).commands
+                self.assertEqual(len(commands), 1)
+                name, *args = commands[0].split()
+                self.assertEqual(name, "MOVE_PHYSICAL")
+                values = dict(token.split("=", 1) for token in args)
+                self.assertEqual(tuple(float(values[k]) for k in ("X", "Y", "F")),
+                                 expected)
+
+    def test_explicit_pause_coordinates_and_cancel_fallback(self):
+        for entry, params, expected in (
+                ("PAUSE", {"X": 101}, (101, 104)),
+                ("PAUSE", {"Y": 0}, (103, 0)),
+                ("M600", {"X": 0, "Y": 80}, (0, 80)),
+                ("CANCEL_PRINT", {"REASON": "USER"}, (103, 104)),
+                ("END_PRINT", None, (103, 104))):
+            with self.subTest(entry=entry):
+                printer = self._motion_printer(100)
+                printer["gcode_macro _CLIENT_VARIABLE"].update(
+                    custom_park_x=103, custom_park_y=104,
+                    park_at_cancel_x=None, park_at_cancel_y=None)
+                commands = execute_macro_chain(
+                    MOTION_MACROS, entry, printer=printer, params=params)
+                self.assertEqual(self._axis_targets(commands, "X"), [expected[0]])
+                self.assertEqual(self._axis_targets(commands, "Y"), [expected[1]])
 
     def test_cancel_publishes_current_reason_before_base_cancel(self):
         printer = self._motion_printer(100)
@@ -1345,8 +1422,9 @@ class MotionAndIntegrationMacroTest(unittest.TestCase):
 
     def test_stock_final_photo_uses_same_bounded_corner_park(self):
         macros = ((STOCK, "END_PRINT"), (BASE, "MOVE_SAFE"),
-                  (TIMELAPSE, "_TIMELAPSE_FINAL_PARK"))
+                  (BASE, "_PARK_XY"), (TIMELAPSE, "_TIMELAPSE_FINAL_PARK"))
         printer = self._motion_printer(217)
+        printer["gcode_macro _CLIENT_VARIABLE"] = client_status("stock")
         printer["mod_params"]["variables"].update({
             "timelapse": True, "timelapse_final_frame": True,
             "stop_motor": 0})
@@ -1358,12 +1436,20 @@ class MotionAndIntegrationMacroTest(unittest.TestCase):
         self.assertEqual(self._axis_targets(parked, "X"), [110])
         self.assertEqual(self._axis_targets(parked, "Y"), [110])
         self.assertIn("G1 E-3 F3600", parked)
-        self.assertNotIn("G0 X105 Y105 F30000", parked)
+        self.assertFalse(any(command.startswith("MOVE_PHYSICAL X=")
+                             for command in parked))
 
         printer["mod_params"]["variables"]["timelapse_final_frame"] = False
         normal = execute_macro_chain(macros, "END_PRINT", printer=printer)
-        self.assertIn("G0 X110 Y110 F30000", normal)
+        self.assertEqual(self._axis_targets(normal, "X"), [110])
+        self.assertEqual(self._axis_targets(normal, "Y"), [110])
         self.assertFalse(self._axis_targets(normal, "Z"))
+
+        printer["gcode_macro _CLIENT_VARIABLE"].update(
+            custom_park_x=103., custom_park_y=104.)
+        custom = execute_macro_chain(macros, "END_PRINT", printer=printer)
+        self.assertEqual(self._axis_targets(custom, "X"), [103])
+        self.assertEqual(self._axis_targets(custom, "Y"), [104])
 
     def test_end_print_relative_lift_uses_gcode_position_with_active_mesh(self):
         printer = self._motion_printer(60, park_dz=1)
@@ -1926,6 +2012,24 @@ class StartPrintExecutionTest(unittest.TestCase):
                 self.assertEqual(machine.purges, [expected])
         machine = MacroMachine.start(use_kamp=True, disable_priming=True)
         self.assertFalse(machine.purges)
+
+    def test_start_print_custom_park_is_used_before_and_after_validation(self):
+        for display in (0, 1, 2, 3):
+            for requested, expected in (((103., 104.), (103., 104.)),
+                                        ((999., -999.), (110., -110.))):
+                with self.subTest(display=display, requested=requested):
+                    printer = start_print_state(display=display, mesh_validation=True)
+                    printer["gcode_macro _CLIENT_VARIABLE"].update(
+                        custom_park_x=requested[0], custom_park_y=requested[1])
+                    commands = execute_macro_chain(
+                        START_PRINT_EXECUTION_CHAIN, "_START_PRINT", printer=printer)
+                    positions = []
+                    for command in commands:
+                        if command.startswith("MOVE_PHYSICAL X="):
+                            args = dict(token.split("=", 1) for token in command.split()[1:])
+                            if "Y" in args and float(args["F"]) == 6000:
+                                positions.append((float(args["X"]), float(args["Y"])))
+                    self.assertEqual(positions, [expected, expected])
 
     def test_wild_bill_is_selected_for_non_kamp_priming(self):
         commands = run_start_print(

@@ -216,6 +216,18 @@ rotation_distance: 40
 
 Restart Klipper to apply the changes.
 
+### Parking position
+
+Ordinary parking before and after printing (and during pause on alternative screens) defaults to X=110, Y=110. To override it on any display, add to `user.cfg`:
+
+```cfg
+[gcode_macro _CLIENT_VARIABLE]
+variable_custom_park_x: 105.0
+variable_custom_park_y: 105.0
+```
+
+Start and end parking use physical machine coordinates. Client pause and cancel parking retain their G-code coordinate convention; explicit pause coordinates and cancel overrides take priority. The former custom-position enable flag is no longer needed. Adaptive Smart Park remains independent. Choose a position over the print surface, away from plastic bed retainers, before enabling nozzle sealing.
+
 ### Material slots
 
 Feather and filament-management macros share the material presets defined in [config/material.cfg](/config/material.cfg).

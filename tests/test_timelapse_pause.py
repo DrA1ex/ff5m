@@ -27,6 +27,7 @@ def load_module(name, path):
 GCODE = load_module("pause_test_gcode", ".py/klipper/patches/gcode.py")
 MOVE = load_module("pause_test_move", ".py/klipper/patches/extras/gcode_move.py")
 SENSOR = load_module("pause_test_sensor", ".py/klipper/patches/extras/temperature_sensor.py")
+PHYSICAL = load_module("pause_test_physical", ".py/klipper/plugins/physical_move.py")
 
 
 class ParkedPrint:
@@ -45,6 +46,18 @@ class ParkedPrint:
         printer.lookup_object.side_effect = lambda name: {"gcode": self.gcode, "toolhead": self.toolhead}[name]
         self.move = MOVE.GCodeMove(types.SimpleNamespace(get_printer=lambda: printer))
         self.move._handle_ready()
+        self.physical = PHYSICAL.PhysicalMove(types.SimpleNamespace(get_printer=lambda: printer))
+
+        def manual_move(position, speed):
+            target = list(self.move.last_position)
+            for axis, value in enumerate(position):
+                if value is not None:
+                    target[axis] = value
+            self.toolhead.move(target, speed)
+            self.toolhead.get_position.return_value = target
+            self.move.reset_last_position()
+
+        self.toolhead.manual_move.side_effect = manual_move
         self.status = {
             "mod_params": {"variables": {
                 "timelapse": True, "timelapse_park": True, "pause_z_min": 30,
@@ -55,7 +68,8 @@ class ParkedPrint:
             "gcode_macro TIMELAPSE_PRINT": {"enable": True},
             "gcode_macro HYPERLAPSE": {"run": False},
             "gcode_macro _TIMELAPSE_START_GUARD": {"waiting": False, "sd_held": held},
-            "gcode_macro _CLIENT_VARIABLE": {"user_cancel_macro": "", "idle_timeout": 600},
+            "gcode_macro _CLIENT_VARIABLE": {"user_cancel_macro": "", "idle_timeout": 600,
+                                              "custom_park_x": 110., "custom_park_y": 110.},
             "toolhead": {"extruder": "extruder", "homed_axes": "xyz", "axis_maximum": {"z": 230}},
             "extruder": {"can_extrude": hot, "target": 215},
             "heater_bed": {"target": 60},
@@ -73,6 +87,7 @@ class ParkedPrint:
             ("_TIMELAPSE_START_RESET", "gcode_macro"),
             ("_TIMELAPSE_FINAL_PARK", "gcode_macro"))]
         macros += [(ROOT / "macros/base.cfg", "MOVE_SAFE", "gcode_macro"),
+                   (ROOT / "macros/base.cfg", "_PARK_XY", "gcode_macro"),
                    (ROOT / "macros/headless.cfg", "END_PRINT", "gcode_macro")]
         macros += [(ROOT / "macros/client.cfg", name, "gcode_macro") for name in (
             "PAUSE", "RESUME", "_RESUME_REJECTED", "CANCEL_PRINT", "_CLIENT_PAUSE", "_CLIENT_EXTRUDE", "_CLIENT_RETRACT",
@@ -110,6 +125,8 @@ class ParkedPrint:
         handler = getattr(self.move, "cmd_" + move_name, None)
         if handler is not None:
             handler(gcmd)
+        elif name == "MOVE_PHYSICAL":
+            self.physical.cmd_MOVE_PHYSICAL(gcmd)
         elif name == "PAUSE_BASE":
             if not self.paused:
                 self.sd_paused = self.status["virtual_sdcard"]["is_active"]
@@ -504,7 +521,11 @@ class TimelapsePauseStateTest(unittest.TestCase):
         self.assertTrue(job.paused)
         self.assertFalse(job.status["virtual_sdcard"]["is_active"])
         self.assertEqual(job.status["gcode_macro RESUME"]["last_extruder_temp"], {"restore": True, "temp": 215})
-        self.assertAlmostEqual(job.move.get_status()["gcode_position"].x, 90)
+        status = job.move.get_status()
+        self.assertAlmostEqual(status["gcode_position"].x, 90)
+        self.assertAlmostEqual(status["gcode_position"].y, 80)
+        self.assertAlmostEqual(status["position"].x, 92)
+        self.assertAlmostEqual(status["position"].y, 77)
         job.runtime.run("RESUME")
         self.assert_restored(job)
         self.assertEqual(len(job.sd_starts), 1)
