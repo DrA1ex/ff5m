@@ -105,7 +105,7 @@ EXACT_ACTIONS = {
         "recovery.restore", "recovery.cleanup", "recovery.later"),
     ScreenPage.RECOVERY_CONFIRM: ("nav.back", "recovery.confirm"),
     ScreenPage.UPDATE_NOTIFICATION: (
-        "update.install", "update.later", "update.prev", "update.next",
+        "update.install", "update.later", "update.skip", "update.prev", "update.next",
         "update.reset", "update.reset.back", "update.reset.confirm"),
 }
 

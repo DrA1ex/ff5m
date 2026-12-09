@@ -651,6 +651,13 @@
       "description": "Minutes between successful checks."
     },
     {
+      "key": "feather_skipped_update_revision",
+      "type": "str",
+      "default": "",
+      "label": "Skipped Forge-X update revision",
+      "hidden": true
+    },
+    {
       "key": "cell_weight",
       "type": "int",
       "default": 0,

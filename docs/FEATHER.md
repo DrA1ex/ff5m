@@ -62,7 +62,7 @@ If the screen shows **CONNECTING**, you can wait or cancel the connection from t
 
 Open **MENU → CONTROL → SETTINGS** for screen brightness, chamber light, sound, and **COLOR THEME**. Select **MOD PARAMETERS** for Forge-X options. Check any restart requirement shown before applying a change. See [Configuration](CONFIGURATION.md#changing-forge-x-settings-from-feather) for more details.
 
-When an update notification appears while the printer is idle, select **UPDATE** to install it or **LATER** to dismiss that version until the printer or Klipper restarts.
+When an update notification appears while the printer is idle, select **UPDATE** to install it, **LATER** to dismiss it until the printer or Klipper restarts, or **SKIP UPDATE** to hide that revision permanently. Skipping does not disable update checks or prevent manual updates through Fluidd or Mainsail.
 
 ## Further help and limits
 

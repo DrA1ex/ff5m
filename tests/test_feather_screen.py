@@ -530,6 +530,26 @@ class FeatherUtilitiesTest(unittest.TestCase):
         self.assertFalse(allowed(
             FEATHER.ScreenPage.IDLE_HOME, "update.reset.confirm"))
 
+    def test_skip_update_dispatches_only_from_update_page(self):
+        controller = FEATHER.FeatherScreen.__new__(FEATHER.FeatherScreen)
+        controller.print_state = FEATHER.PrintState.IDLE
+        controller.reactor = mock.Mock()
+        controller.reactor.monotonic.return_value = 100.0
+        controller.last_action_time = float("-inf")
+        controller.pending_action = None
+        controller._blocking_operation_active = mock.Mock(return_value=False)
+        controller._current_dialog = mock.Mock(return_value=None)
+        controller._resolve_semantic_ui_action = mock.Mock(return_value=None)
+        controller.update_notification = mock.Mock()
+
+        controller.page = FEATHER.ScreenPage.IDLE_HOME
+        controller._dispatch_action("update.skip")
+        controller.update_notification.handle_action.assert_not_called()
+
+        controller.page = FEATHER.ScreenPage.UPDATE_NOTIFICATION
+        controller._dispatch_action("update.skip")
+        controller.update_notification.handle_action.assert_called_once_with("update.skip")
+
     def test_network_status_parser_is_bounded_to_public_fields(self):
         # Unknown keys must be silently dropped; only SNAPSHOT_KEYS survive.
         # SSIDs travel as base64 on the wire; STATE= is published explicitly.

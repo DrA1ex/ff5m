@@ -23,6 +23,7 @@ from ff5m_ui.screen import ScreenDialog, ScreenPage  # noqa: E402
 from ui import FeatherRenderer  # noqa: E402
 from ui.font_metrics import get_font_metrics  # noqa: E402
 from tests.feather_render_test_helper import RenderCapture, RenderFrame  # noqa: E402
+from tests.test_mod_params import ModParameterFixture  # noqa: E402
 
 
 class Reactor:
@@ -749,6 +750,7 @@ class ForgeXUpdateNotificationTest(unittest.TestCase):
         self.assertEqual(self.notification.recovery_files, tuple(files))
         self.assertEqual(self.host.page, ScreenPage.UPDATE_NOTIFICATION)
         self.assertIn("update.reset", self.host.renderer._buttons)
+        self.assertNotIn("update.skip", self.host.renderer._buttons)
         self.assertIn("update.next", self.host.renderer._buttons)
         first_page = "\n".join(self.host.draw_batches[-1])
         self.assertIn("file-0.sh", first_page)
@@ -856,6 +858,75 @@ class ForgeXUpdateNotificationTest(unittest.TestCase):
         self.assertTrue(frame.has_text("RESTART MANUALLY IF NEEDED"))
         self.assertGreater(frame.text("RESTART MANUALLY IF NEEDED").y,
                            frame.text("PRINTER WILL RESTART NOW").y)
+
+
+class ForgeXSkippedUpdateTest(ModParameterFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.host = Host()
+        self.host.params = self.manager
+        self.notification = self.host.update_notification
+
+    def offer_update(self):
+        self.notification.request_check()
+        self.notification.handle_status_response(status_response(self.notification))
+        self.assertEqual(self.host.page, ScreenPage.UPDATE_NOTIFICATION)
+
+    def test_skip_persists_and_periodic_checks_offer_new_revision(self):
+        self.offer_update()
+        frame = RenderFrame(self.host.draw_batches[-1], self.host.renderer)
+        for action in ("update.skip", "update.later", "update.install"):
+            self.assertIn(action, frame.buttons)
+        self.notification.handle_action("update.skip")
+        self.assertEqual(self.host.page, ScreenPage.IDLE_HOME)
+        self.assertEqual(self.manager.variables["feather_skipped_update_revision"], "b" * 40)
+        self.assertFalse(self.notification.maybe_present())
+
+        self.manager._reload()
+        restarted = Host()
+        restarted.params = self.manager
+        notification = restarted.update_notification
+        notification.start()
+        restarted.reactor.run_until(100.0 + STARTUP_DELAY)
+        self.assertEqual(len(restarted.webhooks.remote_calls), 1)
+        notification.handle_status_response(status_response(notification))
+        self.assertEqual(restarted.page, ScreenPage.IDLE_HOME)
+        restarted._show_page(ScreenPage.IDLE_HOME)
+        self.assertEqual(restarted.page, ScreenPage.IDLE_HOME)
+
+        restarted.reactor.run_until(
+            restarted.reactor.monotonic() + DEFAULT_UPDATE_INTERVAL_MINUTES * 60)
+        self.assertEqual(len(restarted.webhooks.remote_calls), 2)
+        notification.handle_status_response(status_response(notification, revision="c" * 40))
+        self.assertEqual(restarted.page, ScreenPage.UPDATE_NOTIFICATION)
+
+    def test_later_does_not_persist_skip(self):
+        self.offer_update()
+        self.notification.handle_action("update.later")
+        self.assertEqual(self.host.page, ScreenPage.IDLE_HOME)
+        self.manager._reload()
+
+        restarted = Host()
+        restarted.params = self.manager
+        restarted.update_notification.request_check()
+        restarted.update_notification.handle_status_response(
+            status_response(restarted.update_notification))
+        self.assertEqual(restarted.page, ScreenPage.UPDATE_NOTIFICATION)
+
+    def test_failed_skip_save_leaves_update_retryable(self):
+        self.offer_update()
+        with mock.patch.object(self.manager, "_save_all", side_effect=OSError("disk full")):
+            with self.assertLogs(level="ERROR"):
+                self.notification.handle_action("update.skip")
+        self.assertTrue(self.host.messages)
+        self.assertEqual(self.host.messages[-1][1], ScreenPage.UPDATE_NOTIFICATION)
+        self.assertEqual(self.manager.variables["feather_skipped_update_revision"], "")
+
+        self.host.dialog = None
+        self.notification.handle_action("update.skip")
+        self.assertEqual(self.host.page, ScreenPage.IDLE_HOME)
+        self.manager._reload()
+        self.assertEqual(self.manager.variables["feather_skipped_update_revision"], "b" * 40)
 
 
 if __name__ == "__main__":

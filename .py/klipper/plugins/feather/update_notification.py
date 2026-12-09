@@ -282,6 +282,14 @@ class ForgeXUpdateNotification:
             return None
         return self.available_version, self.available_revision
 
+    def _offer_dismissed(self):
+        offer = self._available_offer()
+        if offer is None:
+            return False
+        variables = getattr(getattr(self.host, "params", None), "variables", {})
+        return (offer == self.dismissed_offer
+                or self.available_revision == variables.get("feather_skipped_update_revision"))
+
     def _clear_available_offer(self):
         self.installed_version = None
         self.available_version = None
@@ -399,7 +407,7 @@ class ForgeXUpdateNotification:
         self.reset_confirmation = False
         logging.info("[feather_screen] update available: %s -> %s",
                      installed, available)
-        if (available, revision) == self.dismissed_offer:
+        if self._offer_dismissed():
             self._schedule_check(self.check_interval)
             return "ok"
         if not self.maybe_present():
@@ -417,7 +425,7 @@ class ForgeXUpdateNotification:
     def maybe_present(self):
         if (self.installing or self.dialog_visible
                 or self.available_version is None
-                or self._available_offer() == self.dismissed_offer
+                or self._offer_dismissed()
                 or not self._can_present()):
             return False
         self.change_page = 0
@@ -476,7 +484,8 @@ class ForgeXUpdateNotification:
                     "center", "middle", max_width=52))
             commands.append(self.host.renderer.fill(
                 CHANGELOG_PAGER_X + 9, counter_y - 1, 22, 2, ThemeColor.DIM))
-        buttons = (("update.later", "LATER", "enabled"),
+        buttons = (("update.skip", "SKIP UPDATE", "danger"),
+                   ("update.later", "LATER", "enabled"),
                    ("update.install", "UPDATE", "warning"))
         bounds = centered_button_row(
             (button[1] for button in buttons), 40, 370, 720,
@@ -657,10 +666,24 @@ class ForgeXUpdateNotification:
             return
         if not self.dialog_visible:
             return
-        if action == "update.later":
-            self.dismissed_offer = self._available_offer()
-            logging.info("[feather_screen] update dismissed: %s",
-                         self.available_version)
+        if action in ("update.later", "update.skip"):
+            if action == "update.skip":
+                if (self.installing or self.restart_notice or self.recovery_files
+                        or self._available_offer() is None):
+                    return
+                try:
+                    self.host.params.set_value(
+                        "feather_skipped_update_revision", self.available_revision)
+                except Exception:
+                    logging.exception("[feather_screen] unable to save skipped update")
+                    self.host._show_message(
+                        "Unable to skip Forge-X update", ScreenPage.UPDATE_NOTIFICATION)
+                    return
+                logging.info("[feather_screen] update skipped: %s", self.available_revision)
+            else:
+                self.dismissed_offer = self._available_offer()
+                logging.info("[feather_screen] update dismissed: %s",
+                             self.available_version)
             self.recovery_files = ()
             self.reset_confirmation = False
             self._schedule_check(self.check_interval)
