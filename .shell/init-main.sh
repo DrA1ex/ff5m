@@ -187,7 +187,7 @@ initialize() {
     optional apply_klipper_patches
 
     echo "// Restore config..."
-    required fix_config
+    optional fix_config
 
     # Stock config migration is optional.
     optional migrate_stock_config

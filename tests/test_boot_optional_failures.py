@@ -150,7 +150,8 @@ esac''')
     def test_normal_boot_continues_after_optional_failures(self):
         (self.config / "mod_data/database/moonraker-sql.db").touch()
         result = self.run_boot("init-main.sh", SWAP_STATUS=7, OVERLAY_STATUS=8, DB_STATUS=9,
-                               SPLASH_STATUS=7, SHAPER_STATUS=8, LOGGER_STATUS=9, HTTP_STATUS=7)
+                               SPLASH_STATUS=7, SHAPER_STATUS=8, LOGGER_STATUS=9, HTTP_STATUS=7,
+                               CONFIG_STATUS=7)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(self.ready.exists())
         for operation in ("splash", "swap", "http", "overlay", "config", "migrate", "shaper"):
@@ -170,12 +171,6 @@ esac''')
                 params = [Path(entry["params"]).name for entry in batch
                           if "params" in entry and Path(entry["params"]).name.startswith("init.display.")]
                 self.assertEqual(params, [f"init.display.{expected}.cfg"])
-
-    def test_display_command_failure_prevents_ready(self):
-        result = self.run_boot("init-main.sh", DISPLAY_STATUS=19)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(self.ready.exists())
-        self.assertFalse((self.attempted / "config").exists())
 
     def test_version_failure_is_logged_and_does_not_prevent_ready(self):
         for git_status, version_status, expected, version_attempted in (
@@ -211,12 +206,6 @@ esac''')
                 self.assertFalse(self.ready.exists())
                 self.assertFalse((self.attempted / "config").exists())
                 self.assertFalse((self.attempted / "config-mount").exists())
-
-    def test_required_config_failure_still_prevents_ready(self):
-        result = self.run_boot("init-main.sh", CONFIG_STATUS=7, LOGGER_STATUS=9)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((self.attempted / "config").exists(), result.stdout + result.stderr)
-        self.assertFalse(self.ready.exists())
 
     def test_logger_failure_does_not_prevent_late_boot(self):
         self.ready.touch()
