@@ -5,6 +5,7 @@
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 import importlib.util
+import io
 import os
 import pathlib
 import shutil
@@ -215,13 +216,15 @@ class VirtualSDMetadataTest(unittest.TestCase):
         cls.virtual_sd = module.VirtualSD.__new__(module.VirtualSD)
 
     def parse(self, path):
-        with open(path, "r", encoding="utf-8", newline="") as stream:
+        with open(path, "rb") as stream:
             stream.seek(0, os.SEEK_END)
             size = stream.tell()
-            return self.virtual_sd.parse_estimated_time(stream, size)
+            return self.virtual_sd.parse_metadata(stream, size)
 
     def test_reads_orcaslicer_estimated_extrusion_time(self):
-        self.assertEqual(self.parse(ORCA_FIXTURE), 150)
+        self.assertEqual(self.parse(ORCA_FIXTURE), {
+            "estimated_time": 150, "layer_count": 15, "object_height": 3.0,
+        })
 
     def test_keeps_legacy_estimated_printing_time_compatibility(self):
         with tempfile.NamedTemporaryFile(
@@ -229,7 +232,104 @@ class VirtualSDMetadataTest(unittest.TestCase):
             stream.write("G1 X1\n; estimated printing time = 1h 2m 3s\n")
             stream.flush()
 
-            self.assertEqual(self.parse(stream.name), 3723)
+            self.assertEqual(self.parse(stream.name), {"estimated_time": 3723})
+
+    def test_reads_bounded_header_and_footer(self):
+        header = b"; total layer number: 250\n; max_z_height: 50.04\n"
+        footer = b"; estimated printing time = 1h\n; layer_height = 0.2\n"
+        body = b"G1 X1\n" * 45000
+        expected = {"estimated_time": 3600, "layer_count": 250,
+                    "layer_height": 0.2, "object_height": 50.04}
+
+        data = header + body + footer
+        stream = mock.Mock(wraps=io.BytesIO(data))
+        self.assertEqual(self.virtual_sd.parse_metadata(stream, len(data)), expected)
+        self.assertEqual(stream.read.call_args_list, [mock.call(16 * 1024), mock.call(128 * 1024 + 1)])
+
+    def test_ignores_partial_metadata_at_read_boundaries(self):
+        head_size, tail_size = 16 * 1024, 128 * 1024
+        prefix = b";TIME:120\n"
+        tail = b";MAXZ:9\n; layer_height = 0.2\n"
+        tail = tail.ljust(tail_size, b" ")
+        for partial, rest in ((b";LAYER_COUNT:12", b"3\n"),
+                              (b"; \xc3", b"\xa9\n")):
+            with self.subTest(partial=partial):
+                head = prefix.ljust(head_size - len(partial) - 1, b" ") + b"\n" + partial
+                data = head + rest + b"G1 X1 " + tail
+                self.assertEqual(self.virtual_sd.parse_metadata(io.BytesIO(data), len(data)), {
+                    "estimated_time": 120, "layer_height": 0.2})
+
+        # A complete line exactly at the tail boundary must still be read.
+        data = head + rest + b"\n" + tail
+        self.assertEqual(self.virtual_sd.parse_metadata(io.BytesIO(data), len(data)), {
+            "estimated_time": 120, "object_height": 9.0, "layer_height": 0.2})
+
+    def test_ignores_invalid_metadata(self):
+        for data in (
+                b";LAYER_COUNT:0\n;MAXZ:0\n; layer_height = 0\n;TIME:0\n",
+                b";LAYER_COUNT:no\n;MAXZ:nan\n; layer_height = 0.2mm\n"
+                b"; estimated printing time = N/A\n; first_layer_height = 0.3mm\n"):
+            with self.subTest(data=data):
+                self.assertEqual(self.virtual_sd.parse_metadata(io.BytesIO(data), len(data)), {})
+
+    def test_reads_small_file_once(self):
+        data = b";LAYER_COUNT:250\n;TIME:3600\n"
+        stream = mock.Mock(wraps=io.BytesIO(data))
+        self.assertEqual(self.virtual_sd.parse_metadata(stream, len(data)), {
+            "estimated_time": 3600, "layer_count": 250})
+        stream.read.assert_called_once()
+
+    def test_reads_cura_and_prusa_metadata(self):
+        cura = (b";TIME:123\n;MINZ:0.24\n;MAXZ:50.04\n"
+                b";Layer height: 0.2\n;LAYER_COUNT:250\n")
+        prusa = (b"; layer_height = 0.2\n; first_layer_height = 120%\n"
+                 b"; total layers count = 250\n")
+
+        self.assertEqual(self.virtual_sd.parse_metadata(io.BytesIO(cura), len(cura)), {
+            "estimated_time": 123, "layer_count": 250, "layer_height": 0.2,
+            "object_height": 50.04, "first_layer_height": 0.24,
+        })
+        self.assertEqual(self.virtual_sd.parse_metadata(io.BytesIO(prusa), len(prusa)), {
+            "layer_count": 250, "layer_height": 0.2})
+
+    def test_reads_absolute_first_layer_height(self):
+        for name in ("first_layer_height", "initial_layer_print_height"):
+            with self.subTest(name=name):
+                data = ("; %s = 0.28\n; layer_height = 0.16\n" % name).encode("ascii")
+                self.assertEqual(self.virtual_sd.parse_metadata(io.BytesIO(data), len(data)), {
+                    "first_layer_height": 0.28, "layer_height": 0.16})
+
+    def test_ignores_layer_change_comments_and_moves(self):
+        data = b";BEFORE_LAYER_CHANGE\nG92 E0\n;50.04\n;Z:50.04\nG1 Z50.04\n"
+        self.assertEqual(self.virtual_sd.parse_metadata(io.BytesIO(data), len(data)), {})
+
+    def test_load_replaces_metadata_and_reset_clears_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            (root / "known.gcode").write_text(";LAYER_COUNT:250\n;TIME:3600\nG1 X1\n")
+            (root / "unknown.gcode").write_text("G1 X1\n")
+
+            sd = type(self.virtual_sd).__new__(type(self.virtual_sd))
+            sd.sdcard_dirname, sd.current_file, sd.work_timer = folder, None, None
+            sd.print_stats, sd.printer = mock.Mock(), mock.Mock()
+            gcmd = mock.Mock()
+            try:
+                sd.load_file(gcmd, "known.gcode")
+                self.assertEqual(sd.get_status(0)["gcode_metadata"], {
+                    "estimated_time": 3600, "layer_count": 250})
+                self.assertEqual(sd.current_file.tell(), 0)
+
+                sd.load_file(gcmd, "unknown.gcode")
+                self.assertEqual(sd.get_status(0)["gcode_metadata"], {})
+                sd.load_file(gcmd, "known.gcode")
+                sd._reset_file()
+                self.assertEqual(sd.get_status(0)["gcode_metadata"], {})
+
+                sd.load_file(gcmd, "known.gcode")
+                sd.do_cancel()
+                self.assertEqual(sd.get_status(0)["gcode_metadata"], {})
+            finally:
+                sd._reset_file()
 
 
 if __name__ == "__main__":

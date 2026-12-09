@@ -46,7 +46,7 @@ class LiveController(Controller, PrintingPagesMixin):
         self.virtual_sdcard = StatusObject({"progress": 0.25})
         self.path = "/data/part.gcode"
         self.virtual_sdcard.file_path = lambda: self.path
-        self.virtual_sdcard.estimate_print_time = 400
+        self.virtual_sdcard.status["gcode_metadata"] = {"estimated_time": 400}
         self.toolhead = StatusObject({"position": (0, 0, 3.25, 0)})
         self.pending_action, self.command_depth, self.debug = None, 0, False
         self.joystick_suppressed = None

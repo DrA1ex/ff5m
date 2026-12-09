@@ -1271,7 +1271,7 @@ class ScenarioCatalog:
                 return "/data/PREPARING_FIRST_LAYER_TEST.gcode"
 
             def get_status(self, _eventtime):
-                return {"progress": 0.0, "estimate_print_time": 900.0}
+                return {"progress": 0.0, "gcode_metadata": {"estimated_time": 900.0}}
 
             def is_active(self):
                 return True
@@ -1402,7 +1402,7 @@ class ScenarioCatalog:
                 return "/data/OPERATION_CONTEXT_VISUAL_TEST.gcode"
 
             def get_status(self, _eventtime):
-                return {"progress": 0.15, "estimate_print_time": 2800.0}
+                return {"progress": 0.15, "gcode_metadata": {"estimated_time": 2800.0}}
 
             def is_active(self):
                 return True

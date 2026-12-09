@@ -275,10 +275,7 @@ def _fxi1_mask_blob(image, color, first_row=0):
     return header + palette + payload
 
 
-def layer_progress(stats):
-    info = stats.get("info", {})
-    current = info.get("current_layer")
-    total = info.get("total_layer")
+def layer_progress(current, total):
     try:
         current_value = float(current)
         total_value = float(total)

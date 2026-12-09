@@ -375,6 +375,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.restart_pending = False
         self.startup_restarting = False
 
+        self._estimated_layer = None
         self._progress_floor = 0.0
         self._progress_source = None
         self._progress_start = (0.0, 0.0)
@@ -2647,6 +2648,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             # so a replaced file under the same path misses the old cache.
             self._cancel_gcode_preview()
             self.cancel_requested = False
+            self._estimated_layer = None
             self._progress_floor = 0.0
             self._progress_source = None
             restored = self._restored_print_active(self.state_time)

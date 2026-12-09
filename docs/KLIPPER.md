@@ -135,7 +135,7 @@ The shipped host-side changes are grouped by topic below, with links to their up
 
 ### Printing and recovery
 
-- **Virtual SD** — `virtual_sdcard.py` counts file positions in UTF-8 bytes (non-ASCII object names, recovery positions), hides dot-files and dot-directories from the file list, has `load_file()` for Power Loss Recovery, and reads the estimated print time from slicer footers using line-anchored comments.
+- **Virtual SD** — `virtual_sdcard.py` counts file positions in UTF-8 bytes (non-ASCII object names, recovery positions), hides dot-files and dot-directories from the file list, has `load_file()` for Power Loss Recovery, and reads bounded slicer header/footer metadata (estimated print time and layer geometry) using line-anchored comments.
 
   Based on: [600e89a](https://github.com/Klipper3d/klipper/commit/600e89a). History: [`e339689`](https://github.com/DrA1ex/klipper-ad5m/commit/e339689b2c02ffca0675298e1a9c5db619e41028), [`1498658`](https://github.com/DrA1ex/klipper-ad5m/commit/1498658d709f34c6a4198377af1f03cd0d5b8d67), [`96046e8`](https://github.com/DrA1ex/klipper-ad5m/commit/96046e8894bf6d6a9df4405f351963e0dd990d1c), [`a7c87f0`](https://github.com/DrA1ex/klipper-ad5m/commit/a7c87f03d812185b1af1ebcad0a070141202385d), [`5cfe60f`](https://github.com/DrA1ex/klipper-ad5m/commit/5cfe60f5c658990cf4a1332282abe4dd9a82240f).
 

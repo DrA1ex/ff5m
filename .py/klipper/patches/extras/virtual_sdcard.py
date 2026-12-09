@@ -2,7 +2,7 @@
 #
 # Changes:
 # - Skip hidden files and directories
-# - Publish slicer print-time metadata
+# - Publish slicer G-code metadata
 #
 # Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>
 #
@@ -10,7 +10,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import os, logging, io
-import re, sys
+import re, sys, math
 
 VALID_GCODE_EXTS = ['gcode', 'g', 'gco']
 
@@ -33,7 +33,7 @@ class VirtualSD:
         self.next_file_position = 0
         self.work_timer = None
         self.boundary_requested = False
-        self.estimate_print_time = None
+        self.gcode_metadata = {}
         # Error handling
         gcode_macro = self.printer.load_object(config, 'gcode_macro')
         self.on_error_gcode = gcode_macro.load_template(
@@ -106,7 +106,7 @@ class VirtualSD:
             'file_position': self.file_position,
             'file_size': self.file_size,
             'file_mtime_ns': self.file_mtime_ns,
-            'estimate_print_time': self.estimate_print_time,
+            'gcode_metadata': self.gcode_metadata,
         }
     def file_path(self):
         if self.current_file:
@@ -142,6 +142,7 @@ class VirtualSD:
         self.file_position = self.file_size = 0.
         self.file_mtime_ns = None
         self.boundary_requested = False
+        self.gcode_metadata = {}
     # G-Code commands
     def cmd_error(self, gcmd):
         raise gcmd.error("SD write not supported")
@@ -153,6 +154,7 @@ class VirtualSD:
         self.file_position = self.file_size = 0.
         self.file_mtime_ns = None
         self.boundary_requested = False
+        self.gcode_metadata = {}
         self.print_stats.reset()
         self.printer.send_event("virtual_sdcard:reset_file")
     cmd_SDCARD_RESET_FILE_help = "Clears a loaded SD File. Stops the print "\
@@ -213,7 +215,7 @@ class VirtualSD:
             f = io.open(fname, 'r', newline='')
             file_stat = os.fstat(f.fileno())
             fsize = file_stat.st_size
-            self.estimate_print_time = self.parse_estimated_time(f, fsize)
+            metadata = self.parse_metadata(f.buffer, fsize)
             f.seek(0)
         except:
             logging.exception("virtual_sdcard file open")
@@ -224,6 +226,7 @@ class VirtualSD:
         self.file_position = 0
         self.file_size = fsize
         self.file_mtime_ns = file_stat.st_mtime_ns
+        self.gcode_metadata = metadata
         self.print_stats.set_current_file(filename)
     def cmd_M24(self, gcmd):
         # Start/resume SD print
@@ -250,18 +253,49 @@ class VirtualSD:
         self.next_file_position = pos
     def is_cmd_from_sd(self):
         return self.cmd_from_sd
-    def parse_estimated_time(self, file, size):
-        READ_SIZE = 128 * 1024 # 128 KiB
-        file.seek(max(0, size - READ_SIZE), os.SEEK_SET)
-        footer_data = file.read(READ_SIZE)
+    def parse_metadata(self, file, size):
+        head_size, tail_size = 16 * 1024, 128 * 1024
+        file.seek(0)
+        if size <= head_size + tail_size:
+            data = file.read(head_size + tail_size)
+        else:
+            # Keep only complete lines at both read boundaries.
+            head = file.read(head_size).rpartition(b"\n")[0]
+            file.seek(size - tail_size - 1, os.SEEK_SET)
+            tail = file.read(tail_size + 1).partition(b"\n")[2]
+            data = tail + b"\n" + head
+        data = data.decode("utf-8", "replace")
 
+        number = r"(?:\d+(?:\.\d+)?|\.\d+)"
+        fields = (
+            ("layer_count", r"LAYER_COUNT|total layer number|total layers count|total_layers", r"\d{1,9}", int),
+            ("layer_height", r"layer[ _]height", number, float),
+            ("first_layer_height", r"first_layer_height|initial_layer_print_height|MINZ", number, float),
+            ("object_height", r"max_z_height|object_height|MAXZ", number, float),
+        )
+        metadata = {}
+        for key, names, pattern, convert in fields:
+            match = re.search(r"^[ \t]*;[ \t]*(?:" + names + r")[ \t]*[:=][ \t]*("
+                              + pattern + r")[ \t]*\r?$", data, re.IGNORECASE | re.MULTILINE)
+            value = convert(match.group(1)) if match else 0
+            if value > 0 and math.isfinite(value):
+                metadata[key] = value
+
+        estimate = self.parse_estimated_time(data)
+        if estimate:
+            metadata["estimated_time"] = estimate
+        return metadata
+
+    def parse_estimated_time(self, data):
         time_match = re.search(
             r'^[ \t]*;\s*(?:OrcaSlicer\s+)?estimated\s+'
             r'(?:printing|extrusion)\s+time[^\r\n]*',
-            footer_data, re.IGNORECASE | re.MULTILINE)
+            data, re.IGNORECASE | re.MULTILINE)
 
         if not time_match:
-            return None
+            match = re.search(r"^[ \t]*;[ \t]*TIME:[ \t]*(\d{1,9})[ \t]*\r?$",
+                              data, re.IGNORECASE | re.MULTILINE)
+            return int(match.group(1)) if match else None
 
         total_time = 0
         time_group = time_match.group()

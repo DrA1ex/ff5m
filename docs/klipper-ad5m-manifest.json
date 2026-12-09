@@ -6,7 +6,7 @@
       "sha256": "5f75d4e50494c0470a04ba0f8ec2e4ae5779fe5baa29759a7adac65673760085"
     }
   },
-  "commit": "f46b7e4695af6a1a5e4aa6f26d51d36d43aad9d7",
+  "commit": "2ae0780be6514f8095f9a254772c22d455499590",
   "fork": "https://github.com/DrA1ex/klipper-ad5m",
   "sources": {
     "klippy/chelper/__init__.py": {
@@ -83,7 +83,7 @@
     },
     "klippy/extras/virtual_sdcard.py": {
       "ff5m": ".py/klipper/patches/extras/virtual_sdcard.py",
-      "sha256": "6d64de316e1e7cb38dc1d74fccebe6caf2af6a1cc6edca5e586fca47ed3ae7b2"
+      "sha256": "3a07d8f983e344699483a6e67060cbedb89deacce8d23c141680303d49624277"
     },
     "klippy/gcode.py": {
       "ff5m": ".py/klipper/patches/gcode.py",

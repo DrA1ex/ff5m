@@ -197,9 +197,9 @@ class PrintingPagesMixin:
 
     def _gcode_preview_render_spec(self, stats=None):
         layer_state = None
-        if stats is not None and self._print_controls_ready():
-            layer_state = layer_progress(stats)
+        if stats is not None and self._print_started():
             eventtime = self.reactor.monotonic()
+            layer_state = layer_progress(*self._print_layers(eventtime, stats))
             if layer_state is None and self._restored_print_active(eventtime):
                 # Recovery seeks past the file header, so layer metadata may
                 # be unavailable. Use the same estimate as the progress bar.
@@ -440,6 +440,9 @@ class PrintingPagesMixin:
             return False
         if phase == TimelapsePhase.USER_PAUSE:
             return True
+        return self._print_started()
+
+    def _print_started(self):
         if getattr(self, "print_state", None) == PrintState.PREPARING:
             return False
         start = getattr(self, "start_print_macro", None)
@@ -467,8 +470,7 @@ class PrintingPagesMixin:
         progress = int(progress_value * 100)
         elapsed, remaining = self._print_time_values(
             eventtime, stats, progress_value)
-        info = stats.get("info", {})
-        current, total = info.get("current_layer"), info.get("total_layer")
+        current, total = self._print_layers(eventtime, stats)
         layer = "%s / %s" % (current if current is not None else "?",
                               total if total is not None else "?")
         toolhead = self.toolhead.get_status(eventtime)
@@ -482,6 +484,48 @@ class PrintingPagesMixin:
                   self._clock_duration(remaining), layer, round(height, 2))
         return progress, values
 
+    def _print_layers(self, eventtime, stats):
+        info = stats.get("info", {})
+        current, total = info.get("current_layer"), info.get("total_layer")
+        if current is not None and total is not None:
+            return current, total
+
+        metadata = self.virtual_sdcard.get_status(eventtime).get("gcode_metadata", {})
+        height = metadata.get("layer_height", 0)
+        first_height = metadata.get("first_layer_height", height)
+        max_z = metadata.get("object_height", 0)
+        if total is None:
+            total = metadata.get("layer_count")
+        if total is None and max_z and height:
+            total = max(1, 1 + round((max_z - first_height) / height))
+
+        if current is not None or not total:
+            return current, total
+
+        preparing = not self._print_started() or (stats.get("print_duration") or 0) <= 0
+        if preparing and not self._restored_print_active(eventtime):
+            return 0, total
+
+        max_z = max_z or total * height
+        if not max_z:
+            return current, total
+
+        pause = getattr(self, "pause_resume", None)
+        paused = pause is not None and pause.get_status(eventtime).get("is_paused")
+        if paused or stats.get("state") == "paused" or not self._print_controls_ready():
+            return getattr(self, "_estimated_layer", None), total
+
+        position = self.gcode_move.get_status(eventtime).get("gcode_position")
+        if position is not None:
+            z = position[2]
+            if height and metadata.get("first_layer_height"):
+                current = 1 + round((z - first_height) / height)
+            else:
+                current = round(z / max_z * total)
+            current = max(1, min(total, current))
+            self._estimated_layer = current
+        return current, total
+
     def _print_progress(self, eventtime, stats=None):
         stats = stats or self.print_stats.get_status(eventtime)
         status = self.virtual_sdcard.get_status(eventtime)
@@ -489,6 +533,8 @@ class PrintingPagesMixin:
         sd_progress = status.get("progress") or 0.0
 
         if not self._print_controls_ready():
+            if self._timelapse_phase() in (TimelapsePhase.FRAME, TimelapsePhase.FRAME_USER_PAUSE):
+                return getattr(self, "_progress_floor", 0.0)
             self._progress_start = (duration, sd_progress)
             self._progress_floor = 0.0
             self._progress_source = None
@@ -508,8 +554,7 @@ class PrintingPagesMixin:
         if m73_expiry > getattr(self, "_m73_start_expiry", 0.0):
             self._m73_active = True
         m73_progress = getattr(display_status, "progress", None)
-        estimate = (getattr(self.virtual_sdcard, "estimate_print_time", None)
-                    or status.get("estimate_print_time"))
+        estimate = status.get("gcode_metadata", {}).get("estimated_time")
 
         if getattr(self, "_m73_active", False) and m73_progress is not None:
             progress, source = m73_progress, "M73"
@@ -532,7 +577,8 @@ class PrintingPagesMixin:
         stats = stats or self.print_stats.get_status(eventtime)
         duration = float(stats.get("print_duration", 0.0) or 0.0)
         restored = self._restored_print_active(eventtime)
-        estimate = getattr(self.virtual_sdcard, "estimate_print_time", None)
+        metadata = self.virtual_sdcard.get_status(eventtime).get("gcode_metadata", {})
+        estimate = metadata.get("estimated_time")
         if not estimate:
             if restored:
                 return duration, None

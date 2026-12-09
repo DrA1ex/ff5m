@@ -2774,7 +2774,7 @@ class ControllerSafetyTest(unittest.TestCase):
             "info": {"current_layer": None, "total_layer": None},
         })
         controller.virtual_sdcard = StatusObject({"progress": 0.25})
-        controller.virtual_sdcard.estimate_print_time = 400.0
+        controller.virtual_sdcard.status["gcode_metadata"] = {"estimated_time": 400.0}
         controller.virtual_sdcard.file_path = lambda: "/data/test.gcode"
         controller.toolhead = StatusObject({
             "position": (10.0, 20.0, 9.75, 0.0), "homed_axes": "xyz"})
@@ -2796,6 +2796,156 @@ class ControllerSafetyTest(unittest.TestCase):
 
         self.assertIn("4.50 MM", "\n".join(batches[1]))
 
+    def test_print_layers_fall_back_to_file_metadata(self):
+        controller = ScenarioController.__new__(ScenarioController)
+        controller._print_controls_ready = lambda: True
+        controller.virtual_sdcard = StatusObject({"gcode_metadata": {
+            "layer_count": 250, "layer_height": 0.2, "object_height": 50.04,
+        }})
+        controller.gcode_move = StatusObject({"gcode_position": (0.0, 0.0, 1.04, 0.0)})
+        stats = {"print_duration": 10.0, "info": {}}
+        self.assertEqual(controller._print_layers(1.0, stats), (5, 250))
+
+        stats["info"] = {"current_layer": 7, "total_layer": 300}
+        self.assertEqual(controller._print_layers(1.0, stats), (7, 300))
+        stats["info"] = {"current_layer": 7}
+        self.assertEqual(controller._print_layers(1.0, stats), (7, 250))
+        stats["info"] = {"total_layer": 300}
+        self.assertEqual(controller._print_layers(1.0, stats), (6, 300))
+
+        stats["info"] = {}
+        for metadata, expected in (
+                ({"layer_count": 15, "object_height": 3.0}, (5, 15)),
+                ({"layer_count": 250, "layer_height": 0.2}, (5, 250)),
+                ({"object_height": 50.04, "layer_height": 0.2}, (5, 250)),
+                ({"layer_count": 250}, (None, 250)),
+                ({"object_height": 50.04}, (None, None)),
+                ({}, (None, None))):
+            with self.subTest(metadata=metadata):
+                controller.virtual_sdcard.status["gcode_metadata"] = metadata
+                self.assertEqual(controller._print_layers(1.0, stats), expected)
+
+        controller.virtual_sdcard.status["gcode_metadata"] = {"layer_count": 15, "object_height": 3.0}
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 4.0, 0.0)
+        self.assertEqual(controller._print_layers(1.0, stats), (15, 15))
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 0.0, 0.0)
+        self.assertEqual(controller._print_layers(1.0, stats), (1, 15))
+        controller._print_controls_ready = lambda: False
+        self.assertEqual(controller._print_layers(1.0, stats), (1, 15))
+        controller._print_controls_ready = lambda: True
+        stats["print_duration"] = 0.0
+        self.assertEqual(controller._print_layers(1.0, stats), (0, 15))
+
+    def test_estimated_layers_account_for_first_layer_height(self):
+        controller = ScenarioController.__new__(ScenarioController)
+        controller.reactor = Reactor()
+        controller.print_state = FEATHER.PrintState.PRINTING
+        controller.start_print_macro = SimpleNamespace(variables={"print_started": False})
+        controller.virtual_sdcard = StatusObject({"gcode_metadata": {
+            "layer_count": 100, "object_height": 16.12,
+            "first_layer_height": 0.28, "layer_height": 0.16,
+        }})
+        controller.gcode_move = StatusObject({"gcode_position": (0.0, 0.0, 1.6, 0.0)})
+        stats = {"state": "printing", "print_duration": 10.0, "info": {}}
+        self.assertEqual(controller._print_layers(1.0, stats), (0, 100))
+
+        controller.start_print_macro.variables["print_started"] = True
+        for z, expected in ((0.28, 1), (0.44, 2), (3.16, 19), (3.32, 20), (16.12, 100)):
+            with self.subTest(z=z):
+                controller.gcode_move.status["gcode_position"] = (0.0, 0.0, z, 0.0)
+                self.assertEqual(controller._print_layers(1.0, stats), (expected, 100))
+
+        del controller.virtual_sdcard.status["gcode_metadata"]["layer_count"]
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 0.28, 0.0)
+        self.assertEqual(controller._print_layers(1.0, stats), (1, 100))
+
+    def test_print_layers_at_start_and_recovery(self):
+        controller = ScenarioController.__new__(ScenarioController)
+        controller.reactor = Reactor()
+        controller.virtual_sdcard = StatusObject({"gcode_metadata": {
+            "layer_count": 250, "object_height": 50.0,
+        }})
+        controller.gcode_move = StatusObject({"gcode_position": (0.0, 0.0, 30.0, 0.0)})
+        controller.resurrection = StatusObject({"state": "idle", "restored": False})
+        controller.print_state = FEATHER.PrintState.PREPARING
+        controller.start_print_macro = SimpleNamespace(variables={"print_started": False})
+        stats = {"state": "printing", "print_duration": 0.0, "info": {}}
+
+        self.assertEqual(controller._print_layers(1.0, stats), (0, 250))
+        stats["print_duration"] = 10.0
+        controller.print_state = FEATHER.PrintState.PRINTING
+        self.assertEqual(controller._print_layers(1.0, stats), (0, 250))
+
+        controller.start_print_macro.variables["print_started"] = True
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 0.2, 0.0)
+        self.assertEqual(controller._print_layers(1.0, stats), (1, 250))
+
+        stats["print_duration"] = 0.0
+        controller.resurrection.status["restored"] = True
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 30.0, 0.0)
+        self.assertEqual(controller._print_layers(1.0, stats), (150, 250))
+
+        stats["info"] = {"current_layer": 149, "total_layer": 250}
+        self.assertEqual(controller._print_layers(1.0, stats), (149, 250))
+        stats["info"] = {}
+        controller.virtual_sdcard.status["gcode_metadata"] = {"layer_count": 250}
+        self.assertEqual(controller._print_layers(1.0, stats), (None, 250))
+
+        controller.resurrection.status.update(state="idle", restored=False)
+        controller.virtual_sdcard.status["gcode_metadata"]["object_height"] = 50.0
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 0.2, 0.0)
+        stats["print_duration"] = 1.0
+        self.assertEqual(controller._print_layers(1.0, stats), (1, 250))
+
+    def test_estimated_layer_freezes_during_pause_and_timelapse(self):
+        controller = ScenarioController.__new__(ScenarioController)
+        controller.virtual_sdcard = StatusObject({"gcode_metadata": {
+            "layer_count": 250, "object_height": 50.0,
+        }})
+        controller.gcode_move = StatusObject({"gcode_position": (0.0, 0.0, 30.0, 0.0)})
+        controller.pause_resume = StatusObject({"is_paused": False})
+        controller._print_controls_ready = lambda: True
+        stats = {"state": "printing", "print_duration": 10.0, "info": {}}
+        self.assertEqual(controller._print_layers(1.0, stats), (150, 250))
+
+        controller.pause_resume.status["is_paused"] = True
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 50.0, 0.0)
+        self.assertEqual(controller._print_layers(2.0, stats), (150, 250))
+
+        controller.pause_resume.status["is_paused"] = False
+        stats["state"] = "paused"
+        self.assertEqual(controller._print_layers(3.0, stats), (150, 250))
+
+        stats["state"] = "printing"
+        controller._print_controls_ready = lambda: False
+        self.assertEqual(controller._print_layers(4.0, stats), (150, 250))
+        stats["info"] = {"current_layer": 149, "total_layer": 250}
+        self.assertEqual(controller._print_layers(4.0, stats), (149, 250))
+
+        stats["info"] = {}
+        controller._print_controls_ready = lambda: True
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 30.2, 0.0)
+        self.assertEqual(controller._print_layers(5.0, stats), (151, 250))
+
+    def test_estimated_layer_ignores_live_z_offset(self):
+        from tests.test_gcode_origin import HomingHarness
+
+        motion = HomingHarness()
+        controller = ScenarioController.__new__(ScenarioController)
+        controller.virtual_sdcard = StatusObject({"gcode_metadata": {
+            "layer_count": 250, "object_height": 50.0,
+        }})
+        controller.gcode_move = motion.move
+        controller._print_controls_ready = lambda: True
+        stats = {"state": "printing", "print_duration": 10.0, "info": {}}
+
+        motion.run("G90\nG1 Z30 F600")
+        self.assertEqual(controller._print_layers(1.0, stats), (150, 250))
+        for adjustment in (0.25, -0.5):
+            motion.run("SET_GCODE_OFFSET Z_ADJUST=%s MOVE=1" % adjustment)
+            self.assertAlmostEqual(motion.move.get_status()["gcode_position"][2], 30.0)
+            self.assertEqual(controller._print_layers(1.0, stats), (150, 250))
+
     def test_print_progress_uses_sd_position_and_never_moves_backwards(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.reactor = Reactor()
@@ -2806,7 +2956,6 @@ class ControllerSafetyTest(unittest.TestCase):
             "progress": None, "expire_progress": 0.0})()
         controller.print_stats = StatusObject({"print_duration": 0.0})
         sdcard = StatusObject({"progress": 0.12})
-        sdcard.estimate_print_time = None
         controller.virtual_sdcard = sdcard
 
         self.assertEqual(controller._print_progress(1.0), 0.12)
@@ -2825,8 +2974,7 @@ class ControllerSafetyTest(unittest.TestCase):
             "progress": 0.37, "expire_progress": 25.0})()
         controller.print_stats = StatusObject({"print_duration": 50.0})
         controller.virtual_sdcard = StatusObject({
-            "progress": 0.80, "estimate_print_time": 100.0})
-        controller.virtual_sdcard.estimate_print_time = 100.0
+            "progress": 0.80, "gcode_metadata": {"estimated_time": 100.0}})
 
         self.assertEqual(controller._print_progress(20.0), 0.37)
         self.assertEqual(controller._progress_source, "M73")
@@ -2844,8 +2992,7 @@ class ControllerSafetyTest(unittest.TestCase):
             "progress": 0.75, "expire_progress": 10.0})()
         controller.print_stats = StatusObject({"print_duration": 25.0})
         controller.virtual_sdcard = StatusObject({
-            "progress": 0.80, "estimate_print_time": 100.0})
-        controller.virtual_sdcard.estimate_print_time = 100.0
+            "progress": 0.80, "gcode_metadata": {"estimated_time": 100.0}})
 
         self.assertEqual(controller._print_progress(20.0), 0.25)
         self.assertEqual(controller._progress_source, "TIME")
@@ -2864,8 +3011,7 @@ class ControllerSafetyTest(unittest.TestCase):
             "print_started": False}})()
         controller.print_stats = StatusObject({"print_duration": 52.0})
         controller.virtual_sdcard = StatusObject({
-            "progress": 0.40, "estimate_print_time": 100.0})
-        controller.virtual_sdcard.estimate_print_time = 100.0
+            "progress": 0.40, "gcode_metadata": {"estimated_time": 100.0}})
 
         self.assertEqual(controller._print_progress(1.0), 0.0)
         self.assertEqual(controller._progress_floor, 0.0)
@@ -2888,7 +3034,6 @@ class ControllerSafetyTest(unittest.TestCase):
             "print_started": False}})()
         controller.print_stats = StatusObject({"print_duration": 10.0})
         controller.virtual_sdcard = StatusObject({"progress": 0.52})
-        controller.virtual_sdcard.estimate_print_time = None
 
         self.assertEqual(controller._print_progress(1.0), 0.0)
         controller.start_print_macro.variables["print_started"] = True
@@ -2914,7 +3059,7 @@ class ControllerSafetyTest(unittest.TestCase):
             "state": "printing", "print_duration": 0.0,
             "total_duration": 105.0})
         controller.virtual_sdcard = StatusObject({"progress": 0.52})
-        controller.virtual_sdcard.estimate_print_time = 200.0
+        controller.virtual_sdcard.status["gcode_metadata"] = {"estimated_time": 200.0}
         controller.display_status = type("Display", (), {
             "progress": None, "expire_progress": 0.0})()
         controller._record_current_print = mock.Mock()
@@ -3058,6 +3203,10 @@ class ControllerSafetyTest(unittest.TestCase):
                 controller.reactor = Reactor()
                 controller.resurrection = StatusObject({
                     "restored": restored})
+                controller._estimated_layer = 123
+                controller.virtual_sdcard = StatusObject({"gcode_metadata": {
+                    "layer_count": 250, "object_height": 50.0,
+                }})
                 controller._progress_floor = 0.91
                 controller._progress_source = "OLD"
                 controller._progress_start = (10.0, 0.8)
@@ -3074,9 +3223,37 @@ class ControllerSafetyTest(unittest.TestCase):
                 self.assertEqual(
                     controller._progress_start, expected_start)
                 self.assertEqual(controller._progress_floor, 0.0)
+                self.assertEqual(controller._print_layers(1.0, {
+                    "state": "paused", "print_duration": 10.0, "info": {},
+                }), (None, 250))
                 self.assertIsNone(controller._progress_source)
                 self.assertFalse(controller._m73_active)
                 self.assertFalse(controller.cancel_requested)
+
+    def test_estimated_layer_is_reset_between_prints(self):
+        controller = self._recovered_print_update_controller()
+        controller.resurrection.status["restored"] = False
+        controller.print_state = FEATHER.PrintState.PRINTING
+        controller.virtual_sdcard.status["gcode_metadata"] = {
+            "layer_count": 250, "object_height": 50.0}
+        controller.gcode_move = StatusObject({"gcode_position": (0.0, 0.0, 50.0, 0.0)})
+        controller._show_page = mock.Mock()
+        controller._show_print_result = mock.Mock()
+        stats = {"state": "printing", "print_duration": 100.0, "info": {}}
+        self.assertEqual(controller._print_layers(1.0, stats), (250, 250))
+
+        controller._change_print_state(FEATHER.PrintState.IDLE, "complete")
+        controller.virtual_sdcard.status["gcode_metadata"] = {
+            "layer_count": 100, "object_height": 20.0}
+        controller.start_print_macro = SimpleNamespace(variables={"print_started": False})
+        controller._change_print_state(FEATHER.PrintState.PREPARING, "printing")
+        stats["print_duration"] = 0.0
+        self.assertEqual(controller._print_layers(2.0, stats), (0, 100))
+
+        controller.start_print_macro.variables["print_started"] = True
+        controller._change_print_state(FEATHER.PrintState.PRINTING, "printing")
+        stats.update(state="paused", print_duration=10.0)
+        self.assertEqual(controller._print_layers(3.0, stats), (None, 100))
 
     def test_recovered_progress_prefers_m73_and_never_moves_backwards(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -3092,7 +3269,7 @@ class ControllerSafetyTest(unittest.TestCase):
             "print_started": True}})()
         controller.print_stats = StatusObject({"print_duration": 5.0})
         controller.virtual_sdcard = StatusObject({"progress": 0.52})
-        controller.virtual_sdcard.estimate_print_time = 200.0
+        controller.virtual_sdcard.status["gcode_metadata"] = {"estimated_time": 200.0}
 
         self.assertEqual(controller._print_progress(1.0), 0.55)
         self.assertEqual(controller._progress_source, "M73")

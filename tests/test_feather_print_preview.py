@@ -46,13 +46,12 @@ class ScenarioController(FEATHER.FeatherScreen):
 class RuntimeSd:
     def __init__(self, path):
         self.path = path
-        self.estimate_print_time = 400.0
 
     def file_path(self):
         return self.path
 
     def get_status(self, _eventtime):
-        return {"progress": 0.25}
+        return {"progress": 0.25, "gcode_metadata": {"estimated_time": 400.0}}
 
 
 class PreviewReactor(Reactor):
@@ -782,6 +781,46 @@ class PrintPreviewLifecycleTest(unittest.TestCase):
         self.assertEqual(layers[2], 0.0)
         self.assertEqual(colorize_preview(image, layers, pending, printed),
                          colorize_preview(image, None, pending, pending))
+
+    def test_estimated_preview_and_progress_survive_timelapse_parking(self):
+        controller = _controller("/data/model.gcode")
+        controller.virtual_sdcard = StatusObject({
+            "progress": 0.25, "gcode_metadata": {
+                "estimated_time": 400, "layer_count": 3, "object_height": 30.0},
+        })
+        controller.gcode_move = StatusObject({"gcode_position": (0.0, 0.0, 10.0, 0.0)})
+        controller.pause_resume = StatusObject({"is_paused": False})
+        frame = {"is_paused": False}
+        controller.timelapse_state = make_timelapse_state(
+            frame=frame, paused=controller.pause_resume)
+        stats = controller.print_stats.status
+        stats["info"] = {}
+        image = decode_fxi1(_preview_fixture_blob())
+        image["bounds"] = (18, 20)
+
+        key, layers, pending, printed = controller._gcode_preview_render_spec(stats)
+        self.assertEqual(layers[:2], (1, 3))
+        self.assertEqual(_foreground_rows(colorize_preview(image, layers, pending, printed)[-1]), {20})
+        self.assertEqual(controller._print_progress(100.0, stats), 0.25)
+
+        controller.pause_resume.status["is_paused"] = True
+        frame["is_paused"] = True
+        stats["state"] = "paused"
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 30.0, 0.0)
+        parked = controller._gcode_preview_render_spec(stats)
+        self.assertEqual(parked[:2], (key, layers))
+        self.assertEqual(controller._print_progress(101.0, stats), 0.25)
+
+        frame["is_paused"] = False
+        self.assertEqual(controller._gcode_preview_render_spec(stats)[:2], (key, layers))
+
+        controller.pause_resume.status["is_paused"] = False
+        stats.update(state="printing", print_duration=200)
+        controller.gcode_move.status["gcode_position"] = (0.0, 0.0, 20.0, 0.0)
+        _, layers, pending, printed = controller._gcode_preview_render_spec(stats)
+        self.assertEqual(layers[:2], (2, 3))
+        self.assertEqual(_foreground_rows(colorize_preview(image, layers, pending, printed)[-1]), {19, 20})
+        self.assertEqual(controller._print_progress(200.0, stats), 0.5)
 
     def test_restored_preview_uses_existing_progress_until_layers_available(self):
         controller = _controller("/data/model.gcode")
