@@ -45,6 +45,7 @@ class ZipDeploy(AppDeploy):
         elif self.type == AppType.WEB:
             self.prefix = f"Web Client {self.name}: "
         self.repo = config.get('repo').strip().strip("/")
+        self._configured_repo = self.repo
         self.owner, self.project_name = self.repo.split("/", 1)
         self.persistent_files: List[str] = []
         self.warnings: List[str] = []
@@ -81,26 +82,29 @@ class ZipDeploy(AppDeploy):
         if self.persistent_files:
             self.log_info(f"Configured persistent files: {self.persistent_files}")
 
+    def _get_path_error(self) -> Optional[str]:
+        if not self._path_writable:
+            return f"Location at option 'path: {self.path}' is not writable."
+        if not self.path.is_dir():
+            return f"Location at option 'path: {self.path}' is not a directory."
+
+        repo_parent = source_info.find_git_repo(self.path)
+        homedir = pathlib.Path("~").expanduser()
+        if repo_parent is not None and repo_parent != homedir:
+            return (
+                f"Location at option 'path: {self.path}' is within a git repo. Found "
+                f".git folder at '{repo_parent.joinpath('.git')}'"
+            )
+        return None
+
     async def _validate_release_info(self) -> None:
         self._is_valid = False
         self._is_fallback = False
         eventloop = self.server.get_event_loop()
         self.warnings.clear()
-        repo_parent = source_info.find_git_repo(self.path)
-        homedir = pathlib.Path("~").expanduser()
-        if not self._path_writable:
-            self.warnings.append(
-                f"Location at option 'path: {self.path}' is not writable."
-            )
-        elif not self.path.is_dir():
-            self.warnings.append(
-                f"Location at option 'path: {self.path}' is not a directory."
-            )
-        elif repo_parent is not None and repo_parent != homedir:
-            self.warnings.append(
-                f"Location at option 'path: {self.path}' is within a git repo. Found "
-                f".git folder at '{repo_parent.joinpath('.git')}'"
-            )
+        path_error = self._get_path_error()
+        if path_error is not None:
+            self.warnings.append(path_error)
         else:
             rinfo = self.path.joinpath("release_info.json")
             if rinfo.is_file():
@@ -254,17 +258,23 @@ class ZipDeploy(AppDeploy):
         self.last_error = ""
         return result
 
-    async def _get_remote_version(self) -> None:
-        result = await self._fetch_github_version()
-        if not result:
-            return
-        self.remote_version = result.get('name', "?")
-        release_asset: Dict[str, Any] = result.get('assets', [{}])[0]
+    async def _get_remote_version(self, repo: Optional[str] = None) -> bool:
+        result = await self._fetch_github_version(repo)
+        assets = result.get('assets', [])
+        if not assets:
+            return False
+        remote_version = result.get('name') or result.get('tag_name')
+        release_asset: Dict[str, Any] = assets[0]
         dl_url: str = release_asset.get('browser_download_url', "?")
+        if not remote_version or remote_version == "?" or not dl_url or dl_url == "?":
+            return False
+
         content_type: str = release_asset.get('content_type', "?")
         size: int = release_asset.get('size', 0)
+        self.remote_version = remote_version
         self.dl_info = (dl_url, content_type, size)
         self._is_prerelease = result.get('prerelease', False)
+        return True
 
     def _log_zipapp_info(self):
         warn_str = ""
@@ -335,7 +345,7 @@ class ZipDeploy(AppDeploy):
         is_recover: bool = False,
         force_dep_update: bool = False
     ) -> bool:
-        if not self._is_valid:
+        if not self._is_valid and not is_recover:
             raise self.server.error(
                 f"{self.prefix}Invalid install detected, aborting update"
             )
@@ -384,20 +394,41 @@ class ZipDeploy(AppDeploy):
         if dep_info is not None:
             await self._update_dependencies(dep_info, force_dep_update)
         self.version = self.remote_version
+        if is_recover:
+            self.repo = self._configured_repo
+            self.owner, self.project_name = self.repo.split("/", 1)
+            self.anomalies.clear()
         await self._validate_release_info()
         if self._is_valid and rollback_info is None:
             self.rollback_version = current_version
             self.rollback_repo = self.repo
         self._log_zipapp_info()
         self._save_state()
+        if is_recover and not self._is_valid:
+            raise self.server.error(
+                f"{self.prefix}Recovery failed to validate installation"
+            )
         await self.restart_service()
-        msg = "Update Finished..." if rollback_info is None else "Rollback Complete"
+        if is_recover:
+            msg = "Recovery Complete"
+        else:
+            msg = "Update Finished..." if rollback_info is None else "Rollback Complete"
         self.notify_status(msg, is_complete=True)
         return True
 
     async def recover(
         self, hard: bool = False, force_dep_update: bool = False
     ) -> None:
+        path_error = self._get_path_error()
+        if path_error is not None:
+            raise self.server.error(f"{self.prefix}{path_error}")
+
+        # Use the configured repository, not metadata from the broken install.
+        if not await self._get_remote_version(self._configured_repo):
+            raise self.server.error(
+                f"{self.prefix}Unable to locate recovery release"
+            )
+
         await self.update(self.dl_info, True, force_dep_update)
 
     async def rollback(self) -> bool:

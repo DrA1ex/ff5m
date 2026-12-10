@@ -456,8 +456,8 @@ class UpdateManager:
         updater = self.updaters.get(app, None)
         if updater is None:
             raise self.server.error(f"Updater {app} not available", 404)
-        elif not isinstance(updater, GitDeploy):
-            raise self.server.error(f"Upater {app} is not a Git Repo Type")
+        elif not isinstance(updater, (GitDeploy, ZipDeploy)):
+            raise self.server.error(f"Updater {app} does not support recovery")
         async with self.cmd_request_lock:
             self.cmd_helper.set_update_info(f"recover_{app}", id(web_request))
             try:
