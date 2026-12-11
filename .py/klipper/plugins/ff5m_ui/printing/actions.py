@@ -22,6 +22,7 @@ class PrintingRoute(Enum):
     MORE_CLOSE = "more.close"
     MORE_FILAMENT = "more.filament"
     MORE_EXCLUDE = "more.exclude"
+    MORE_HEAT = "more.heat"
     EXCLUDE_BACK = "exclude.back"
     EXCLUDE_PREV = "exclude.prev"
     EXCLUDE_NEXT = "exclude.next"

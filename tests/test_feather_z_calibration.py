@@ -11,7 +11,9 @@ import sys
 import unittest
 from types import SimpleNamespace
 
-from tests.test_bed_mesh_validation import Command, Coord, GCodeMove
+from tests.test_bed_mesh_validation import Command, Coord, GCodeMove, load_module
+
+PHYSICAL = load_module('physical_move', '.py/klipper/plugins/physical_move.py')
 from tests.gcode_macro_harness import load_macro, render_macro
 
 
@@ -45,6 +47,8 @@ class PaperMotionHarness(ZCAL.FeatherZCalibrationMixin):
         self.move.extrude_factor = 1.0
         self.move.saved_states = {}
         self.move.move_with_transform = self._move
+        self.physical = PHYSICAL.PhysicalMove.__new__(PHYSICAL.PhysicalMove)
+        self.physical.printer = SimpleNamespace(lookup_object=lambda name: self)
         self.reactor = SimpleNamespace(monotonic=lambda: 0.0)
         self.probe = SimpleNamespace(
             get_status=lambda eventtime: {"last_z_result": -0.625})
@@ -55,6 +59,14 @@ class PaperMotionHarness(ZCAL.FeatherZCalibrationMixin):
         self.position[:] = position
         self.moves.append((list(position), speed))
 
+    def manual_move(self, coordinates, speed):
+        position = list(self.position)
+        for index, value in enumerate(coordinates):
+            if value is not None:
+                position[index] = value
+        self._move(position, speed)
+        self.move.last_position[:] = self.position
+
     def _run_script(self, script, show_notice=True):
         for line in script.splitlines():
             name, *arguments = shlex.split(line)
@@ -64,6 +76,9 @@ class PaperMotionHarness(ZCAL.FeatherZCalibrationMixin):
                 continue
             params = dict(word.split("=", 1) for word in arguments
                           if "=" in word)
+            if name == "MOVE_PHYSICAL":
+                self.physical.cmd_MOVE_PHYSICAL(Command(params))
+                continue
             if name == "MOVE_SAFE":
                 path = pathlib.Path(__file__).parents[1] / "macros" / "base.cfg"
                 rendered = render_macro(path, name, params=params, printer={
@@ -169,6 +184,20 @@ class ZCalibrationMotionTest(unittest.TestCase):
                 self.harness._move_z_paper(-0.01)
 
 
+class ZRoundingTest(unittest.TestCase):
+    def test_millimeters_round_half_up_to_a_thousandth_as_written(self):
+        # As binary floats 2.0005 and 0.0005 lie just below the tie; the written value is what counts.
+        for value, rounded in ((2.0005, 2.001), (0.0005, 0.001), (-0.0005, -0.001), (1.2344, 1.234),
+                               (-1.2346, -1.235), (0.1, 0.1), (5, 5.0), ("0.0125", 0.013)):
+            with self.subTest(value=value):
+                self.assertEqual(ZCAL.round_mm(value), rounded)
+
+    def test_the_average_is_rounded_after_it_is_taken(self):
+        self.assertEqual(ZCAL.rounded_average((0.001, 0.002)), 0.002)
+        self.assertEqual(ZCAL.rounded_average((-0.1, -0.2, -0.3)), -0.2)
+        self.assertIsNone(ZCAL.rounded_average(()))
+
+
 class ZCalibrationStateTest(unittest.TestCase):
     def test_session_uses_the_canonical_default_paper_step(self):
         self.assertEqual(
@@ -242,6 +271,23 @@ class ZCalibrationStateTest(unittest.TestCase):
         self.assertAlmostEqual(session.candidate, 1.25)
         self.assertAlmostEqual(session.reset(), 0.25)
         self.assertAlmostEqual(session.candidate, 0.0)
+
+    def test_switching_reference_modes_and_zones_clears_previous_probe(self):
+        session = ZCAL.ZCalibrationSession()
+        session.begin(0.0, None, "", -0.25, False)
+        session.choose_zone("center")
+        session.set_manual_start(1.5)
+        self.assertAlmostEqual(session.candidate, 1.25)
+        self.assertIsNone(session.trigger_z)
+
+        session.choose_zone("rear_left")
+        self.assertIsNone(session.candidate)
+        self.assertIsNone(session.trigger_z)
+        self.assertFalse(session.ready_for_paper_test)
+        session.set_trigger(-0.5)
+        self.assertAlmostEqual(session.trigger_z, -0.5)
+        self.assertAlmostEqual(session.candidate, 0.25)
+        self.assertAlmostEqual(session.reset(), -0.25)
 
     def test_average_is_rounded_and_remeasurement_replaces_zone(self):
         session = ZCAL.ZCalibrationSession()

@@ -6,8 +6,8 @@
 from enum import Enum
 
 from ui import ThemeColor
-from ui.components import Fill, Text
-from ui.layout import ComponentTemplate, Overlay, Param, param
+from ui.components import Frame, Text
+from ui.layout import ComponentTemplate, Param, param
 
 from ..styles import UiStyle
 
@@ -22,8 +22,12 @@ VALUE_COLOR = Param("color", field=Text.creation_contract.field("color"))
 VALUE = ComponentTemplate(
     HeatComponent.VALUE,
     parameters=(VALUE_TEXT, VALUE_COLOR),
-    root=Overlay(
-        Fill(ThemeColor.BACKGROUND),
-        Text(param(VALUE_TEXT), color=param(VALUE_COLOR)).style(UiStyle.VALUE),
+    root=Frame(
+        Text(param(VALUE_TEXT), color=param(VALUE_COLOR)).style(UiStyle.TEXT_LEFT),
+        background=ThemeColor.PANEL, line_width=0,
     ).repaint_boundary(),
 )
+
+
+def target_label(target):
+    return "%.0f C" % target if target > 0 else "OFF"

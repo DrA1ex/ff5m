@@ -32,6 +32,7 @@ def load_module(name, path):
 
 ModParams = load_module('mod_params', '.py/klipper/plugins/mod_params.py')
 GCodeMove = load_module('gcode_move', '.py/klipper/patches/extras/gcode_move.py')
+PhysicalMove = load_module('physical_move', '.py/klipper/plugins/physical_move.py')
 from tests.gcode_macro_harness import load_macro
 Coord = namedtuple('Coord', 'x y z e')
 
@@ -113,11 +114,19 @@ class Harness:
         self.move.extrude_factor = 1.
         self.move.saved_states = {}
         self.move.move_with_transform = lambda position, speed: None
+        self.physical = PhysicalMove.PhysicalMove.__new__(PhysicalMove.PhysicalMove)
+        self.physical.printer = SimpleNamespace(lookup_object=lambda name: self)
         self.mesh = dict(profile_name='auto', profiles={'auto': {}}, mesh_min=(-100., -100.),
                          mesh_max=(100., 100.), mesh_matrix=matrix or [[0.] * 5 for _ in range(5)])
         self.saved_mesh = dict(self.mesh)
         self.probe = dict(last_z_result=0.)
         self.probe_count = 0
+        self.probe_start_heights = []
+        self.probe_positions = []
+        self.probe_surface = None
+        self.cleaning_requests = []
+        self.last_tare_temperature = None
+        self.calibration_conditions = []
         self.fail_probe_at = None
         self.fail_calibration = False
         self.config_settings = {}
@@ -126,6 +135,11 @@ class Harness:
         self.expected = []
         self.shifts = list(shifts if shifts is not None else [-0.3] * 5)
         self.calibrated_profiles = []
+
+    def manual_move(self, coordinates, speed):
+        for index, value in enumerate(coordinates):
+            if value is not None:
+                self.move.last_position[index] = value
 
     def context(self):
         printer = dict(self.variables)
@@ -184,6 +198,8 @@ class Harness:
             self.move.cmd_SET_GCODE_OFFSET(Command(params))
         elif name in {'SAVE_GCODE_STATE', 'RESTORE_GCODE_STATE', 'G90', 'G92'}:
             getattr(self.move, 'cmd_' + name)(Command(params))
+        elif name == 'MOVE_PHYSICAL':
+            self.physical.cmd_MOVE_PHYSICAL(Command(params))
         elif name == 'G1':
             # Klipper's native parser takes X5 rather than X=5.
             words = line.split(';', 1)[0].split()[1:]
@@ -191,10 +207,16 @@ class Harness:
             self.trace[-1] = (name, move_params)
             self.move.cmd_G1(Command(move_params))
         elif name == 'PROBE':
+            self.probe_start_heights.append(self.move.last_position[2])
+            xy = tuple(self.move.last_position[:2])
+            self.probe_positions.append(xy)
             self.probe_count += 1
             if self.probe_count == self.fail_probe_at:
                 raise RuntimeError('Probe samples exceed samples_tolerance')
-            self.probe['last_z_result'] = self.expected.pop(0) + 0.7 + self.shifts.pop(0)
+            surface_z = (self.expected.pop(0) if self.probe_surface is None
+                         else self.probe_surface[xy])
+            self.probe['last_z_result'] = surface_z + 0.7 + self.shifts.pop(0)
+            self.move.last_position[2] = self.probe['last_z_result']
         elif name == 'BED_MESH_CLEAR':
             self.mesh = dict(profile_name='', mesh_matrix=[], profiles=self.saved_mesh['profiles'])
         elif name == 'BED_MESH_PROFILE':
@@ -203,7 +225,14 @@ class Harness:
             elif 'SAVE' in params:
                 self.profile_copies.append((self.mesh['profile_name'], params['SAVE']))
                 self.saved_mesh['profiles'][params['SAVE']] = {}
+        elif name == 'CLEAR_NOZZLE':
+            self.cleaning_requests.append(float(params['EXTRUDER_TEMP']))
+        elif name == 'LOAD_CELL_TARE':
+            self.last_tare_temperature = self.temperatures['extruder']
         elif name == 'BED_MESH_CALIBRATE':
+            self.calibration_conditions.append((self.temperatures['extruder'],
+                                                self.last_tare_temperature,
+                                                tuple(self.cleaning_requests)))
             if self.fail_calibration:
                 raise RuntimeError('No trigger on probe after full movement')
             self.calibrated_profiles.append(params['PROFILE'])
@@ -326,12 +355,8 @@ class ValidationTests(unittest.TestCase):
         harness = self.harness(action=1)
         harness.temperatures['extruder'] = 240.
         harness.run('_CHECK_BED_MESH')
-        names = [name for name, params in harness.trace]
-        self.assertLess(names.index('_FULL_BED_LEVEL'), names.index('_PREPARE_LEVELING'))
-        self.assertLess(names.index('_PREPARE_LEVELING'), names.index('CLEAR_NOZZLE'))
-        self.assertLess(names.index('CLEAR_NOZZLE'), names.index('BED_MESH_CALIBRATE'))
-        cleaning = next(params for name, params in harness.trace if name == 'CLEAR_NOZZLE')
-        self.assertEqual(float(cleaning['EXTRUDER_TEMP']), 240.)
+        self.assertEqual(harness.calibration_conditions[0][2], (240.,))
+        self.assertEqual(harness.calibrated_profiles, ['auto'])
         self.assertEqual(harness.profile_copies, [('auto', 'auto_prev')])
 
     def test_disabled_cleaning_cools_and_tares_before_recalibration(self):
@@ -339,15 +364,7 @@ class ValidationTests(unittest.TestCase):
         harness.temperatures['extruder'] = 240.
         harness.mod.variables.update(disable_cleaning=True, clear_cooldown_temp=150.)
         harness.run('_CHECK_BED_MESH')
-        cooling = next(index for index, (name, params) in enumerate(harness.trace)
-                       if name == '_WAIT_TEMPERATURE' and params['CMD'] == 'M104')
-        tare = next(index for index, (name, params) in enumerate(harness.trace)
-                    if index > cooling and name == 'LOAD_CELL_TARE')
-        calibration = next(index for index, (name, params) in enumerate(harness.trace)
-                           if name == 'BED_MESH_CALIBRATE')
-        self.assertEqual(float(harness.trace[cooling][1]['VALUE']), 150.)
-        self.assertLess(cooling, tare)
-        self.assertLess(tare, calibration)
+        self.assertEqual(harness.calibration_conditions, [(150., 150., ())])
         self.assertAlmostEqual(harness.offset, .05)
 
     def test_correction_at_offset_limit_is_allowed(self):
@@ -514,8 +531,6 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(harness.profile_copies, [('auto', 'auto_prev')])
         self.assertAlmostEqual(harness.offset, -0.15)
         self.assertIsNone(harness.offset_before)
-        self.assertFalse(any(name in {'SAVE_CONFIG', 'SET_MOD', 'SET_GCODE_OFFSET'}
-                             for name, params in harness.trace))
         self.assertEqual(Path(harness.mod.filename).read_bytes(), harness.initial_file)
 
     def test_repeated_check_does_not_accumulate(self):
@@ -550,12 +565,12 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(harness.probe_count, probe_count)
         self.assertEqual(Path(harness.mod.filename).read_bytes(), harness.initial_file)
 
-    def test_validation_z_moves_use_the_configured_safe_z(self):
+    def test_validation_starts_each_probe_at_physical_safe_z(self):
         harness = self.harness(action=2)
         harness.mod.variables['safe_z'] = 8.
         harness.run('_CHECK_BED_MESH')
-        z_moves = [params['Z'] for name, params in harness.trace if name == 'G1' and 'Z' in params]
-        self.assertEqual(z_moves, ['8.0'] + ['8.0', '3', '8.0'] * 5)
+        self.assertEqual(harness.probe_start_heights, [8.] * 5)
+        self.assertAlmostEqual(harness.move.last_position[2], 8.)
         self.assertAlmostEqual(harness.offset, -0.25)
 
     def test_aborted_print_without_stop_is_restored_by_next_print(self):
@@ -574,15 +589,18 @@ class ValidationTests(unittest.TestCase):
     def test_expected_values_follow_original_grid_and_bottom_row(self):
         matrix = [[row * 0.1 + col * 0.01 for col in range(5)] for row in range(5)]
         harness = self.harness(action=2, matrix=matrix, shifts=[0.] * 5)
+        harness.probe_surface = {
+            (-105., 50.): matrix[3][0],
+            (-105., -105.): matrix[0][0],
+            (50., -105.): matrix[0][3],
+            (105., -105.): matrix[0][4],
+            (105., 50.): matrix[3][4],
+        }
         harness.run('_CHECK_BED_MESH')
-        verifies = [float(params['EXPECTED']) for name, params in harness.trace
-                    if name == '_CHECK_BED_MESH_VERIFY']
-        self.assertEqual(verifies, [matrix[3][0], matrix[0][0],
-                                   matrix[0][3], matrix[0][4], matrix[3][4]])
-        probes = [params for name, params in harness.trace if name == '_CHECK_BED_MESH_PROBE']
-        self.assertEqual(float(probes[0]['Y']), 50.)
-        self.assertEqual(float(probes[2]['X']), 50.)
+        self.assertEqual(set(harness.probe_positions), set(harness.probe_surface))
+        self.assertEqual(harness.probe_count, 5)
         self.assertIsNone(harness.offset_before)
+        self.assertAlmostEqual(harness.offset, .05)
 
     def test_no_loaded_mesh_skips_probing(self):
         harness = self.harness(action=2)

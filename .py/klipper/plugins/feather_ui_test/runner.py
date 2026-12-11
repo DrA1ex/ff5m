@@ -7,12 +7,12 @@
 ##
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
-import hashlib
 import json
 import logging
 import math
 import os
 import shutil
+import sys
 import time
 from datetime import datetime
 
@@ -24,6 +24,7 @@ from .artifacts import (
     SCREEN_HEIGHT, SCREEN_WIDTH, _atomic_json, _jsonable,
 )
 from .context_fixtures import OperationContextRecorder
+from .fingerprint import ui_fingerprint
 from .scenarios import ScenarioCatalog
 from .resources import (
     ContextTestFixture, PrinterStateSnapshot, capture_print_tuning,
@@ -36,9 +37,9 @@ CAPTURE_RECEIPT_TIMEOUT = 6.0
 TAP_OPERATION_TIMEOUT = 1900.0
 REACTOR_PROBE_INTERVAL = 0.2
 REACTOR_PROBE_FLUSH_INTERVAL = 1.0
-# Operation states that drive the toolhead against the bed.  A framebuffer
-# capture during one of these competes with Klipper for the host, so periodic
-# captures wait.  The names are the ones the macros and plugins actually
+# Operation states that drive the toolhead against the bed.  A screen capture
+# during one of these competes with Klipper for the host, so periodic and stage
+# captures are skipped.  The names are the ones the macros and plugins actually
 # publish: PROBING and LEVELING from [gcode_macro] bed_screws/bed_level,
 # "CHECKING MESH" from the mesh validation macro, and TARING from the load cell
 # probe in feather.calibration.z.  HOMING is included because _HOME_IF_NEEDED
@@ -53,50 +54,11 @@ PERSISTENT_ACTIONS = frozenset((
     z_actions.SAFE_SAVE.wire_id,
 ))
 VALID_SUITES = frozenset((
-    "FULL", "UI", "COMPONENT", "RENDER", "MOTION", "HEAT", "SCREWS",
+    "FULL", "UI", "LEAK", "COMPONENT", "RENDER", "MOTION", "HEAT", "SCREWS",
     "MESH", "Z", "CONTEXT_PRINT", "CONTEXT_MATERIAL",
 ))
-NONPHYSICAL_SUITES = frozenset(("UI", "COMPONENT", "RENDER"))
+NONPHYSICAL_SUITES = frozenset(("UI", "LEAK", "COMPONENT", "RENDER"))
 EXTENDED_CONTEXT_SUITES = frozenset(("CONTEXT_PRINT", "CONTEXT_MATERIAL"))
-UI_FINGERPRINT_FILES = (
-    "feather_screen.py",
-    "object_exclusion.py",
-    "feather_ui_test/fixtures/exclude_models.json",
-    "feather/gcode_info.py",
-    "feather/model_preview.py",
-    "feather/screen/model_preview.py",
-    "feather/screen/pages/model_preview.py",
-    "feather/calibration/extruder.py",
-    "feather/calibration/z.py",
-    "feather/control/joystick.py",
-    "feather/control/motion.py",
-    "feather/features/benchmark.py",
-    "feather/features/calibration.py",
-    "feather/features/extruder.py",
-    "feather/features/filament.py",
-    "feather/features/manager.py",
-    "feather/features/settings.py",
-    "feather/features/ui_test.py",
-    "feather/features/z.py",
-    "feather/network/pages.py",
-    "feather/screen/controls.py",
-    "feather/screen/keyboard.py",
-    "feather/screen/pagination.py",
-    "feather/screen/pages/__init__.py",
-    "feather/screen/pages/exclude_objects.py",
-    "feather/screen/pages/files.py",
-    "feather/screen/pages/home.py",
-    "feather/screen/pages/mod_editor.py",
-    "feather/screen/pages/mod_settings.py",
-    "feather/screen/pages/print_cancel.py",
-    "feather/screen/pages/printing.py",
-    "feather/screen/pages/recovery.py",
-    "feather/screen/pages/settings.py",
-    "feather/settings/mod.py",
-    "feather/testing/operation_context_fixtures.py",
-    "feather/update_notification.py",
-)
-UI_FINGERPRINT_PACKAGES = ("ui", "ff5m_ui", "feather_ui_test")
 # Informational notes the product deliberately prints with the error prefix
 # during a healthy run.  Every other "!!" response fails the run: a command
 # error inside a macro or a background timer would otherwise pass unnoticed.
@@ -122,11 +84,13 @@ class UITestRun:
         self.steps = []
         self.step_index = 0
         self.step_runtime = {}
+        self.allocated_blocks = None
         self.gcmd = None
         self.run_id = None
         self.run_directory = None
         self.worker = None
         self.capture_number = 0
+        self.capture_screenshots = True
         self.screen_capture_interval = 0.0
         self.next_periodic_capture = None
         self.periodic_capture_pending = 0
@@ -138,7 +102,6 @@ class UITestRun:
         self._last_stage_signature = None
         self.calibration_stages = []
         self.test_results = {}
-        self.renderer_dropped = 0
         self.renderer_baseline = None
         self.gcode_errors = []
         self.ui_fingerprint = None
@@ -204,11 +167,15 @@ class UITestRun:
             "context_path": signature[1],
             "current_state": signature[2],
         })
+        if not self.capture_screenshots:
+            return
+
         label = "%s-stage-%s" % (self.phase, status)
         state = str(signature[2] or "").upper()
         if state in PROBING_STATES:
             # Even one framebuffer read while the toolhead works against the
-            # bed can cost the MCU its deadline ("Timer too close").  The stage
+            # bed has cost the MCU its deadline ("Timer too close"); the
+            # streamer's capture is lighter, but the guard stays.  The stage
             # stays on the timeline; the next stage, after the motion, carries
             # the screenshot.
             self._event("STAGE %s page=%s screenshot skipped during %s" % (
@@ -221,8 +188,9 @@ class UITestRun:
         except Exception:
             logging.exception("[feather_ui_test] unable to snapshot stage")
             return
-        # Stage captures settle the framebuffer like semantic ones but are
-        # driven by the printer's own operation context, not by a test step.
+        # Stage captures wait for a quiet screen: they are driven by the
+        # printer's own operation context, not by a test step, and no presented
+        # receipt says when the new stage is on the panel.
         # artifact_timing.csv has to separate the two, or a cost measured
         # there cannot be attributed to a capture path.
         metadata["capture_kind"] = "stage"
@@ -252,7 +220,7 @@ class UITestRun:
         return None
 
     def _periodic_capture_tick(self, eventtime):
-        if (not self.running or self.finalizing
+        if (not self.running or self.finalizing or not self.capture_screenshots
                 or not self.screen_capture_interval
                 or self.worker is None
                 or self.next_periodic_capture is None
@@ -415,7 +383,7 @@ class UITestRun:
 
     def safety_active_reasons(self, eventtime):
         return (("ui-test",) if self.running and not self.finalizing
-                and self.phase not in ("ui", "component") else ())
+                and self.phase not in ("ui", "leak", "component") else ())
 
     def safety_armed_reasons(self, page, eventtime):
         return ()
@@ -443,6 +411,7 @@ class UITestRun:
             "step_index": self.step_index,
             "step_count": len(self.steps),
             "ui_fingerprint": self.ui_fingerprint,
+            "capture_screenshots": self.capture_screenshots,
         }
 
     def abort(self, gcmd):
@@ -460,7 +429,7 @@ class UITestRun:
         self._schedule(0.0)
 
     def run(self, gcmd, suite, material, confirm, encoded_cases="",
-            screen_capture_interval=0.0):
+            screen_capture_interval=0.0, capture_screenshots=True):
         if self.running:
             raise gcmd.error("Feather UI test is already running")
         if suite not in VALID_SUITES:
@@ -485,7 +454,9 @@ class UITestRun:
                 "CAPTURE_INTERVAL must be 0 or between 5 and 300 seconds")
         self._preflight(suite, hardware_targets=False)
         self.suite = suite
-        self.screen_capture_interval = screen_capture_interval
+        self.capture_screenshots = bool(capture_screenshots)
+        self.screen_capture_interval = (
+            screen_capture_interval if self.capture_screenshots else 0.0)
         self.component_cases = self.scenarios._decode_component_cases(
             encoded_cases) if suite == "COMPONENT" else ()
         self.material = self._resolve_material(material, suite)
@@ -499,6 +470,8 @@ class UITestRun:
         self.started_at = time.time()
         self.abort_requested = False
         self.failures = []
+        self.allocated_blocks = None
+        self._count_blocks("start")
         self.step_index = 0
         self.step_runtime = {}
         self.capture_number = 0
@@ -509,7 +482,6 @@ class UITestRun:
         self.capture_receipts = {}
         self.gcode_errors = []
         self.renderer_baseline = self.host.renderer.get_status()
-        self.renderer_dropped = self.renderer_baseline["dropped_batches"]
         self._capture_original_state()
         self._recover_stale_marker()
         # Recovery may have restored a profile or runtime offset belonging to
@@ -756,6 +728,7 @@ class UITestRun:
             "material": self.material,
             "pid": os.getpid(),
             "screen_capture_interval": self.screen_capture_interval,
+            "capture_screenshots": self.capture_screenshots,
             "software_version": start_args.get("software_version"),
             "ui_fingerprint": self.ui_fingerprint,
             "theme": getattr(self.host.renderer, "theme_name", None),
@@ -771,32 +744,7 @@ class UITestRun:
     @staticmethod
     def _ui_fingerprint():
         """Hash deployed UI sources and indexed assets when a test starts."""
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        files = []
-        for relative in UI_FINGERPRINT_FILES:
-            path = os.path.join(root, relative)
-            if os.path.isfile(path):
-                files.append((relative, path))
-        for package in UI_FINGERPRINT_PACKAGES:
-            package_root = os.path.join(root, package)
-            for current, directories, names in os.walk(package_root):
-                directories[:] = [
-                    name for name in directories if name != "__pycache__"]
-                for name in names:
-                    if not name.endswith((".py", ".fxi1")):
-                        continue
-                    path = os.path.join(current, name)
-                    relative = os.path.relpath(path, root)
-                    files.append((relative, path))
-        digest = hashlib.sha256()
-        for relative, path in sorted(files):
-            digest.update(relative.replace(os.sep, "/").encode("utf-8"))
-            digest.update(b"\0")
-            with open(path, "rb") as stream:
-                for chunk in iter(lambda: stream.read(128 * 1024), b""):
-                    digest.update(chunk)
-            digest.update(b"\0")
-        return digest.hexdigest()
+        return ui_fingerprint(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
     def _attach_context_recorder(self):
         manager = getattr(self.host, "operation_context", None)
@@ -863,7 +811,8 @@ class UITestRun:
             elif kind == "wait":
                 # A failed operation reports through the error dialog while
                 # the page underneath may already satisfy the predicate.
-                self._raise_visible_error()
+                if not step.get("shows_error"):
+                    self._raise_visible_error()
                 if step["predicate"]():
                     self._step_passed(step, 0.05)
                 else:
@@ -941,23 +890,16 @@ class UITestRun:
             self._schedule(delay)
 
     def _capture(self, step):
-        if self.step_runtime.get("capture_pending"):
-            return
-        renderer_status = self.host.renderer.get_status()
-        target = self.step_runtime.setdefault(
-            "render_target", renderer_status["submitted_batches"])
-        settled = (renderer_status["rendered_batches"]
-                   + renderer_status["coalesced_batches"]
-                   + renderer_status["dropped_batches"])
-        if renderer_status["dropped_batches"] > self.renderer_dropped:
-            raise RuntimeError("Render batch dropped before capture")
-        if settled < target:
-            deadline = self.step_runtime.setdefault(
-                "render_deadline", self.reactor.monotonic() + 6.0)
-            if self.reactor.monotonic() >= deadline:
-                raise RuntimeError("Renderer did not settle before capture")
+        if not self.capture_screenshots:
+            self.step_index += 1
+            self.step_runtime = {}
             self._schedule(0.02)
             return
+
+        if self.step_runtime.get("capture_pending"):
+            return
+        # Typer applies transactions in order and drops none, so the frame
+        # that presents this receipt shows every batch submitted before it.
         token = self.step_runtime.get("capture_receipt")
         if token is None:
             token = "ui-test:%s:%d:%d" % (
@@ -981,16 +923,18 @@ class UITestRun:
         if not bool(getattr(receipt, "success", False)):
             raise RuntimeError("Typer failed to present frame before capture")
         self.step_runtime["capture_pending"] = True
-        self.renderer_dropped = renderer_status["dropped_batches"]
         self.capture_number += 1
         metadata = self._screen_metadata()
         if step.get("case_id"):
             metadata["case_id"] = step["case_id"]
         self._event("CAPTURE_QUEUED %s eventtime=%.6f" % (
             step["label"], self.reactor.monotonic()))
+        # The presented receipt above already guarantees the frame is on the panel, and the streamer's snapshot
+        # is taken after the request, so one snapshot is enough: waiting for a quiet window only delays the step
+        # (an animated screen never goes quiet).
         self.worker.capture(
             self.capture_number, step["label"], metadata,
-            lambda result, item=step: self._capture_finished(item, result))
+            lambda result, item=step: self._capture_finished(item, result), settle=False)
 
     def _capture_finished(self, step, result):
         if not self.running or self.finalizing:
@@ -1007,24 +951,18 @@ class UITestRun:
     def _screen_metadata(self):
         renderer = self.host.renderer
         renderer_status = renderer.get_status()
-        buttons = {}
-        for action, spec in getattr(renderer, "_buttons", {}).items():
-            buttons[str(action)] = {
-                "x": spec[0], "y": spec[1], "width": spec[2],
-                "height": spec[3], "label": str(spec[4]),
-                "state": str(spec[5]),
-            }
-            if (spec[0] < 0 or spec[1] < 0 or spec[2] <= 0 or spec[3] <= 0
-                    or spec[0] + spec[2] > SCREEN_WIDTH
-                    or spec[1] + spec[3] > SCREEN_HEIGHT):
+        buttons = self.scenarios.shown_buttons()
+        for action, button in buttons.items():
+            if (button["x"] < 0 or button["y"] < 0 or button["width"] <= 0 or button["height"] <= 0
+                    or button["x"] + button["width"] > SCREEN_WIDTH
+                    or button["y"] + button["height"] > SCREEN_HEIGHT):
                 raise RuntimeError("Invalid hitbox: %s" % action)
         hitboxes = []
-        for region in getattr(renderer, "hitboxes", ()):
-            hitboxes.append(region._asdict())
-            if (region.x < 0 or region.y < 0 or region.width <= 0 or region.height <= 0
-                    or region.x + region.width > SCREEN_WIDTH
-                    or region.y + region.height > SCREEN_HEIGHT):
-                raise RuntimeError("Invalid hitbox: %s" % region.action)
+        for action, x, y, width, height, continuous, layer in self.scenarios.shown_regions():
+            hitboxes.append({"action": action, "x": x, "y": y, "width": width, "height": height,
+                             "continuous": bool(continuous), "layer": layer})
+            if x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > SCREEN_WIDTH or y + height > SCREEN_HEIGHT:
+                raise RuntimeError("Invalid hitbox: %s" % action)
         return {
             "time": time.time(), "phase": self.phase,
             "page": self.host.page.name,
@@ -1072,12 +1010,9 @@ class UITestRun:
 
     def _tap(self, action):
         action = str(action)
-        renderer = self.host.renderer
-        interactive = (
-            action in getattr(renderer, "_buttons", {})
-            or action in getattr(renderer, "_toggles", {})
-            or any(region.action == action for region in getattr(renderer, "hitboxes", ())))
-        if not interactive:
+        # The frame loop builds declarative pages off the reactor, so their
+        # buttons are only in the input Typer holds of the screen.
+        if action not in self.host.renderer.shown_actions():
             raise RuntimeError("Button is absent or disabled: %s" % action)
         if action in PERSISTENT_ACTIONS:
             raise RuntimeError("Persistent action is forbidden: %s" % action)
@@ -1131,6 +1066,11 @@ class UITestRun:
                 failures.append({"step": "renderer", "error": (
                     "Typer reported an error: %s" %
                     after.get("worker_last_error"))})
+            screen_errors = after.get("screen_errors", 0) - before.get("screen_errors", 0)
+            if screen_errors:
+                failures.append({"step": "renderer", "error": (
+                    "%d screen frame(s) not drawn; last: %s" % (
+                        screen_errors, after.get("screen_error")))})
             if after.get("worker_state") != "running":
                 failures.append({"step": "renderer", "error": (
                     "Typer worker is %s" % after.get("worker_state"))})
@@ -1179,6 +1119,7 @@ class UITestRun:
             "material": self.material,
             "outcome": outcome,
             "screen_capture_interval": self.screen_capture_interval,
+            "capture_screenshots": self.capture_screenshots,
             "reason": reason, "failures": self.failures,
             "gcode_errors": self.gcode_errors,
             "calibration_stages": self.calibration_stages,
@@ -1187,6 +1128,7 @@ class UITestRun:
             "_operation_context_artifact": operation_context,
             "started_at": self.started_at, "finished_at": time.time(),
             "duration": time.time() - self.started_at,
+            "allocated_blocks": self._count_blocks("end"),
         }
         self.phase = "finalizing"
         self.worker.finish(summary, self._finished)
@@ -1219,8 +1161,25 @@ class UITestRun:
         if self.on_finished is not None:
             self.on_finished(self)
 
+    def _count_blocks(self, after):
+        """Python's allocated blocks after this event of the run, with the start, the peak and the largest rise from
+        one event to the next, each with the event it was seen after: which step makes the transient peak behind
+        pymalloc's free space after the suite. A memory measurement, not a check."""
+        blocks = sys.getallocatedblocks()
+        record = self.allocated_blocks
+        if record is None:
+            record = self.allocated_blocks = {"start": blocks, "peak": [blocks, after], "rise": [0, after]}
+        elif blocks > record["peak"][0]:
+            record["peak"] = [blocks, after]
+        if blocks - record.get("last", blocks) > record["rise"][0]:
+            record["rise"] = [blocks - record["last"], after]
+        record["last"] = blocks
+        return dict(record)
+
     def _event(self, message):
         logging.info("[feather_ui_test] %s", message)
+        if self.running:
+            self._count_blocks(message)
         if self.worker is not None:
             self.worker.log(message)
 

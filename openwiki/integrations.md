@@ -130,7 +130,10 @@ proxy has no authentication either: anyone who can reach port 80 can send touch 
 to 30 and `screen_stream_quality` to 90. On the AD5M framebuffer, the bundled binary encodes the visible page directly
 with CedarC. Hardware layouts that need padded rows or dimensions use the G2D conversion path.
 
-The encoder runs only while a stream or snapshot client is connected. The first client starts it and waits for a real
+A snapshot waits for a screen read that starts after the request and wakes the capture loop instead of waiting
+for its next slot, so it shows the screen as it is when asked, about 7 ms on a warm encoder; the Feather UI test
+runner relies on this (see the testing guide). The encoder runs only while a stream or snapshot client is
+connected. The first client starts it and waits for a real
 frame. Five seconds after the last client leaves, the encoder and its DMA buffers are freed. At 800×480 the direct
 path uses 376 KiB of ION up to quality 90 and 752 KiB above it, where `S98screen` keeps the streamer's default JPEG
 limit. The G2D path needs another 564 KiB for its conversion buffer. `/healthz` stays 200 between viewers, and `MEM`
@@ -204,13 +207,11 @@ frame completes, before frame export or rendering. If axes are unhomed, the
 parking move is skipped. A relative Z lift at or above the safe ceiling does
 not reverse direction or move the bed.
 
-The common start macro sets the per-print `TIMELAPSE_PRINT` override from the
-`START_PRINT` parameter (enabled by default), starts the time/progress poller
-after print preparation, requests an initial frame at the end of `START_PRINT`
-in every mode, and cancels the poller on stop. `START_PRINT TIMELAPSE=0`
-skips that frame and the rest of the print; disabling with
-`TIMELAPSE_PRINT ENABLE=0` after `START_PRINT` skips
-only later frames. Time intervals are measured from the initial frame's
+The common start macro initializes timelapse capture, starts the time/progress
+poller after print preparation, requests an initial frame at the end of
+`START_PRINT` when capture is enabled, and cancels the poller on stop.
+Disabling capture with `TIMELAPSE_PRINT ENABLE=0` after `START_PRINT` skips
+later frames. Time intervals are measured from the initial frame's
 scheduled start. The `SET_PRINT_STATS_INFO` wrappers in stock.cfg and
 client.cfg forward layer updates only when layer timelapse is enabled; stock
 does not include client.cfg. The layer capture macro ignores the first-layer
@@ -277,7 +278,7 @@ is absent and rendering starts immediately. [`S99root`](../.shell/S99root) binds
 x264, loader and library directories into separate paths in the Moonraker
 chroot. The wrapper invokes the stock ARM loader with an explicit library path;
 the chroot's own libraries remain unchanged. The bind mounts are prepared on
-every Forge-X start, independent of the timelapse parameter.
+every Forge-X start, even when timelapse capture is disabled.
 
 Optional frame ZIP export is disabled by default. A manual export starts only
 when printing has stopped and sufficient disk space remains; ZIP writing runs

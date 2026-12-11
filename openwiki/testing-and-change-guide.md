@@ -26,8 +26,25 @@ running the suite:
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r tests/requirements.txt
-.venv/bin/python -m unittest discover -s tests
+.venv/bin/python tests/run_host_tests.py --verbose
+# Optional independent groups:
+.venv/bin/python tests/run_host_tests.py --suite core
+.venv/bin/python tests/run_host_tests.py --suite feather
 ```
+
+The Feather framework (`ui/`) builds every node on the native `feather_engine`
+extension (one limited-API binary per platform for CPython 3.7 and later).
+Install the host build into `.venv` before running the suite; without it,
+importing `ui.layout` fails with an `ImportError` naming the required engine
+ABI. The printer has no installed engine and loads the ARM build shipped as
+`ui/feather_engine.abi3.so`; republish it with `build.sh --publish <this
+checkout>` from `forge-x-private/src/feather_engine` after every engine change.
+The engine keeps declared node values in its own records, not in `__dict__`,
+and reads each node class's hook implementations again whenever the class or
+a base changes, so a test or harness may replace a framework hook on a node
+class with `mock.patch.object` (for example
+`tests/visual_checks/composition_scenes.py`); patching a hook on an instance
+has no effect.
 
 The G-code macro tests use the same Jinja delimiters and config-comment rules
 as Klipper. They render macros against explicit status snapshots and inspect
@@ -63,10 +80,38 @@ The component benchmark changes a card width from 300 to 510 pixels on every
 frame. Wrapped text changes height, buttons change columns and stretch to fill
 the available row while keeping a minimum width, and the sample
 rows advance. Each frame runs the page's normal component update and full
-layout pass. The **PYTHON** metric includes state updates, layout, and command
-construction; frame median and p95 measure submission to render receipt, and
-**COMMIT FPS** counts received frame receipts in the last second. The first
-30 frames warm the benchmark before samples enter the rolling window.
+layout pass on the render thread. Both pages are the screen's content: a frame
+is one transaction of the screen that writes the page's values. The **PYTHON**
+metric is that transaction on the reactor, including a class's Python `draw`
+(the render benchmark's cube); **PY P95** reports its p95. Layout and command
+construction run on the render thread and are not part of it. Frame median and
+p95 measure the time of one frame: from its submission, or from the previous
+frame's render receipt when frames overlap. **RENDER FPS** counts successfully
+completed render transactions in the last second. Both benchmarks run without
+an FPS limit. They request `staged` receipts, so rendering can proceed faster
+than physical screen refresh; several rendered transactions can share one
+screen update. With adaptive publication enabled, both copy and page-flip
+candidates remain staged until the presentation deadline; the publisher chooses
+the physical method at that point. Synchronous receipts and copy-only fallback
+still wait for publication. The next frame is written when the frame loop has
+written the previous one to Typer (the `set_sent_handler` callback, with the
+receipt token and dispatch time), so the render thread builds it while Typer
+draws the last; the loop's credits bound the frames in flight. Receipts count
+in order. Stale notifications after cancellation or restart are ignored. The
+first 30 frames warm the benchmark before samples enter the rolling window.
+
+Close both benchmark pages before isolated CPU or native-runtime measurements.
+For complete-pipeline throughput, open the benchmark only after renderer startup
+and calibration have settled. Query `feather_screen=benchmark` through Moonraker
+and compare its `completed_frames` at two `eventtime` values within the same
+active `session`. This counts successful receipts without transferring a
+framebuffer capture. After cancellation or failure the counter is `null`. Compare the same page, raster mode and workload,
+and collect final FPS without profiling hooks; instrumentation can change thread
+scheduling and throughput.
+
+With staged receipts, **TYPER**, **CPU**, and **FLUSH** cover work up to render
+completion. Deferred framebuffer copying and page publication consume CPU after
+that receipt and can still limit overall throughput.
 
 The two benchmarks share receipt timing and stop/restart behavior, but their
 results represent different workloads and should be compared within each page.
@@ -101,7 +146,7 @@ additional clearance, ten matching `CLOSER` actions, temporary Accept, and
 mandatory Discard. It never saves the candidate. PID, input-shaper, and
 extruder calibration are intentionally outside the physical suite.
 
-Each hardware/UI phase is also independently runnable with `SUITE=UI`,
+Each hardware/UI phase is also independently runnable with `SUITE=UI`, `LEAK`,
 `RENDER`, `MOTION`, `HEAT`, `SCREWS`, `MESH`, or `Z`; pass an active material name through
 `MATERIAL=PETG` when needed. Use these control commands while diagnosing a run:
 
@@ -230,6 +275,18 @@ run until its visible states are deliberately covered. The final
 `ui-context-coverage-complete` frame is written only after every context frame
 has succeeded, so a truncated artifact cannot satisfy host-side coverage.
 
+`SUITE=LEAK` is non-physical too: it runs the UI suite's steps twice and fails
+when the second pass leaves the UI holding more than the first left. After a
+garbage collection it compares counts that do not drift: the engine's nodes,
+node images and mirror nodes, the Python node proxies, the framework's shared
+authored-defaults dicts, and the open descriptors of Klipper's Typer child.
+Klipper's own descriptors are recorded but not compared, since they move with
+the connections Klipper serves; RSS is not compared either, since it drifts by
+up to about 1 MB per pass. Both sets of counts and what grew are in the run's
+`leak.json`. The host test
+`ReopenedPagesTest` (`tests/test_feather_memory_report.py`) checks the same
+counts for mod settings pages reopened with other data and every theme.
+
 `SUITE=COMPONENT` is a second non-physical, cold test path used only by the
 extended parity regression. It discovers module-level declarative pages after
 the explicitly requested test has started, renders their default typed state
@@ -290,8 +347,8 @@ screen visible even though the calibration itself has finished.
 The screw page's schematic nut and clockwise/counterclockwise arrows
 are small raw FXI1 resources in `ff5m_ui/assets/calibration/`. Regenerate them locally with
 `.venv/bin/python -m tests.visual_checks.generate_screw_icons`. The generator
-owns the geometry and precomputes horizontal reflection. Runtime caches only
-the three immutable source blobs and replaces their palette before sending
+owns the geometry and precomputes horizontal reflection. The shared
+`ff5m_ui/icons.py` loader caches only immutable source blobs and replaces their palette before sending
 them with the existing binary `image` command. Nut palette slots are
 transparent/bright/dim/panel;
 arrow slots are transparent/current accent.
@@ -299,6 +356,25 @@ No decoded image or per-theme cache is retained in Python. Designer decodes
 the same payload through its generic image renderer. Visual review must
 include a theme change, BASE without an arrow, and both turn directions.
 Both host and printer UI fingerprints include `.fxi1` resources.
+
+Selection buttons use `ff5m_ui/assets/controls/check.fxi1`: a native 24 x 24
+one-bit mask with transparent/foreground palette entries. Regenerate this set
+locally with `.venv/bin/python -m tests.visual_checks.generate_control_icons`.
+`OptionButton` owns the caption and image as complete normal/pressed surfaces;
+native press feedback must retain both. Review an enum choice, a theme choice,
+and a theme change through Designer. Tests cover the binary payload, palette
+updates, resource retry, disabled choices, press/restore, and caption bounds.
+
+`tests.test_parameter_controls` exercises the actual settings page factories at
+800 x 480, 640 x 400, 480 x 480 and 1024 x 600. It checks component and hitbox
+bounds, wrapped descriptions and choice captions, readable keyboard keys,
+complete parameter reachability, and save/cancel after responsive pagination.
+It also guards the pagination cost: opening or paging settings may construct
+parameter controls only for rows visible on the current page. Off-screen row
+heights come from the shared sizing policy, never from throwaway component trees.
+For visual review, render these factories at the requested content bounds and
+replay their drawing operations in Designer; its catalog otherwise indexes
+static pages at the default viewport before applying viewport insets.
 
 The harness validates live page generations and hitboxes before synthetic taps,
 blocks physical non-emergency input plus every persistent Save action during a
@@ -308,15 +384,23 @@ recovery turns off heaters, restores the recorded runtime Z-offset and named
 mesh state, and disables motors. A changed session treats volatile state as
 already cleared by Klipper restart and marks the previous trace interrupted.
 
-Artifacts live under `/data/feather-ui-tests/<timestamp>-<suite>/`: top-down
-32-bit BMP files, `manifest.json`, `environment.json`, `run.log`, a sliced
+Artifacts live under `/data/feather-ui-tests/<timestamp>-<suite>/`: JPEG
+screenshots, `manifest.json`, `environment.json`, `run.log`, a sliced
 `printer.log`, `temperatures.csv`, `positions.csv`, and `summary.json` with
 calibration stages/results. Before a step capture, the test harness waits for a
-Typer `presented` receipt. Framebuffer reads use the active page reported by
-`/sys/class/graphics/fb0/pan`, honor the reported stride, and retry if a page
-flip occurs during the copy. Stability hashing, BMP encoding, log copying,
-CSV/JSON updates, and retention execute in the artifact worker thread. The
-reactor only schedules steps and receives completion callbacks.
+Typer `presented` receipt. The screenshot itself comes from the screen streamer
+on `127.0.0.1:8081`: its `/?action=snapshot` waits for a screen read that
+starts after the request, so it never returns the picture from before the
+presented change, and the hardware encoder makes a capture cost a few
+milliseconds and about 65 KiB instead of a 100 ms framebuffer read and a
+1.5 MiB BMP. The streamer owns page flips and half-written frames. A streamer
+whose answer lacks `X-Snapshot-Read: after-request` predates this guarantee;
+captures then fail until `S98screen` is restarted on the updated binary, since
+printer sync does not restart it. A run with captures therefore needs the
+screen stream (`screen_stream` on, the default for Feather); use `CAPTURE=0`
+without it. Snapshot requests, stage settling, log copying, CSV/JSON updates,
+and retention execute in the artifact worker thread. The reactor only schedules
+steps and receives completion callbacks.
 calibration stages/results. Context-enabled runs also write
 `operation_context.json` with each selected fixture variant, exact expected and
 actual traces, and scenario result; `summary.json` contains the compact context
@@ -373,9 +457,8 @@ print is complete only when `print_stats.state` is `complete`.
 `tests.printer_regression` is the separate developer-machine entry point for
 recording and collecting the real printer suites. It does not replace the
 on-printer runner: Feather still owns each scenario, its safety preflight, state
-snapshot/restore, semantic screenshots, and suite outcome. The host owns only
-suite ordering, camera capture, verified artifact transfer, video assembly, and
-the local report.
+snapshot/restore, and suite outcome. The host owns suite ordering, screen and
+camera capture, verified artifact transfer, video assembly, and the local report.
 
 Run the existing core `FULL` suite from the repository root with:
 
@@ -420,61 +503,49 @@ with no operator stop, and `material` re-homes and then purges 100 mm of
 filament above the bed centre - onto the part `print` just left there. Run
 `material` as its own invocation once the bed has been cleared.
 
-The existing individual `ui`, `component`, `render`, `motion`, `heat`,
+The existing individual `ui`, `leak`, `component`, `render`, `motion`, `heat`,
 `screws`, `mesh`, and `z` suites are also available. `full` is intentionally
 not a host-facing alias. Use `--material PLA` only when an explicit profile is
 needed; otherwise material selection remains owned by Feather.
 
 The default recording rate is 10 FPS and the accepted range is 1-30 FPS. The
-host discovers enabled webcams through Moonraker and records the camera
-directly with FFmpeg. Because MJPEG does not provide a reliable media clock,
-FFmpeg timestamps incoming frames by their host arrival time before normalizing
-the recording to start at zero. A fluctuating or lower-than-declared camera FPS
-therefore changes frame cadence without stretching the camera away from the
+host discovers enabled webcams through Moonraker, preferring `4gx_camera`
+and otherwise using the first enabled camera with a stream URL. The
+`4gx_screen` entry and `iframe` services are excluded from camera selection.
+The host records the camera directly with FFmpeg. Because MJPEG does not provide
+a reliable media clock, FFmpeg timestamps incoming frames by their host arrival
+time before normalizing the recording to start at zero. A fluctuating or
+lower-than-declared camera FPS therefore changes frame cadence without stretching the camera away from the
 screen and telemetry timelines. Relative webcam URLs resolve to the printer's
 HTTP port 80. Camera recording is required by default: host preflight rejects a
 broken FFmpeg installation before contacting the printer, initial camera failure
 stops the run before its first suite, and loss of the recorder aborts an active
 suite. `--no-camera` is the explicit opt-out for a screen-only run.
 
-The host also requests one coherent Feather framebuffer snapshot every 5
-seconds by default. These periodic timeline records complement rather than
-replace the settled semantic captures attached to meaningful test states, so
-both small screen updates and unchanged holds remain visible in the assembled
-video. A periodic snapshot reads the active framebuffer once and stores only
-minimal timeline metadata; it does not wait for the UI to become visually
-quiet. If the previous periodic snapshot is still pending, the next tick is
-skipped instead of building an artifact backlog inside the Klipper process.
-A periodic tick is also skipped while the toolhead has queued move time or an
-unfinished lookahead, and while the operation context reports a state that
-drives the toolhead against the bed: `HOMING`, `PROBING`, `LEVELING`,
-`CHECKING MESH`, or `TARING`. Reading 1.5 MiB from the framebuffer during those
-states competes with Klipper for the host and can end the run with an MCU
-"Timer too close" shutdown. Every accepted semantic, stage, or periodic capture
-first writes a `CAPTURE_QUEUED <label> eventtime=<t>` line to `run.log`, so a
-post-mortem can distinguish a queued request from one the guard declined. The
-reactor counters described below record whether the worker actually started it.
-The worker writes each BMP as a small header plus the framebuffer payload and
-publishes `manifest.json` once during finalization. It deliberately does not
-fsync and rewrite the growing manifest after every periodic frame, because
-that storage latency can delay the Klipper reactor during probing.
-All reactor callbacks submit artifact work through an unbounded
-`SimpleQueue`; only the single artifact thread opens the framebuffer or output
-files. Each completed capture is appended immediately, without `fsync`, to
-`artifact_timing.csv`. Its queued, worker-started, and worker-finished wall and
-monotonic timestamps, queue delay, duration, kind, phase, and page survive a
-later Klipper failure and distinguish scheduling delay from framebuffer and
-file work. The kind separates the three request paths: `semantic` for a test
-step's own capture, `stage` for one the printer's operation context triggered,
-and `periodic` for the timeline interval. Stage capture follows every real
-operation-context state change regardless of the current test phase. A long
-action therefore updates the screen timeline while it remains active, and a
-new workflow does not need to be added to a capture whitelist. A stage that
-enters one of the same toolhead-against-bed states as the periodic guard is
-still recorded in `calibration_stages` and in `run.log` as `STAGE ...
-screenshot skipped during <state>`, but its framebuffer is not read: a
-settled capture there caused an MCU "Timer too close" shutdown on homing. The
-next stage after the motion carries the screenshot.
+The screen has two sources, both the screen streamer. Every `capture` step of a
+suite and every operation stage is photographed on the printer, in step with the
+screen and with its hitbox metadata, and these JPEGs are downloaded with the
+other artifacts. A step capture waits for Typer's presented receipt and then
+takes one snapshot, without waiting for a quiet window: the receipt already says
+the frame is on the panel, the snapshot is read after the request, and an
+animated screen never goes quiet. A stage capture has no receipt, so it repeats
+snapshots until the picture holds for 250 ms (at most 3 s). The host launches
+every suite with `CAPTURE=1 CAPTURE_INTERVAL=0`: only the periodic timeline is
+taken by the host.
+
+The timeline frames come from the enabled `4gx_screen` entry's `snapshot_url`,
+served by the screen streamer. The host saves each JPEG directly in the local
+suite artifact directory, when the suite first becomes active and every second
+thereafter. Use `--screen-capture-interval <seconds>` for intervals from 0.5 to
+300 seconds, or `0` to disable the timeline (the printer's captures stay).
+Timeline sampling remains active with `--no-camera` and `--no-video` and does not
+require FFmpeg. The screen stream and its snapshot URL are checked before launching
+a suite; loss of the snapshot source during a run aborts the suite and retains
+completed local frames. The host publishes `manifest.json` after artifact transfer
+as the printer's captures plus its own stream frames in time order, so the copied
+printer manifest cannot replace the stream frames. Stream frames carry the latest
+observed phase and step but no hitbox metadata. The separate hybrid/LLM visual
+checks use the same step and stage captures.
 
 When Klipper shuts down during a run, Feather deactivates the runner before it
 paints the shutdown screen. The runner then finalizes its artifacts as
@@ -482,15 +553,6 @@ paints the shutdown screen. The runner then finalizes its artifacts as
 run, it could wait for the interrupted command's G-code lock and keep the
 shutdown screen from appearing, the restart clears volatile state, and the
 next run removes the owned files and timelapse flag.
-Settled semantic and stage captures wait for a quiet framebuffer by comparing
-the interpreter's own `hash()` of each sampled frame, not a digest: SHA-256 is
-computed exactly once, on the frame the loop finally accepts. The printer's
-Python is built without `zlib`, so `crc32` is unavailable, and hashing 1.5 MiB
-per 50 ms sample on the Cortex-A7 is host time taken from Klipper.
-Use `--screen-capture-interval <seconds>` to select an interval from 5 to 300
-seconds, or `--screen-capture-interval 0` to keep semantic captures only.
-Capture remains inside the lazy test runner and its existing background
-artifact worker; normal Feather runtime and the printer never encode video.
 
 While a suite is active, the host records `telemetry.jsonl` at 1 Hz by
 default. Each timestamped sample contains the live XYZ position and velocity,
@@ -589,12 +651,11 @@ raw in-memory bitmap stream; the host does not retain one uncompressed image
 per telemetry sample. Its five compact rows show test/step, UI and printer
 state, integer motion/heater values, operation context, and time-aligned
 Klipper/Typer/Dropbear CPU plus RSS, available memory, and load from
-`resources.tsv`. Screen transitions use printer-relative capture times
-anchored only after the lazy runner is observed active; setup latency therefore
-cannot advance the screen track ahead of the continuously recorded camera. Each
-manifest timestamp describes when the artifact worker accepted the framebuffer,
-not when the reactor queued the request. The screen area remains neutral until
-the first observed frame instead of showing that future frame from time zero. A
+`resources.tsv`. Screen samples carry a monotonic host offset from the recording
+origin; both the video and the report gallery use that offset, independently of
+the printer's wall clock or lazy setup duration. Older saved framebuffer captures
+retain their printer-relative timing. The screen area remains neutral until the
+first observed frame instead of showing that future frame from time zero. A
 missing screen or camera gets an explicit placeholder so the layout and timeline
 remain stable.
 
@@ -723,9 +784,9 @@ to review them through the installed Codex CLI, or `--backend openai-compatible`
 to use a local vision LLM through `/models` and `/chat/completions`. Without an
 explicit backend, a configured base URL selects the HTTP backend; otherwise
 Codex is selected. There is no model download or service management.
-Feather's uncompressed 24/32-bit BMP frames are converted in memory to PNG
-with the Python standard library before submission because some compatible
-servers reject BMP vision input. The saved source artifact, its hash, and its
+Uncompressed 24/32-bit BMP frames, which older runs saved, are converted in
+memory to PNG with the Python standard library before submission because some
+compatible servers reject BMP vision input. The saved source artifact, its hash, and its
 byte count remain unchanged. Both backends use the same prompts and JSON
 schemas, and responses are independently validated again by the checker.
 
@@ -760,7 +821,13 @@ starts `codex exec` in a temporary directory, attaches screenshots with
 `--image`, supplies `--output-schema`, and reads the JSON final answer from
 `--output-last-message`. Each standalone frame has a dedicated spacing audit
 and a full review; parity audits each image independently before the paired
-review. Codex uses its existing authentication; install the CLI and complete
+review. Set `--review-batch-size 6` or `--review-batch-size 9` to send several
+attachments per Codex invocation. Audits and full reviews use separate
+requests with one result per audit or case. The full review sends the shared
+checklist once per batch and retains each case's own expectation and verdict.
+Each parity pair uses two attachments and stays together in the full review.
+Only invalid or missing results are resubmitted on a corrective retry.
+Codex uses its existing authentication. Install the CLI and complete
 `codex login` before enabling this backend. The CLI must support
 `--ignore-user-config` and `--ephemeral` (check `codex exec --help`). The review
 uses a read-only sandbox, disables approval prompts and project instructions,
@@ -785,9 +852,13 @@ Connection settings are host-local:
 - `--codex-command` / `FF5M_VISUAL_CODEX_COMMAND` selects the CLI executable
   path (default `codex`);
 - `--review-workers` / `FF5M_VISUAL_REVIEW_WORKERS` selects concurrent
-  screenshot reviews (1–32; default 8 for Codex and 1 for HTTP). Use
-  `--review-workers 1` for sequential review. This is independent of
-  `--designer-workers`, which controls screenshot capture;
+  review batches (1–32, default 8 for Codex and 1 for HTTP). Use
+  `--review-workers 1` for sequential review. `--designer-workers` controls
+  screenshot capture independently;
+- `--review-batch-size` / `FF5M_VISUAL_REVIEW_BATCH_SIZE` sets the attachment
+  limit per Codex request (1–9, default 1). The default uses the single-case
+  protocol, so a parity verdict still receives both images. The HTTP backend
+  uses the single-case protocol;
 - `FF5M_VISUAL_API_KEY` is optional for HTTP and is never logged or serialized;
 - `--timeout` / `FF5M_VISUAL_TIMEOUT` bounds each HTTP request or CLI invocation
   (default 30 seconds for HTTP, 180 for Codex; allowed range 1–300);
@@ -862,7 +933,7 @@ alternative. `--mode` remains an alias for existing commands.
   current UI fingerprint, and the UI set must be complete before model review.
 - `designer`: automatically discovers every module-level `DeclarativePage`,
   renders its default state, and adds the meaningful typed state/action cases
-  in `scenarios.json`. The current corpus has 32 frames over 15 pages. Native
+  in `scenarios.json`. Native
   messages, errors, OTA notifications, and other imperative screens belong to
   the printer corpus; Designer scenarios cannot replace a page with drawing
   fixtures. A clean Designer result remains `partial` because native printer
@@ -873,6 +944,29 @@ alternative. `--mode` remains an alias for existing commands.
 - `parity`: retained for diagnostics. Adds paired Designer/real-renderer checks
   for the same default and typed-state cases from the cold `SUITE=COMPONENT`
   harness to the hybrid corpus.
+
+Shaper defaults and typed-state cases cover the start page, saved history,
+progress and cancellation, graph and comparison views, reference-only ZVD,
+and fullscreen linear/logarithmic spectra. Native UI captures also include
+Y fitting, a previous-record comparison, single-axis results, and save/leave
+confirmations. `feather_ui_test/shaper_visuals.py` supplies disposable screen
+inputs through the real page renderer; it never starts a resonance test or
+changes Klipper settings. Both screenshot sources have textual expectations
+for model review. Unit tests retain selection, saving, cancellation, cache
+lifecycle and numerical spectrum contracts; layout and styling belong to
+these visual captures.
+
+The first-run wizard is included in `SUITE=UI` from Welcome through Calibration. The
+runner supplies disposable connection status, option values and calibration markers to
+the production pages. The two wizard confirmations are captured without accepting them.
+Designer also covers the declarative wizard pages, with extra state cases for connected
+Ethernet, an empty Wi-Fi scan, the second category page and completed calibration.
+Both sources provide per-frame expectations for layout, visible actions and status.
+
+Designer currently omits a page's additional standard-header action, so the
+FULL SCREEN entry button is required by the native printer expectations and
+an explicit allowed variation in the Designer graph expectations. Fullscreen
+page controls are visible in both sources.
 
 The screenshot source is selected before rendering. Printer Regression's
 existing captures are preserved. The UI suite also covers ten cases that
@@ -1232,9 +1326,34 @@ This is not a gap to hide: Forge-X changes early boot, services, printer motion,
 | `.py/klipper/patches` and `plugins` | Confirm target stock-module path/layout, `.bak` backup and stale-link cleanup behavior, plugin vs replacement classification, and optional tuning interactions; see [Built-in Klipper patching](workflows/klipper-patching.md) | Exercise the affected Klipper feature and inspect relevant logs; validate supported firmware version and uninstall/rollback path where the deployment changes |
 | USB storage / boot media | Review sysfs ancestry, partition enumeration, mount ownership/access, destructive-device revalidation, and eMMC fallback | Test MBR/GPT-style kernel partitions, logical/multiple partitions, whole-disk filesystems, FAT/ext, existing ro/rw mounts, late device nodes, boot flags/firmware detection, and Fluidd prompt events; verify the actual USB device before destructive tests |
 | Swap/ZRAM/memory tuning | Review defaults, bundled modules/scripts, and interactions with UI/services | Reboot, confirm selected swap mode and USB-to-eMMC fallback, observe service stability under representative load |
+| Hardware tuning (`.bin/tools/overclocking`, `t113-profilectl`, Recovery tuning) | Follow [Recovery hardware tuning contract](workflows/recovery-tuning-contract.md); keep manifest, U-Boot helpers, fault points and state files identical unless the change is deliberate | Host: FF5M runs its client/Recovery contracts with mocks and protocol fixtures; private runs the real utility, upgrades and fault recovery through its standalone overclocking CTest suite. Printer: read-only comparison, a CPU and an eMMC trial cycle and RESTORE STOCK, only with permission |
 | Camera, screen, remote access | Review mode-specific config routing, process/pipe ownership, port boundaries, user-state ownership, and stock fallback; see [Screen modes and Feather](workflows/screens-and-feather.md) | Enable/disable cleanly between stock, Feather, headless, and affected Guppy modes; verify DHCP/network prerequisites, display status/error output, browser control, fallback, and recovery route |
 
 Use the operator docs as test procedures where applicable—especially [`docs/PRINTING.md`](../docs/PRINTING.md), [`docs/CALIBRATION.md`](../docs/CALIBRATION.md), [`docs/SCREEN.md`](../docs/SCREEN.md), and [`docs/RECOVERY.md`](../docs/RECOVERY.md).
+
+## Main-thread CPU profiles
+
+Use the hidden `_FEATHER_UI_TEST ACTION=PROFILE_START DURATION=10` command to
+record Klipper's main-thread CPU while observing a normal UI workload. The
+duration is bounded to 1–15 seconds. The printer must be idle, with heater
+targets off, no pause or active virtual SD, and no motion. A state change
+cancels recording. UI regression runs and CPU profiles cannot overlap.
+
+`_FEATHER_UI_TEST ACTION=PROFILE_STOP` finishes early; `ACTION=ABORT` also stops
+an active profile. Neither command loads the diagnostic feature when it is
+idle. Read `feather_screen.ui_test.cpu_profile` through Moonraker for the
+current directory, completion reason and save status.
+
+Completed directories under `/data/feather-ui-tests/cpu-profile-*` contain
+standard `profile.pstats`, `functions.json` and `metadata.json`. Copy them to a
+persistent development docs directory outside this checkout, verify checksums,
+then remove only that completed profile directory if cleanup is needed. These
+artifacts contain function metadata and CPU counts, without locals or payloads.
+
+The clock is `time.thread_time`, so waiting is excluded. Use exclusive CPU to
+attribute work: inclusive caller edges may cross greenlet scheduling. Profiling
+adds overhead; use the result to locate hot paths, and collect any throughput
+comparison after recording stops.
 
 ## Required safety gates
 

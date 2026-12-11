@@ -1,206 +1,141 @@
 # Power Loss Recovery
 
-Forge-X includes its own **Power Loss Recovery** system, internally called **Resurrection**, for Feather, Guppy, and Headless modes. It periodically saves enough print state to offer a recovery attempt after an unexpected power loss, reboot, Klipper crash, or MCU shutdown.
+Forge-X includes its own **Power Loss Recovery** system (Resurrection), allowing interrupted prints to be resumed after a power outage, unexpected reboot, Klipper crash, or MCU shutdown.
+
+Available with Feather, Guppy, and Headless. The Stock screen uses the original Flashforge recovery system.
 
 > [!IMPORTANT]
-> Power Loss Recovery is a way to **save a long print that would otherwise be lost**. It does not produce a seamless print: expect a mark, seam, or weaker spot at the recovery point. For important prints, a UPS is more reliable.
+> Power Loss Recovery is intended to salvage long prints that would otherwise be lost. Expect possible artifacts, dimensional errors, or weaker layer adhesion at the recovery point.
 >
-> If the part is safety-critical, needs exact dimensions, or will carry a high load, consider reprinting it instead of using a recovered result.
-
-The Stock screen uses the FlashForge recovery implementation. This page describes the Forge-X Resurrection implementation used by the non-Stock modes.
+> For important or mechanically loaded parts, reprinting may be preferable. A UPS is a more reliable solution.
 
 ## Quick start
 
-Power Loss Recovery is enabled by default for new Forge-X 1.4.2 configurations. If it was disabled, or your existing configuration preserved an older value, enable it with:
+Power Loss Recovery is **enabled by default** in new Forge-X 1.4.2 configurations. If you upgraded from an older version and had not enabled it, check the setting: updates preserve its previous value.
+
+**Feather:** MOD PARAMETERS → PAUSE, END & RECOVERY
+
+Alternatively, enable or disable it from the Klipper console:
 
 ```gcode
 SET_MOD PARAM=power_loss_recovery VALUE=1
 ```
 
-Changing this parameter clears any old recovery checkpoint. In Feather, Guppy, or Headless mode, Klipper is restarted so the change takes effect.
+Use `VALUE=0` to disable it.
 
-To disable it:
+Changing this setting clears the saved recovery state and restarts Klipper.
 
-```gcode
-SET_MOD PARAM=power_loss_recovery VALUE=0
-```
+<a id="validation-before-forge-x-moves-the-printer"></a>
 
-The default checkpoint interval is **3 seconds**. Advanced users can change it in `mod_data/user.cfg`:
+## Recovering a print
+
+When a recoverable print is detected after startup, Forge-X offers a recovery dialog in supported interfaces.
+
+- **Restore** — resume the interrupted print.
+- **Cleanup** — abandon the interrupted print and discard its saved state.
+
+The equivalent console commands are `RESURRECT` and `RESURRECT_ABORT`.
+
+Before accepting recovery:
+
+1. Check that the model is still firmly attached to the build plate.
+2. Check that the model and build plate have not shifted.
+3. Inspect the nozzle and ensure that nothing obstructs printer movement.
+
+Keep the original G-code file unchanged until recovery is complete.
+
+<a id="recovery-sequence"></a>
+
+Forge-X validates the saved state, restores the bed mesh and temperatures, homes the printer if necessary, returns to the saved position, and resumes printing.
+
+The bed is heated before the nozzle to improve adhesion and reduce the risk of damaging the print during recovery.
+
+> [!CAUTION]
+> Always monitor recovery and be ready to stop the printer immediately. If the model has moved, lifted, or detached, do not attempt to restore the print.
+>
+> Cleanup can also heat and home the printer. Make sure the model and any loose material cannot obstruct these movements before starting it.
+
+<a id="best-option-when-you-know-power-will-be-removed"></a>
+
+## Planned shutdown
+
+If you know that power will be removed, use the following procedure:
+
+1. **PAUSE** the print.
+2. Wait until the printer has completely stopped and the toolhead has finished parking.
+3. Power off the printer.
+4. Restore the print after powering it on again.
+
+Forge-X saves the print position before parking and freezes position updates while paused. This prevents the parked toolhead position from overwriting the actual print position.
+
+This method is considerably more predictable than cutting power during printing because the queued print movements have been completed before shutdown.
+
+However, homing repeatability, thermal contraction, and loss of bed adhesion can still affect recovery accuracy.
+
+<a id="why-an-unexpected-outage-cannot-be-restored-with-perfect-precision"></a>
+
+## Recovery accuracy and limitations
+
+Perfect recovery after an unexpected power loss is not guaranteed for two reasons:
+
+<a id="checkpoints-are-periodic"></a>
+<a id="klipper-queues-motion-ahead-of-the-physical-printer"></a>
+
+- **Checkpoint interval:** the print state is saved every 3 seconds by default. Some movements may have occurred since the last checkpoint.
+- **Klipper motion queue:** Klipper processes and queues movements ahead of their physical execution. The last saved position may therefore differ from the actual position when power is lost.
+
+Recovery may replay or skip a small portion of the print, resulting in a visible seam, blob, gap, or weaker layer bonding.
+
+<a id="what-forge-x-saves"></a>
+
+Forge-X restores the saved print settings, including temperatures, bed mesh, motion and extrusion settings, fans, Pressure Advance, and excluded objects.
+
+<a id="adhesion-matters-after-a-power-loss"></a>
+
+### Adhesion after power loss
+
+As the bed cools, the build plate and model contract. PEI surfaces may release the model completely, even if it appears to remain in place.
+
+- Keep the build plate clean and use appropriate printing temperatures.
+- Use an adhesion aid when appropriate for your material and build surface.
+- Do not touch the model or remove or flex the build plate after an outage.
+- Inspect the entire base of the model before recovery.
+
+Reheating the bed may help stabilize adhesion, but it cannot reliably restore a model that has already detached or shifted.
+
+## Advanced configuration
+
+The checkpoint interval can be changed in `mod_data/user.cfg`:
 
 ```ini
 [resurrection]
 dump_time: 3.0
 ```
 
-`dump_time` must be at least 1 second. A shorter interval writes checkpoints more often, but it does not make unexpected power loss perfectly exact because Klipper queues motion ahead of the physical printer.
+The default is 3 seconds; the minimum is 1 second.
 
-When a valid recovery state is found after startup, Forge-X offers a recovery prompt where the active UI supports it. The same actions are available from the console:
+A shorter interval increases the checkpoint write frequency but does not eliminate recovery inaccuracies caused by Klipper's motion queue.
 
-```gcode
-RESURRECT
-RESURRECT_ABORT
-```
-
-- `RESURRECT` validates the saved state and attempts to resume the print.
-- `RESURRECT_ABORT` discards the saved state and performs cleanup.
-
-Before accepting recovery, **inspect the model, build plate, nozzle, and printer position**. If the model has moved, lifted, or detached, abort recovery.
-
-## Best option when you know power will be removed
-
-If you know that the printer will be switched off, use **PAUSE first**, wait until the pause and parking move have completed, and only then remove power.
-
-Forge-X handles this case specially:
-
-1. `PAUSE` asks Resurrection to write a checkpoint **before** `PAUSE_BASE` and before the toolhead is parked.
-2. Periodic checkpoint updates are then frozen while the printer is paused.
-3. The parked toolhead position therefore does not overwrite the actual print position.
-4. After a normal `RESUME`, checkpoint updates are enabled again.
-
-Once the pause and parking move have finished, all print moves before the pause have been executed, and the saved point still refers to the print position before parking. This is much more predictable than cutting power during printing.
-
-> [!NOTE]
-> This is the recommended way to handle a planned shutdown, but the result can still be affected by physical changes. Re-homing repeatability, a shifted part, thermal contraction, loss of bed adhesion, or other physical changes can still affect the resumed layer.
-
-## Why an unexpected outage cannot be restored with perfect precision
-
-There are two separate sources of uncertainty.
-
-### Checkpoints are periodic
-
-During normal printing Forge-X saves the checkpoint every `dump_time` seconds (3 seconds by default). An unexpected outage can therefore occur after the last saved checkpoint. Recovery may have to replay a short section of G-code that was processed after that checkpoint.
-
-### Klipper queues motion ahead of the physical printer
-
-Klipper does not execute a G-code move directly at the instant the host reads that line. The host processes G-code, builds a look-ahead motion queue, converts moves into timed step events, and sends those events to the MCU ahead of execution. Klipper's own [code overview](https://www.klipper3d.org/Code_Overview.html#code-flow-of-a-move-command) describes this host-to-MCU pipeline, and the [MCU command documentation](https://www.klipper3d.org/MCU_Commands.html#stepper-commands) describes the queued step commands.
-
-As a result, three positions are related but are not the same clock:
-
-- the G-code file position processed by the host;
-- the motion already queued/sent to the MCU;
-- the movement physically completed when power disappears.
-
-Forge-X saves both the G-code file position and the Klipper toolhead position, but on a sudden power cut it cannot ask an unpowered MCU which individual step was the last one physically executed.
-
-This is why a recovered print may show a small artifact around the resume area. Depending on the timing, a short section may be replayed or the printer may have to return to the saved position without reproducing every extrusion move that existed between the saved state and the physical loss of power. Possible results include a small blob, line, gap, visible seam, or weaker local bonding.
-
-Saving checkpoints more often does not remove this: it comes from the motion queue, not from the save interval.
-
-## What Forge-X saves
-
-The periodic checkpoint contains the information needed to identify the print and restore its physical context:
-
-- G-code file path;
-- saved G-code file position;
-- expected G-code file size;
-- Klipper toolhead position;
-- hotend target temperature;
-- bed target temperature;
-- active bed-mesh profile;
-- current Z offset;
-- excluded model names, when any models have been excluded.
-
-The checkpoint itself is written through a temporary file, flushed with `fsync()`, and atomically replaced. This avoids treating a partially written JSON file as a valid checkpoint after a power interruption.
-
-Forge-X also re-parses the G-code from the beginning up to the saved file position before recovery. This reconstructs important modal state that is not safe to guess from the checkpoint alone, including:
-
-- absolute/relative motion mode (`G90` / `G91`);
-- absolute/relative extrusion mode (`M82` / `M83`);
-- logical extruder position;
-- feed rate;
-- speed and extrusion factors (`M220` / `M221`);
-- velocity/acceleration limits;
-- Pressure Advance;
-- skew correction;
-- firmware retraction settings and retracted state;
-- fan states;
-- print progress and layer metadata.
-
-## Validation before Forge-X moves the printer
-
-Before the printer moves, Forge-X checks the saved state and the G-code file it refers to.
-
-Among other checks, recovery is rejected when:
-
-- the checkpoint cannot be parsed;
-- a required checkpoint field is missing;
-- the saved G-code file no longer exists;
-- the saved file size or file position is invalid;
-- the G-code file size has changed since the checkpoint;
-- the file is outside the configured virtual-SD directory;
-- the saved file position is not on a G-code line boundary;
-- saved coordinates, temperatures, or Z offset are invalid or non-finite;
-- the saved mesh is unavailable and no valid `auto` fallback exists;
-- the G-code state up to the checkpoint cannot be parsed safely;
-- required firmware-retraction state cannot be restored;
-- the toolhead does not reach the recovered machine position.
-
-The G-code parser also validates the state values it reconstructs instead of executing arbitrary values from a damaged file. If recovery fails after loading the print, Forge-X cancels the virtual-SD job, resets the recovery operation, turns the heaters off, and leaves the saved checkpoint available for inspection/retry where possible.
-
-## Recovery sequence
-
-When `RESURRECT` is accepted, Forge-X performs the recovery in a controlled order:
-
-1. Load and validate the saved checkpoint.
-2. Re-parse the G-code up to the saved file position to rebuild the modal print state.
-3. Load the original G-code file and restore its virtual-SD position.
-4. Load the saved bed mesh.
-5. **Heat the bed to its saved target and wait for it first.**
-6. Only after the bed is ready, **heat the nozzle to its saved target and wait for it.**
-7. Home the printer if required.
-8. Tare the AD5M load cell.
-9. Restore the saved Z offset.
-10. Restore skew and move the toolhead back to the saved machine position.
-11. Restore extrusion mode/position, feed rate, speed factors, motion limits, Pressure Advance, firmware retraction, fans, and print metadata.
-12. Restore the model list, the current model marker, and saved model exclusions.
-13. Resume virtual-SD printing from the saved file position.
-
-Models excluded in the saved checkpoint remain excluded after recovery, including models excluded during a previously recovered print. Exclusions use the same checkpoint interval as the rest of the print state. While paused, changes to the excluded-model list are saved without overwriting the position saved before parking.
-Older checkpoints remain usable; if they do not contain model exclusions, recovery has no saved exclusions to apply.
-
-Heating the **bed before the nozzle** is intentional. After an outage, the bed has had time to cool and the model may have lost some adhesion. Restoring the bed first gives the part the best chance to stabilize before the nozzle becomes hot and the printer returns to the model. It also reduces the time a fully heated nozzle spends near a cold or poorly adhered part.
-
-This cannot re-attach a model that has already shifted or detached. Always inspect the part before resuming.
-
-## Adhesion matters after a power loss
-
-A print can be logically recoverable while being physically impossible to save.
-
-When the bed cools:
-
-- the build plate and model contract;
-- a PEI sheet may release the part as it approaches room temperature;
-- tall models can move even if they still appear to be touching the plate;
-- reheating can change the model's position or first-layer stress.
-
-For a long or important print:
-
-- start with a clean build plate;
-- use the normal bed temperature appropriate for the material;
-- use a suitable adhesion aid if your material/build surface normally benefits from one;
-- avoid touching the print or flexing/removing the build plate after an outage;
-- inspect the entire base of the model before pressing **Restore**.
-
-If the part moved, recovery should be aborted.
+If recovery fails, Forge-X reports the error and attempts to safely stop the recovery operation. Do not retry until you understand the cause.
 
 ## UPS recommendation
 
-For prints where failure is expensive, a UPS is more reliable than trying to reconstruct a print after power has already disappeared.
+A UPS (Uninterruptible Power Supply) is the preferred solution for reliable long prints.
 
-FlashForge lists the Adventurer 5M power supply as **350 W** on the [official AD5M specification page](https://www.flashforge.com/products/adventurer-5m-3d-printer). The Adventurer 5M Pro is also specified at 350 W.
+Both the AD5M and AD5M Pro have a rated power supply of **350 W** (see [AD5M specifications](https://www.flashforge.com/products/adventurer-5m-3d-printer)).
 
-For UPS sizing:
+When choosing a UPS:
 
-- check the UPS **watt** rating, not only its VA number;
-- its continuous output should comfortably cover the printer's 350 W rated supply, with reasonable margin;
-- if the goal is only to bridge short outages, you do not need a very large battery capacity;
-- actual runtime depends heavily on whether the bed and hotend are heating, so do not estimate runtime from the 350 W rating alone.
+- Check its output power in **watts**, not just VA.
+- Choose sufficient output power to cover 350 W with reasonable margin.
+- For brief outages, a modest battery capacity may be sufficient.
+- Actual battery runtime depends on heater activity and power consumption.
 
-A UPS with modest battery capacity but sufficient output power can be enough for brief interruptions. For longer outages, either size the battery for the required runtime or use the controlled **PAUSE → wait for parking → power off** workflow described above.
+For longer outages, use a UPS with sufficient battery capacity or follow the [planned shutdown procedure](#planned-shutdown) above.
 
 ## Related documentation
 
-- [Printing](PRINTING.md) — normal print, pause/resume, safety, and calibration behavior.
-- [Configuration](CONFIGURATION.md) — Forge-X settings and `SET_MOD`.
-- [Firmware Recovery Guide](RECOVERY.md) — recovering the printer/firmware itself; this is separate from recovering an interrupted print.
-- [Forge-X Klipper extensions](../openwiki/workflows/klipper-extensions.md#resurrection-optional-power-loss-recovery) — engineering-level implementation notes.
+- [Printing](PRINTING.md)
+- [Configuration](CONFIGURATION.md)
+- [Firmware Recovery Guide](RECOVERY.md)
+- [Resurrection implementation notes](../openwiki/workflows/klipper-extensions.md#resurrection-optional-power-loss-recovery)

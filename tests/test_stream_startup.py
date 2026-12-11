@@ -27,6 +27,10 @@ class StreamStartupTest(unittest.TestCase):
         self.events = self.root / 'events'
         self.commands = self.root / 'bin'
         self.commands.mkdir()
+        # Share one executable so the host checks it once across all stub names.
+        self.stub_launcher = self.root / 'stub-launcher'
+        self.stub_launcher.write_text('#!/bin/sh\n. "$0.body"\n')
+        self.stub_launcher.chmod(0o755)
         self.scripts = self.root / 'scripts'
         (self.scripts / 'commands').mkdir(parents=True)
         self.variables = self.root / 'variables.cfg'
@@ -88,14 +92,15 @@ esac
         self.command('ss', 'echo "$TEST_LISTENING"\n')
         self.command('ps', 'exit 0\n')
         self.command('curl', 'exit 0\n')
-        self.screen = self.command('screen', 'echo "screen $*" >> "$TEST_EVENTS"\nexit "${TEST_SCREEN_FAILURE:-0}"\n')
+        screen_body = 'echo "screen $*" >> "$TEST_EVENTS"\nexit "${TEST_SCREEN_FAILURE:-0}"\n'
+        self.screen = self.command('screen', screen_body)
+        self.command('screen.sh', screen_body, directory=self.scripts)
         (self.scripts / 'screen_policy.sh').write_text((ROOT / '.shell/screen_policy.sh').read_text())
         for name in ('zconf.sh', 'zdisplay.sh', 'zstreams.sh', 'ztouch.sh'):
             self.copy_script(ROOT / '.shell/commands' / name, self.scripts / 'commands' / name, (
                 ('/etc/init.d/S98screen', self.screen),
             ))
         self.command('sync', 'exit 0\n')
-        self.copy_script(self.screen, self.scripts / 'screen.sh')
         # Adapt in-place sed to the host. The Mainsail metadata file is absent in these fixtures.
         self.command('sed', '''case "$*" in *release_info.json*) exit 0 ;; esac
 if [ "$1" = -i ]; then
@@ -106,10 +111,11 @@ fi
 exec /usr/bin/sed "$@"
 ''')
 
-    def command(self, name, body):
-        command = self.commands / name
-        command.write_text('#!/bin/sh\n' + body)
-        command.chmod(0o755)
+    def command(self, name, body, *, directory=None):
+        command = (self.commands if directory is None else directory) / name
+        command.with_name(command.name + '.body').write_text(body)
+        if not command.exists():
+            command.hardlink_to(self.stub_launcher)
         return command
 
     def copy_script(self, path, destination, replacements=()):
@@ -141,14 +147,15 @@ exec /usr/bin/sed "$@"
         self.assertEqual(command, 'webcams')
         return dict(zip(args[::2], args[1::2], strict=True))
 
-    def run_s99(self, action='start', migration_needed=False, **environment):
+    def run_s99(self, action='start', migration_needed=False, *, keep_touch=False, **environment):
         self.isolate_root_start(self.root / 'user.moonraker.conf')
         migration = self.command('migrate-db', '''if [ "$1" = --check ]; then
     exit "$TEST_MIGRATION_NEEDED"
 fi
 echo migrate >> "$TEST_EVENTS"
 ''')
-        return self.run_script(ROOT / '.shell/S99root', [action], (
+        args = [action, '--keep-touch'] if keep_touch else [action]
+        return self.run_script(ROOT / '.shell/S99root', args, (
             ('/opt/config/mod/.shell/migrate_db.sh', migration),
             ('/opt/config/mod/sql/version', self.root / 'sql-version'),
             ('/opt/ffmpeg-4.0.2', self.root / 'unavailable-encoder'),
@@ -199,6 +206,32 @@ echo migrate >> "$TEST_EVENTS"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         lifecycle = [call for call in self.calls() if call.startswith('touch ') or call == 'stop services']
         self.assertEqual(lifecycle, ['stop services', 'touch stop'])
+
+    def test_service_stop_preserves_touch(self):
+        for display in ('FEATHER', 'GUPPY', 'HEADLESS', 'STOCK'):
+            with self.subTest(display=display):
+                self.events.unlink(missing_ok=True)
+                self.variables.write_text(f"[Variables]\ndisplay='{display}'\n")
+                result = self.run_s99('stop', keep_touch=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                lifecycle = [call for call in self.calls()
+                             if call.startswith('touch ') or call == 'stop services']
+                self.assertEqual(lifecycle, ['stop services'])
+
+    def test_user_services_start_in_name_order_and_stop_in_reverse_order(self):
+        directory = self.root / 'user-init.d'
+        directory.mkdir()
+        for name in ('S90last', 'S10first', 'S50middle', 'ignored'):
+            script = directory / name
+            script.write_text('#!/bin/sh\necho "user ${0##*/} $1" >> "$TEST_EVENTS"\n')
+            script.chmod(0o755)
+        self.run_root_start(disable_moonraker=1)
+        result = self.run_s99('stop')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([call for call in self.calls() if call.startswith('user ')], [
+            'user S10first start', 'user S50middle start', 'user S90last start',
+            'user S90last stop', 'user S50middle stop', 'user S10first stop',
+        ])
 
     def test_restart_restarts_touch_with_the_services(self):
         self.variables.write_text("[Variables]\ndisplay='FEATHER'\n")
@@ -383,13 +416,8 @@ echo migrate >> "$TEST_EVENTS"
         self.command('start-stop-daemon', 'exit 0\n')
         self.command('netd', 'exit 0\n')
         init = self.command('init-main', 'exit 0\n')
-        for name, body in (
-            ('screen.sh', 'exit 0\n'),
-            ('restart_klipper.sh', 'echo klipper-restart >> "$TEST_EVENTS"\n'),
-        ):
-            script = self.scripts / name
-            script.write_text('#!/bin/sh\n' + body)
-            script.chmod(0o755)
+        self.command('screen.sh', 'exit 0\n', directory=self.scripts)
+        self.command('restart_klipper.sh', 'echo klipper-restart >> "$TEST_EVENTS"\n', directory=self.scripts)
         for display, action, enabled in (('GUPPY', 'start', '1'), ('FEATHER', 'start', '1'), ('HEADLESS', 'stop', '0')):
             with self.subTest(display=display):
                 self.events.unlink(missing_ok=True)

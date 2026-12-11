@@ -86,13 +86,9 @@ def _content():
         Spacer().grow(14),
         Button(SAFE_SAVE, "SAVE AND CONTINUE", state=ready)
         .style(UiStyle.BUTTON_BOLD_12).height(68).ref(SafeRef.SAVE),
-    ).padding(left=20, top=10, right=20, bottom=10).ref(SafeRef.ROOT)
+    ).padding(left=24, top=10, right=24, bottom=18).ref(SafeRef.ROOT)
 
 
 PAGE = Page(
     _content(), CONTENT, page_id=PAGE_ID,
     styles=UI_STYLES, component_templates=(VALUE_CARD,))
-
-
-def render(renderer, values):
-    return PAGE.draw(renderer, values)

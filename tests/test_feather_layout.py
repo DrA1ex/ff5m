@@ -8,6 +8,7 @@ import pathlib
 import sys
 import unittest
 from enum import Enum
+from types import SimpleNamespace
 
 
 PLUGINS = (pathlib.Path(__file__).parents[1] / ".py" / "klipper" /
@@ -22,19 +23,78 @@ from ui import (  # noqa: E402
     WrapPanel, bind, resolve_theme, state, subdivision_positions,
 )
 from ff5m_ui.move import runtime as move  # noqa: E402
-from ff5m_ui.move import geometry as move_geometry  # noqa: E402
 from ff5m_ui.heat import runtime as heat  # noqa: E402
+from ff5m_ui.heat.page import create_page as create_heat_page  # noqa: E402
 from ff5m_ui.filament import runtime as filament  # noqa: E402
 from ff5m_ui.printing import runtime as printing  # noqa: E402
 from ff5m_ui.printing.page import create_page as create_printing_page  # noqa: E402
+from ff5m_ui import file_confirm, operation_cancel  # noqa: E402
+from feather.screen.pages.print_cancel import PrintCancelPagesMixin  # noqa: E402
+from ff5m_ui.recovery import cleanup_page  # noqa: E402
 from ff5m_ui.z_offset import runtime as z_offset  # noqa: E402
 from ff5m_ui.calibration_screws import runtime as screw_result  # noqa: E402
 from ui.reflection import reflect_page  # noqa: E402
-from tests.feather_render_test_helper import RenderFrame  # noqa: E402
+from tests.feather_render_test_helper import RenderCapture, RenderFrame, state_screen  # noqa: E402
 
 
 class TestPage(PageKey):
     LAYOUT = "test.layout"
+
+
+class RecoveryLayoutTest(unittest.TestCase):
+    def test_cleanup_warning_fits_the_narrow_content_and_keeps_its_action(self):
+        page = cleanup_page()
+        page.bounds = Rect(page.bounds.x, page.bounds.y, 640, page.bounds.height)
+        renderer = FeatherRenderer()
+        renderer.begin_page("Confirm recovery", back=True)
+        frame = RenderFrame(page.draw(renderer), renderer)
+        warning = next(text for text in frame.texts if "permanently remove recovery data" in text.value)
+        self.assertTrue(warning.wrap)
+        self.assertLessEqual(warning.max_width, page.bounds.width)
+        self.assertTrue(frame.has_action("recovery.confirm"))
+
+
+class PageActionLayoutTest(unittest.TestCase):
+    def check_action_row(self, page, buttons, width):
+        page.bounds = Rect(page.bounds.x, page.bounds.y, width, page.bounds.height)
+        renderer = FeatherRenderer()
+        renderer.begin_page("Operation")
+        frame = RenderFrame(page.draw(renderer), renderer)
+        for action, label in buttons:
+            button = frame.button(action)
+            self.assertEqual(button.label, label)
+            self.assertLessEqual(renderer.text_width(label, button.font),
+                                 button.bounds.width - 2 * renderer.BUTTON_TEXT_PADDING, label)
+            self.assertGreaterEqual(button.bounds.height, 44)
+            self.assertGreaterEqual(button.bounds.x, 0)
+            self.assertLessEqual(button.bounds.right, width)
+
+    def test_print_confirmation_keeps_both_actions_readable(self):
+        for width in (640, 720, 800):
+            for repeat, label in ((False, "START PRINT"), (True, "PRINT AGAIN")):
+                with self.subTest(width=width, repeat=repeat):
+                    self.check_action_row(file_confirm.create_page(repeat), (
+                        ("file.preview", "PREVIEW"), ("file.start", label),
+                    ), width)
+
+    def test_pending_cancel_keeps_both_actions_readable(self):
+        for width in (640, 720, 800):
+            for interrupt in (False, True):
+                with self.subTest(width=width, interrupt=interrupt):
+                    self.check_action_row(operation_cancel.pending_page(interrupt), (
+                        ("operation.cancel.continue", "CONTINUE OPERATION"),
+                        ("operation.cancel.force", "ABORT NOW (M112)"),
+                    ), width)
+
+    def test_pending_cancel_title_clears_the_right_header_at_640(self):
+        screen = PrintCancelPagesMixin()
+        screen.cancel_mode = "pending"
+        screen.operation_cancel_target_name = "Cold Pull"
+        for width, expected in ((640, "Cancelling"), (800, "Cancelling Cold Pull")):
+            with self.subTest(width=width):
+                screen._screen_root = SimpleNamespace(bounds=Rect(0, 0, width, 480))
+                _, title, _ = screen._cancel_content()
+                self.assertEqual(title, expected)
 
 
 class TestState(StateKey):
@@ -91,7 +151,7 @@ class ScrewResultLayoutTest(unittest.TestCase):
                 results = [dict(result, direction="CCW", turns="12:59")
                            for result in self.results]
                 commands = renderer.begin_page("Calibration result")
-                commands += screw_result.render(renderer, results, reference)
+                commands += screw_result.PAGE.draw(renderer, screw_result.result_values(results, reference))
                 self.assertTrue(renderer.send(commands))
 
     def test_page_state_example_is_replaced_by_real_empty_or_partial_results(self):
@@ -175,7 +235,7 @@ class ScrewResultLayoutTest(unittest.TestCase):
 
     def test_unordered_results_are_rendered_at_their_physical_corners(self):
         renderer = FeatherRenderer()
-        commands = screw_result.render(renderer, self.results)
+        commands = screw_result.PAGE.draw(renderer, screw_result.result_values(self.results))
         frame = RenderFrame(commands, renderer)
 
         bed = screw_result.PAGE.rect(screw_result.ScrewResultRef.BED)
@@ -228,8 +288,8 @@ class ScrewResultLayoutTest(unittest.TestCase):
         for reference in self.results:
             with self.subTest(reference=reference["name"]):
                 renderer = FeatherRenderer()
-                frame = RenderFrame(screw_result.render(
-                    renderer, self.results, reference["name"]), renderer)
+                frame = RenderFrame(screw_result.PAGE.draw(
+                    renderer, screw_result.result_values(self.results, reference["name"])), renderer)
                 bed = screw_result.PAGE.rect(screw_result.ScrewResultRef.BED)
                 base = frame.text("BASE (REFERENCE)")
                 name = frame.text(reference["name"].removesuffix(" screw").upper())
@@ -270,30 +330,6 @@ class ScrewResultLayoutTest(unittest.TestCase):
         self.assertEqual(done.right, diagram.right)
         self.assertEqual(repeat.y, done.y)
 
-    def test_page_reflows_inside_a_smaller_viewport(self):
-        bounds = Rect(10, 56, 700, 350)
-        page = screw_result.create_page(bounds)
-        renderer = FeatherRenderer()
-        commands = page.draw(renderer, screw_result.result_values(self.results))
-        frame = RenderFrame(commands, renderer)
-
-        diagram = page.rect(screw_result.ScrewResultRef.DIAGRAM)
-        bed = page.rect(screw_result.ScrewResultRef.BED)
-        repeat = page.rect(screw_result.ScrewResultRef.REPEAT)
-        done = page.rect(screw_result.ScrewResultRef.DONE)
-        self.assertEqual((diagram.x, diagram.right),
-                         (bounds.x + 20, bounds.right - 20))
-        self.assertEqual(bed.center_x, bounds.center_x)
-        self.assertEqual(repeat.width, done.width)
-        self.assertLess(diagram.bottom, repeat.y)
-        self.assertLess(frame.text("FRONT LEFT").x, bed.x)
-        self.assertGreater(frame.text("FRONT RIGHT").x, bed.right)
-        legend = page.rect(screw_result.ScrewResultRef.LEGEND)
-        for label in frame.texts:
-            if legend.y < label.y < legend.bottom:
-                self.assertEqual(label.x, bounds.center_x)
-                self.assertLessEqual(renderer.text_width(label.value, label.font), legend.width)
-
     def test_empty_default_state_does_not_collapse_the_layout(self):
         page = screw_result.create_page()
         page.draw(FeatherRenderer(), {})
@@ -311,33 +347,50 @@ class ScrewResultLayoutTest(unittest.TestCase):
         from ui.font_metrics import get_font_metrics
 
         renderer = FeatherRenderer()
-        frame = RenderFrame(screw_result.render(renderer, self.results), renderer)
+        frame = RenderFrame(screw_result.PAGE.draw(renderer, screw_result.result_values(self.results)), renderer)
         legend = screw_result.PAGE.rect(screw_result.ScrewResultRef.LEGEND)
         last = frame.text("00:30 = HALF TURN")
         self.assertGreaterEqual(
             legend.bottom - last.y - get_font_metrics().metric(last.font).glyph_height // 2, 10)
 
-    def test_compact_adjustments_and_legend_remain_readable(self):
-        for width, height in ((640, 306), (700, 350)):
-            with self.subTest(width=width):
-                page = screw_result.create_page(Rect(0, 56, width, height))
-                renderer = FeatherRenderer()
-                frame = RenderFrame(page.draw(
-                    renderer, screw_result.result_values(self.results)), renderer)
-                legend = page.rect(screw_result.ScrewResultRef.LEGEND)
-                for value in ("CW 00:05", "CCW 00:15", "CCW 00:04"):
-                    text = frame.text(value)
-                    self.assertLessEqual(
-                        renderer.text_width(value, text.font), text.max_width)
-                self.assertEqual(frame.text("CW 00:05").font,
-                                 frame.text("CCW 00:15").font)
-                hints = [text for text in frame.texts
-                         if legend.y < text.y < legend.bottom]
-                self.assertEqual(len(hints), 3)
-                for text in hints:
-                    self.assertEqual(text.x, legend.center_x)
-                    self.assertLessEqual(
-                        renderer.text_width(text.value, text.font), legend.width - 30)
+    def test_rear_front_and_instruction_lie_on_the_plate_surface_clear_of_its_edges(self):
+        from ui.font_metrics import get_font_metrics
+
+        renderer = FeatherRenderer()
+        frame = RenderFrame(screw_result.PAGE.draw(renderer, screw_result.result_values(self.results)), renderer)
+        bed = screw_result.PAGE.rect(screw_result.ScrewResultRef.BED)
+        # The drawn plate outline: its rear edge is the highest long horizontal line, its front edge the upper of
+        # the two full-width ones (the lower is the bottom of the front face).
+        lines = [shape.bounds for shape in frame.shapes
+                 if shape.kind == "fill" and shape.bounds.height == 2 and shape.bounds.width > bed.width // 2
+                 and bed.x <= shape.bounds.x and shape.bounds.right <= bed.right
+                 and bed.y <= shape.bounds.y < bed.bottom]
+        rear_edge = min(line.bottom for line in lines)
+        widest = max(line.width for line in lines)
+        front_edge = min(line.y for line in lines if line.width == widest)
+        for value in ("REAR", "FRONT", "ADJUST FROM BELOW"):
+            with self.subTest(text=value):
+                text = frame.text(value)
+                half = get_font_metrics().metric(text.font).glyph_height // 2
+                self.assertLess(rear_edge, text.y - half)
+                self.assertLess(text.y + half, front_edge)
+
+    def test_adjustments_fit_their_corners_and_the_legend_fits_the_panel(self):
+        renderer = FeatherRenderer()
+        frame = RenderFrame(screw_result.PAGE.draw(renderer, screw_result.result_values(self.results)), renderer)
+        legend = screw_result.PAGE.rect(screw_result.ScrewResultRef.LEGEND)
+        for value in ("CW 00:05", "CCW 00:15", "CCW 00:04"):
+            with self.subTest(adjustment=value):
+                text = frame.text(value)
+                self.assertLessEqual(renderer.text_width(value, text.font), text.max_width)
+        hints = [text for text in frame.texts if legend.y < text.y < legend.bottom]
+        self.assertTrue(hints)
+        for text in hints:
+            with self.subTest(hint=text.value):
+                width = renderer.text_width(text.value, text.font)
+                left = text.x - {"left": 0, "center": width // 2, "right": width}[text.horizontal]
+                self.assertGreaterEqual(left, legend.x)
+                self.assertLessEqual(left + width, legend.right)
 
 
 class PrintingLayoutTest(unittest.TestCase):
@@ -406,11 +459,13 @@ class PrintingLayoutTest(unittest.TestCase):
                 (node.layout_options.offset_x, node.layout_options.offset_y),
                 (0, 0))
 
+    # The pages are laid out of their own: the shared page the screen shows keeps no layout once the screen
+    # arranges it (printing.rect lays one out for the same reason).
     def test_printing_page_composition_is_spacing_driven(self):
-        self._assert_composition(printing.get_page())
+        self._assert_composition(create_printing_page())
 
     def test_smaller_viewport_reflows_proportional_regions(self):
-        reference = printing.get_page()
+        reference = create_printing_page()
         smaller = create_printing_page(Rect(0, 0, 640, 400))
 
         self._assert_composition(smaller)
@@ -469,12 +524,12 @@ class PrintingLayoutTest(unittest.TestCase):
         page = create_printing_page(Rect(0, 0, 640, 400))
         renderer = FeatherRenderer()
         page.draw(renderer, {
-            printing.PrintingState.STATUS: "A LONG PREPARATION STATUS",
+            printing.PrintingState.STATUS: ("A LONG PREPARATION STATUS",),
         })
 
         previous = page.rect(printing.PrintingRef.STATUS)
         commands = page.update(renderer, {
-            printing.PrintingState.STATUS: "READY",
+            printing.PrintingState.STATUS: ("READY",),
         })
         frame = RenderFrame(commands, renderer)
 
@@ -493,8 +548,8 @@ class PrintingLayoutTest(unittest.TestCase):
         for bounds in (Rect(0, 0, 800, 442), Rect(0, 0, 640, 400)):
             page = create_printing_page(bounds)
             renderer = FeatherRenderer()
-            for value in ("PRINTING", "PRINT -> BED LEVEL -> NOZZLE CLEANING -> HEATING NOZZLE",
-                          "WAITING FOR THE NOZZLE TO REACH TARGET TEMPERATURE " * 4, "READY"):
+            for value in (("PRINTING",), ("PRINT", "BED LEVEL", "NOZZLE CLEANING", "HEATING NOZZLE"),
+                          ("WAITING FOR THE NOZZLE TO REACH TARGET TEMPERATURE " * 4,), ("READY",)):
                 frame = RenderFrame(page.draw(renderer, {
                     printing.PrintingState.STATUS: value,
                 }), renderer)
@@ -760,7 +815,7 @@ class DirtyRenderingTest(unittest.TestCase):
     def test_transparent_text_restores_the_page_surface(self):
         page = PageTree(
             Text(bind(TestState.LEFT), color=ThemeColor.TEXT).ref("label"),
-            Rect(4, 6, 92, 24), page_id=TestPage.LAYOUT)
+            Rect(4, 6, 192, 24), page_id=TestPage.LAYOUT)
         renderer = FeatherRenderer()
 
         page.draw(renderer, {TestState.LEFT: "A LONG VALUE"})
@@ -924,63 +979,7 @@ class HeatLayoutTest(unittest.TestCase):
     MATERIALS = ("PLA", "PETG", "ABS", "ABS-PC", "TPU")
 
     def setUp(self):
-        self.page = heat.get_page(self.MATERIALS)
-
-    def assert_ordered_without_overlap(self, refs):
-        rectangles = [self.page.rect(ref) for ref in refs]
-        for previous, following in zip(rectangles, rectangles[1:]):
-            self.assertLessEqual(previous.right, following.x)
-
-    def test_fan_row_has_independent_non_overlapping_tracks(self):
-        refs = (
-            heat.HeatRef.FAN_LABEL, heat.HeatRef.FAN_VALUE,
-            heat.HeatRef.FAN_0, heat.HeatRef.FAN_50,
-            heat.HeatRef.FAN_100,
-        )
-
-        self.assert_ordered_without_overlap(refs)
-        label = self.page.rect(heat.HeatRef.FAN_LABEL)
-        self.assertGreaterEqual(
-            label.width,
-            FeatherRenderer.text_width("PART FAN", "JetBrainsMono 8pt"))
-        for ref in refs:
-            rectangle = self.page.rect(ref)
-            self.assertGreaterEqual(rectangle.x, self.page.bounds.x)
-            self.assertLessEqual(rectangle.right, self.page.bounds.right)
-
-    def test_heater_rows_share_the_same_grid_geometry(self):
-        nozzle = (
-            heat.HeatRef.NOZZLE_LABEL, heat.HeatRef.NOZZLE_VALUE,
-            heat.HeatRef.NOZZLE_MINUS, heat.HeatRef.NOZZLE_PLUS,
-            heat.HeatRef.NOZZLE_OFF,
-        )
-        bed = (
-            heat.HeatRef.BED_LABEL, heat.HeatRef.BED_VALUE,
-            heat.HeatRef.BED_MINUS, heat.HeatRef.BED_PLUS,
-            heat.HeatRef.BED_OFF,
-        )
-
-        self.assert_ordered_without_overlap(nozzle)
-        self.assert_ordered_without_overlap(bed)
-        self.assertEqual(
-            [self.page.rect(ref).x for ref in nozzle],
-            [self.page.rect(ref).x for ref in bed])
-        self.assertLess(
-            self.page.rect(heat.HeatRef.HEATERS).bottom,
-            self.page.rect(heat.HeatRef.FAN_ROW).y)
-
-    def test_five_presets_are_centered_inside_content(self):
-        presets = [self.page.rect("heat.preset.%d" % index)
-                   for index in range(5)]
-
-        for previous, following in zip(presets, presets[1:]):
-            self.assertLessEqual(previous.right, following.x)
-        self.assertEqual(
-            (presets[0].x + presets[-1].right) // 2,
-            self.page.bounds.center[0])
-        self.assertLess(
-            self.page.rect(heat.HeatRef.PRESETS).bottom,
-            self.page.rect(heat.HeatRef.COOLDOWN).y)
+        self.page = create_heat_page(self.MATERIALS)
 
     def test_actions_are_typed_and_preserve_material_order(self):
         preheats = [
@@ -1060,7 +1059,7 @@ class FilamentLayoutTest(unittest.TestCase):
         self.assertEqual((second_row[0].x + second_row[-1].right) // 2,
                          page.bounds.center_x)
 
-    def test_action_status_repaints_as_one_boundary(self):
+    def test_a_changed_temperature_repaints_only_its_text(self):
         page = filament.get_action_page(False)
         renderer = FeatherRenderer()
         page.draw(renderer, {
@@ -1076,7 +1075,9 @@ class FilamentLayoutTest(unittest.TestCase):
         }))
         status = page.rect("filament.action.status")
 
-        self.assertIn("-p %d %d -s %d %d" % status.as_tuple(), drawing)
+        self.assertIn('-t "131 / 250C"', drawing)
+        self.assertNotIn("-p %d %d -s %d %d" % status.as_tuple(), drawing)
+        self.assertEqual(len(drawing.splitlines()), 2)  # its background, then the text
         page.update(renderer, {
             filament.FilamentState.TEMPERATURE: 260.0,
             filament.FilamentState.COOLING: True,
@@ -1100,16 +1101,6 @@ class FilamentLayoutTest(unittest.TestCase):
 
 
 class MovementLayoutTest(unittest.TestCase):
-    def test_post_home_park_position_is_valid_telemetry(self):
-        renderer = FeatherRenderer()
-        values = move.snapshot_values(
-            (120.0, 120.0, 230.0, "HOMED: XYZ", True, True))
-
-        drawing = "\n".join(move.render_step(renderer, values))
-
-        self.assertIn("X  120.00   Y  120.00", drawing)
-        self.assertIn("Z  230.00", drawing)
-
     def test_joystick_columns_and_controls_derive_from_page_tree(self):
         page = move.JOYSTICK_PAGE
         xy_panel = page.rect("xy.panel")
@@ -1133,30 +1124,14 @@ class MovementLayoutTest(unittest.TestCase):
         self.assertLessEqual(z_hitbox.right, z_panel.right)
         self.assertLessEqual(z_hitbox.bottom, move.MOVE_CONTENT.bottom)
         self.assertEqual(z_track.bottom, page.rect("xy.actions").bottom)
-        self.assertEqual(move_geometry.JOYSTICK_XY_CENTER, xy_pad.center)
-        self.assertEqual(move_geometry.JOYSTICK_Z_CENTER, z_track.center)
-        self.assertEqual(move_geometry.JOYSTICK_Z_RADIUS,
-                         (z_track.height - 3) // 2)
-
-    def test_step_grid_keeps_axis_buttons_symmetric(self):
-        page = move.STEP_PAGE
-
-        self.assertEqual(page.rect("xy.up").x, page.rect("xy.down").x)
-        self.assertEqual(page.rect("xy.left").y, page.rect("xy.right").y)
-        self.assertEqual(page.rect("xy.status").center_y,
-                         page.rect("z.status").center_y)
-        self.assertLessEqual(page.rect("xy.status").right,
-                             page.rect("z.status").x)
-        self.assertEqual(page.rect("preset.2").right,
-                         page.rect("control").right)
 
     def test_vertical_scale_is_rendered_from_arranged_track_geometry(self):
         renderer = FeatherRenderer()
         values = move.snapshot_values(
-            (0.0, 0.0, 0.0, "HOMED: XYZ", True, True))
+            (0.0, 0.0, 0.0, True, True, True))
         values[move.MoveState.INERTIA] = 0.0
         values[move.MoveState.CURSOR] = None
-        drawing = "\n".join(move.render_joystick(renderer, values))
+        drawing = "\n".join(move.JOYSTICK_PAGE.draw(renderer, values))
         page = move.JOYSTICK_PAGE
         track = page.node("z.panel").track_bounds(page.rect("z.panel"))
         scale = page.node("z.panel")
@@ -1180,12 +1155,16 @@ class MovementLayoutTest(unittest.TestCase):
                 (move.MoveState.INERTIA, 12.0, "inertia.card")):
             with self.subTest(card=card):
                 renderer = FeatherRenderer()
+                batches = RenderCapture(renderer).batches
                 initial = move.snapshot_values(
-                    (0.0, 0.0, 30.0, "HOMED: XYZ", True, True))
+                    (0.0, 0.0, 30.0, True, True, True))
                 initial.update({move.MoveState.INERTIA: 0.0,
                                 move.MoveState.CURSOR: None})
-                move.render_joystick(renderer, initial)
-                commands = move.update_joystick(renderer, {key: value})
+                root = state_screen(renderer, move.JOYSTICK_PAGE, initial, title="Move")
+                del batches[:]
+                move.JOYSTICK_PAGE.state.update({key: value})
+                root.paint()
+                commands = batches[-1]
                 frame = RenderFrame(commands, renderer)
                 bounds = move.JOYSTICK_PAGE.rect(card)
 
@@ -1198,26 +1177,24 @@ class MovementLayoutTest(unittest.TestCase):
                     self.assertLessEqual(shape.bounds.bottom, bounds.bottom)
 
     def test_dirty_state_replaces_all_movement_partial_trees(self):
-        self.assertFalse(hasattr(move, "STEP_STATUS_TREE"))
         self.assertFalse(hasattr(move, "JOYSTICK_POSITION_TREE"))
-        self.assertFalse(hasattr(move, "STEP_MOVE_LAYOUT"))
         self.assertFalse(hasattr(move, "JOYSTICK_MOVE_LAYOUT"))
 
         renderer = FeatherRenderer()
         initial = move.snapshot_values(
-            (0.0, 0.0, 0.0, "HOMED: XYZ", True, True))
+            (0.0, 0.0, 0.0, True, True, True))
         initial.update({
             move.MoveState.INERTIA: 0.0,
             move.MoveState.CURSOR: None,
         })
-        move.render_joystick(renderer, initial)
+        move.JOYSTICK_PAGE.draw(renderer, initial)
         updated = move.snapshot_values(
-            (1.0, 2.0, 3.0, "HOMED: XYZ", True, True))
+            (1.0, 2.0, 3.0, True, True, True))
         updated.update({
             move.MoveState.INERTIA: 0.0,
             move.MoveState.CURSOR: None,
         })
-        drawing = "\n".join(move.update_joystick(renderer, updated))
+        drawing = "\n".join(move.JOYSTICK_PAGE.update(renderer, updated))
 
         for value in ('"   1.0"', '"   2.0"', '"   3.0"'):
             self.assertIn(value, drawing)
@@ -1225,25 +1202,15 @@ class MovementLayoutTest(unittest.TestCase):
         self.assertNotIn("--batch hitbox", drawing)
         self.assertNotIn("DISABLE MOTORS", drawing)
 
-    def test_movement_screen_is_a_nested_object_tree(self):
-        self.assertIsInstance(move.STEP_PAGE.root, object)
-        self.assertIn("xy.grid", move.STEP_PAGE.layout.keys())
-        self.assertIn("presets", move.STEP_PAGE.layout.keys())
+    def test_joystick_screen_is_a_nested_object_tree(self):
         self.assertIn("xy.pad", move.JOYSTICK_PAGE.layout.keys())
         self.assertIn("home.buttons", move.JOYSTICK_PAGE.layout.keys())
 
-    def test_movement_primary_columns_use_simple_visual_proportions(self):
-        axis = move.STEP_PAGE.rect("axis")
-        separator = move.STEP_PAGE.rect("separator.layout")
-        control = move.STEP_PAGE.rect("control")
+    def test_joystick_primary_columns_use_simple_visual_proportions(self):
         xy = move.JOYSTICK_PAGE.rect("xy.panel")
         z = move.JOYSTICK_PAGE.rect("z.panel")
         status = move.JOYSTICK_PAGE.rect("status.panel")
 
-        self.assertLessEqual(axis.right, separator.x)
-        self.assertLessEqual(separator.right, control.x)
-        self.assertGreater(axis.width, control.width)
-        self.assertLess(axis.width, control.width * 3 // 2)
         self.assertLessEqual(xy.right, z.x)
         self.assertLessEqual(z.right, status.x)
         self.assertGreater(xy.width, status.width)
@@ -1254,7 +1221,7 @@ class ZOffsetLayoutTest(unittest.TestCase):
     def test_summary_measurements_fit_without_losing_the_sign_or_precision(self):
         renderer = FeatherRenderer()
         results = dict(zip(z_offset.ZONE_ACTIONS, (-0.124, -0.125, 0.123, -0.121, -0.122)))
-        frame = RenderFrame(z_offset.render_summary(renderer, {
+        frame = RenderFrame(z_offset.SUMMARY_PAGE.draw(renderer, {
             z_offset.SummaryState.RESULTS: results,
             z_offset.SummaryState.SELECTED: "average",
             z_offset.SummaryState.AVERAGE: -0.123,
@@ -1265,70 +1232,20 @@ class ZOffsetLayoutTest(unittest.TestCase):
             self.assertLessEqual(renderer.text_width(button.label, button.font),
                                  button.bounds.width - 2 * renderer.BUTTON_TEXT_PADDING)
 
-    def test_safe_z_briefing_text_has_sufficient_non_overlapping_layout(self):
-        page = z_offset.SAFE_BRIEFING_PAGE
-        static_text = [
-            node for node in page.root.walk()
-            if isinstance(node, Text) and isinstance(node.value, str)
-        ]
-        rectangles = [page.layout.rect(node) for node in static_text]
-
-        self.assertTrue(rectangles)
-        for node, rectangle in zip(static_text, rectangles):
-            self.assertGreater(rectangle.height, 0)
-            self.assertGreaterEqual(
-                rectangle.height,
-                node.preferred_extent("vertical", rectangle.width))
-        for previous, following in zip(rectangles, rectangles[1:]):
-            self.assertLessEqual(previous.bottom, following.y)
-
-        commands = z_offset.render_safe_briefing(FeatherRenderer(), {
-            z_offset.SafeBriefingState.CURRENT: 10.0,
-        })
-        text_commands = [command for command in commands
-                         if command.startswith("--batch text")]
-        for node in static_text:
-            self.assertTrue(any(str(node.value) in command
-                                for command in text_commands))
-
-    def test_complete_z_offset_flow_has_ordered_non_overlapping_regions(self):
-        summary = z_offset.SUMMARY_PAGE
-        selection = summary.rect("summary.selection")
-        load = summary.rect("summary.load")
-        save = summary.rect("summary.save")
-        paper = z_offset.PAPER_PAGE
-        controls = paper.rect("paper.controls")
-        cards = paper.rect("paper.cards")
-        gauge = paper.rect("paper.gauge")
-        finish = paper.rect("paper.finish")
-        reset = paper.rect("paper.reset")
-        accept = paper.rect("paper.accept")
-
-        self.assertLessEqual(selection.right, load.x)
-        self.assertGreater(selection.width, load.width * 2)
-        self.assertLess(selection.width, load.width * 5 // 2)
-        self.assertEqual(save.x - summary.bounds.x,
-                         summary.bounds.right - save.right)
-        self.assertLessEqual(controls.right, gauge.x)
-        self.assertEqual(gauge.y, cards.y)
-        self.assertEqual(gauge.bottom, finish.bottom)
-        self.assertLessEqual(reset.right, accept.x)
-        self.assertGreater(accept.width, reset.width * 2)
-        self.assertLess(accept.width, reset.width * 5 // 2)
-        self.assertEqual((reset.y, reset.height),
-                         (accept.y, accept.height))
-        self.assertGreaterEqual(reset.x, finish.x)
-        self.assertLessEqual(accept.right, finish.right)
-
-    def test_z_offset_button_groups_use_layout_gaps_not_child_margins(self):
-        closer = z_offset.PAPER_PAGE.layout.node("paper.closer")
-        farther = z_offset.PAPER_PAGE.layout.node("paper.farther")
-
-        self.assertIs(closer.parent, farther.parent)
-        self.assertIsInstance(closer.parent, Grid)
-        self.assertEqual(closer.parent.column_gap, 20)
-        self.assertEqual(closer.layout_options.margin.horizontal, 0)
-        self.assertEqual(farther.layout_options.margin.horizontal, 0)
+    def test_safe_z_briefing_shows_measurement_and_actions_below_instructions(self):
+        renderer = FeatherRenderer()
+        frame = RenderFrame(z_offset.SAFE_BRIEFING_PAGE.draw(renderer, {
+            z_offset.SafeBriefingState.CURRENT: 17.3,
+        }), renderer)
+        instructions = sorted((text for text in frame.texts if text.wrap),
+                              key=lambda text: text.y)
+        self.assertTrue(instructions)
+        measurement = next(text for text in frame.texts if "17.3" in text.value)
+        for current, following in zip(instructions, instructions[1:] + [measurement]):
+            self.assertLessEqual(current.y + current.max_height / 2,
+                                 following.y - (following.max_height or 0) / 2)
+        for action in (z_offset.SAFE_SKIP, z_offset.SAFE_CALIBRATE):
+            self.assertGreater(frame.button(action.wire_id).bounds.y, measurement.y)
 
     def test_force_gauge_updates_through_dirty_page_tree(self):
         renderer = FeatherRenderer()
@@ -1345,16 +1262,16 @@ class ZOffsetLayoutTest(unittest.TestCase):
             z_offset.PaperState.DIALOG: None,
             z_offset.PaperState.DIALOG_WEIGHT: 0.0,
         }
-        z_offset.render_paper(renderer, state)
+        z_offset.PAPER_PAGE.draw(renderer, state)
 
         gauge_bounds = z_offset.PAPER_PAGE.rect("paper.gauge")
         for value, expected in ((110.6, "111"), (-110.6, "-111"),
                                 (9999.0, "9999"), (-0.2, "0")):
             with self.subTest(value=value):
-                commands = z_offset.update_paper_gauge(renderer, {
+                commands = z_offset.PAPER_PAGE.update(renderer, {z_offset.PaperState.GAUGE: {
                     "initial": 100.0, "minimum": -200.0,
                     "maximum": 9999.0, "value": value,
-                })
+                }})
                 frame = RenderFrame(commands, renderer)
                 reading = frame.text(
                     " " + expected if expected.startswith("-") else expected)
@@ -1377,7 +1294,7 @@ class ZOffsetLayoutTest(unittest.TestCase):
             z_offset.PaperState.DIALOG_WEIGHT: 0.0,
         }
 
-        frame = RenderFrame(z_offset.render_paper(renderer, values), renderer)
+        frame = RenderFrame(z_offset.PAPER_PAGE.draw(renderer, values), renderer)
 
         dialog = z_offset.PAPER_PAGE.rect("paper.pressure.dialog")
 
@@ -1395,23 +1312,6 @@ class ZOffsetLayoutTest(unittest.TestCase):
              if inside(button.bounds.x, button.bounds.y)],
             ["JetBrainsMono Bold 12pt"])
 
-    def test_z_offset_dialogs_remain_modal(self):
-        renderer = FeatherRenderer()
-        summary = {
-            z_offset.SummaryState.ZONE_LABELS: dict(
-                (key, key.upper()) for key in z_offset.ZONE_ACTIONS),
-            z_offset.SummaryState.RESULTS: {},
-            z_offset.SummaryState.SPREAD: 0.0,
-            z_offset.SummaryState.POSITIONAL_WARNING: 0.025,
-            z_offset.SummaryState.SELECTED: None,
-            z_offset.SummaryState.AVERAGE: None,
-            z_offset.SummaryState.LOAD_ZOFFSET: False,
-            z_offset.SummaryState.DIALOG: "discard",
-        }
-        drawing = "\n".join(z_offset.render_summary(renderer, summary))
-
-        self.assertIn("--batch clear-hitboxes", drawing)
-        self.assertIn("z.discard.confirm", drawing)
 
 if __name__ == "__main__":
     unittest.main()

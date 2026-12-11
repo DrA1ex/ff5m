@@ -7,8 +7,12 @@
 import logging
 
 from timelapse_state import TimelapsePhase
-from ui import ThemeColor
+from ui.lazy import LazyModule
+from ff5m_ui import dialogs as dialog_ui
 from ff5m_ui.screen import ScreenPage
+
+
+cancel_ui = LazyModule("ff5m_ui.operation_cancel")
 
 
 class PrintCancelPagesMixin:
@@ -36,8 +40,8 @@ class PrintCancelPagesMixin:
                      if phase == TimelapsePhase.WAITING
                      else "Cancel this print during preparation?"),
                     self.page,
-                    actions=(("timelapse.wait.cancel", "CANCEL PRINT", "danger"),
-                             ("message.ok", "GO BACK", "enabled")),
+                    actions=((dialog_ui.CANCEL_HELD_PRINT, "CANCEL PRINT", "danger"),
+                             (dialog_ui.OK, "GO BACK", "enabled")),
                     title="Cancel print?")
             return
 
@@ -287,69 +291,39 @@ class PrintCancelPagesMixin:
         del result
         self._clear_print_cancel_pending()
 
-    def _render_cancel_confirm(self):
-        target = str(getattr(
-            self, "operation_cancel_target_name", None) or "operation")
-        interrupt = (getattr(
-            self, "operation_cancel_target_mode", None) == "interruptible")
-        if self.cancel_mode == "not_cancelable":
-            commands = self.renderer.begin_page("Cannot cancel safely")
-            commands.append(self.renderer.text(
-                400, 175, "THIS OPERATION HAS NO SAFE CANCEL POINT",
-                ThemeColor.WARNING, "JetBrainsMono Bold 12pt", "center",
-                "middle", max_width=720, truncate=True))
-            commands.append(self.renderer.text(
-                400, 225, "ABORT STOPS THE PRINTER IMMEDIATELY (M112)",
-                ThemeColor.DIM, "JetBrainsMono 8pt", "center", "middle"))
-            commands += self.renderer.button(
-                "operation.cancel.back", 100, 285, 260, 100,
-                "CONTINUE", font="Roboto Bold 16pt")
-            commands += self.renderer.button(
-                "operation.cancel.force", 440, 285, 260, 100,
-                "ABORT NOW", state="danger", font="Roboto Bold 16pt")
-            self.renderer.send(commands)
-            return
+    def _cancel_content(self):
+        target = str(getattr(self, "operation_cancel_target_name", None) or "operation")
+        interrupt = getattr(self, "operation_cancel_target_mode", None) == "interruptible"
+        mode = self.cancel_mode or "confirm"
+        pages = self.__dict__.setdefault("_cancel_pages", {})
+        key = (mode, interrupt if mode != "not_cancelable" else False)
+        if mode == "not_cancelable":
+            title = "Cannot cancel safely"
+            if key not in pages:
+                pages[key] = cancel_ui.unavailable_page()
+        elif mode == "pending":
+            title = "Interrupting" if interrupt else "Cancelling"
+            screen = getattr(self, "_screen_root", None)
+            if screen is None or screen.bounds.width > 640:
+                title = "%s %s" % (title, target)
+            if key not in pages:
+                pages[key] = cancel_ui.pending_page(interrupt)
+        else:
+            title = "%s %s?" % ("Interrupt" if interrupt else "Cancel", target)
+            if key not in pages:
+                pages[key] = cancel_ui.confirm_page(interrupt)
+        return pages[key], title, False
+
+    def _write_cancel_values(self):
         if self.cancel_mode == "pending":
-            label = self._cancel_progress_label()
-            commands = self.renderer.begin_page(
-                "%s %s" % (
-                    "INTERRUPTING" if interrupt else "CANCELLING",
-                    target.upper()))
-            commands.append(self._cancel_progress_text(label))
-            commands.append(self.renderer.text(
-                400, 225,
-                ("INTERRUPT REQUEST ACCEPTED" if interrupt
-                 else "CANCEL REQUEST ACCEPTED"),
-                ThemeColor.PRIMARY,
-                "JetBrainsMono 12pt", "center", "middle"))
-            commands += self.renderer.button(
-                "operation.cancel.continue", 85, 285, 290, 62,
-                "CONTINUE OPERATION", font="JetBrainsMono Bold 8pt")
-            commands += self.renderer.button(
-                "operation.cancel.force", 425, 285, 290, 62,
-                "ABORT NOW (M112)", state="danger",
-                font="JetBrainsMono Bold 8pt")
-            loader_y = 385
-            for index in range(5):
-                commands.append(self.renderer.fill(
-                    290 + index * 48, loader_y, 32, 12,
-                    ThemeColor.PRIMARY if index == self.busy_phase % 5 else ThemeColor.MUTED))
-            self.renderer.send(commands)
-            self._last_cancel_label = label
-            return
-        commands = self.renderer.begin_page(
-            "%s %s?" % (
-                "Interrupt" if interrupt else "Cancel", target))
-        commands.append(self.renderer.text(400, 170,
-                                           "The operation will stop at a safe point",
-                                           ThemeColor.WARNING, "Roboto 16pt", "center", "middle"))
-        commands += self.renderer.button("operation.cancel.back", 100, 285, 260, 100,
-                                         "GO BACK", font="Roboto Bold 16pt")
-        commands += self.renderer.button("operation.cancel.confirm", 440, 285, 260, 100,
-                                         "INTERRUPT" if interrupt else "CANCEL",
-                                         state="danger",
-                                         font="Roboto Bold 16pt")
-        self.renderer.send(commands)
+            page, _, _ = self._cancel_content()
+            page.state.update({
+                cancel_ui.CancelState.STAGE: self._cancel_progress_label(),
+                cancel_ui.CancelState.PHASE: self.busy_phase % cancel_ui.LOADER_STEPS,
+            })
+
+    def _render_cancel_confirm(self):
+        self._paint_page_values()
 
     def _cancel_progress_label(self):
         operation = self._operation_context_status()
@@ -366,27 +340,7 @@ class PrintCancelPagesMixin:
             return "WILL STOP AFTER %s" % (state,)
         return "WILL STOP AT THE NEXT STEP"
 
-    def _cancel_progress_text(self, label):
-        return self.renderer.text(
-            400, 195, label, ThemeColor.WARNING,
-            "JetBrainsMono Bold 16pt", "center", "bottom",
-            max_width=700, max_height=93, wrap=True, truncate=True)
-
     def _update_cancel_progress(self):
-        if (self.page != ScreenPage.OPERATION_CANCEL
-                or self.cancel_mode != "pending"):
-            return
-        label = self._cancel_progress_label()
-        self.busy_phase = (self.busy_phase + 1) % 5
-        if label == self._last_cancel_label:
-            commands = []
-        else:
-            self._last_cancel_label = label
-            commands = [self.renderer.fill(40, 100, 720, 100, ThemeColor.BACKGROUND),
-                        self._cancel_progress_text(label)]
-        loader_y = 385
-        for index in range(5):
-            commands.append(self.renderer.fill(
-                290 + index * 48, loader_y, 32, 12,
-                ThemeColor.PRIMARY if index == self.busy_phase % 5 else ThemeColor.MUTED))
-        self.renderer.send(commands)
+        if self.page == ScreenPage.OPERATION_CANCEL and self.cancel_mode == "pending":
+            self.busy_phase = (self.busy_phase + 1) % cancel_ui.LOADER_STEPS
+            self._paint_page_values()

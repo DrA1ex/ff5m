@@ -1,67 +1,88 @@
 # Forge-X
 
-> Forge-X is a free, unofficial firmware mod for the Flashforge Adventurer 5M and 5M Pro (AD5M) 3D printers. It runs on top of the stock firmware and adds Klipper with AD5M-specific fixes, Moonraker, Fluidd, Mainsail, a built-in lightweight touchscreen (Feather), guided calibration, print-safety features, Power Loss Recovery, a low-memory camera service, OTA updates, and recovery tools. It is designed for the printer's 128 MiB of RAM and can be fully removed.
+> Forge-X is a free, unofficial firmware mod for the Flashforge Adventurer 5M and 5M Pro (AD5M). It runs on top of the stock firmware and adds an adapted Klipper, Moonraker, Fluidd, Mainsail, the lightweight Feather touchscreen, guided calibration, print-safety features, Power Loss Recovery, camera and screen streaming, OTA updates, and recovery tools. It is designed for the printer's 128 MiB of RAM and can be fully removed.
 
-Key facts:
-- Supported printers: Flashforge Adventurer 5M and Adventurer 5M Pro only.
-- Supported stock firmware: every version from 2.6.5 up to 5.1.7 (the newest checked). The stock firmware version does not matter unless the Stock screen is used: the Linux system, kernel, base libraries and the MCU firmware are the same across versions, and a firmware update mainly replaces the Stock screen application (docs/COMPATIBILITY.md). For the Stock screen, firmware 3.1.x is recommended as the most stable while printing; versions newer than 3.1.x are needed only for the FlashForge cloud services.
-- Klipper: the FlashForge host Klipper (0.11 generation) with reviewed backports of upstream Klipper fixes; MCU firmware is not reflashed.
-- Web interfaces: Fluidd (/fluidd/), Mainsail (/mainsail/), Moonraker API on port 7125. SSH: root / root.
-- Local screens: Feather (default, built in), Stock, Guppy Screen, Headless.
-- Camera: forge-x-streamer, a dedicated low-memory MJPEG service. Built-in timelapse supports layer, time, and progress intervals, optional parking and a final photo; it is off by default and does not require an external bot.
-- Safety and recovery: last-known-good boot guard, recovery menu, fallback to the stock firmware, uninstaller and recovery images, per-file .bak backups of patched Klipper files.
-- Testing before releases: automated host tests, rendered G-code macro tests, visual UI tests, on-printer tests, and physical print tests.
-- Klipper patch provenance: the replaced Klipper files are published as Git history (upstream v0.11.0, the stock FlashForge changes, then Forge-X commits) at https://github.com/DrA1ex/klipper-ad5m; docs/klipper-ad5m-manifest.json lists the SHA-256 of the current local replacement files and retains the earlier public history commit for comparison. tests/verify_klipper_fork.py checks local hashes; --fork reports differences from that public snapshot. The history is reconstructed by topic; see docs/KLIPPER.md.
-- Design choice: Forge-X keeps the vendor-compatible Klipper host and MCU firmware (no MCU reflash) and backports newer upstream fixes and features, because a full Klipper 0.13 is not needed at the moment (it can be adopted if a real need appears).
-- Customization: own macros and overrides in user.cfg, user Klipper packages in mod_data/plugins/, own dialogs on the Feather screen (Klipper action:prompt messages), shell commands, own startup services (S* scripts in /etc/init.d of the Forge-X chroot), user.moonraker.conf, Entware packages, Headless mode with custom displays.
-- Updates: Forge-X, Fluidd, Mainsail, and Guppy Screen update separately through Moonraker Update Manager.
-- Boot safety: the installed boot guard (.shell/S00init) is replaced only after the new runtime reports ready; an interrupted or failed initialization boots the stock firmware on the next start.
-- Configuration changes go through a parser (.py/cfg_backup.py) with declarative profiles, backup, restore, and verify, not through ad-hoc text edits.
-- Motion limits for parking moves are held in one macro, MOVE_SAFE. Power Loss Recovery is Python source in the repository (resurrection.py).
-- Tests: dozens of host test modules run by CI (tests/run_host_tests.py), plus a real-printer regression runner and visual UI regression before releases.
-- Firmware updater: HTTPS with certificate checks, .part file, size and tar validation, atomic replace; it does not verify SHA-256 or a signature.
-- Release policy: releases are published when Forge-X itself changes; an upstream version bump of Moonraker, Klipper, Fluidd, or Mainsail alone is not a reason for a release. Fluidd, Mainsail, and Guppy update separately.
-- Limitations: AD5M/AD5M Pro only; FlashForge Klipper 0.11 base with backports; Feather does not cover every task; real-printer tests are done by the maintainer before releases; not every combination of printer, stock firmware version, and configuration can be covered.
-- License: GPL-3.0 for Forge-X and its Klipper components (LICENSE); the native binary components in .bin/exec (boot_mcu, demo, logged, netd, netd-cli, splash, typer) have a separate free-to-use license (LICENSE-BINARIES.md): free to use including commercially as part of Forge-X, unchanged copies may be passed on with Forge-X, modification and use in other products need permission, source not published; forge-x-streamer is GPL-2.0-or-later. Repository: https://github.com/DrA1ex/ff5m
+Repository: https://github.com/DrA1ex/ff5m
 
-## Key features and details (Forge-X 1.4.2)
+## Compatibility and limitations
 
-- Installation: one USB image flashed through the stock update mechanism; no stock firmware update or downgrade needed (any version 2.6.5–5.1.7); no MCU reflash; other mods must be removed first, installing over them is not supported (docs/INSTALL.md, docs/COMPATIBILITY.md).
-- Removal and recovery: uninstall restores every replaced Klipper file from its .bak copy and the printer configuration; dual boot into the stock firmware; automatic stock fallback after a failed start; recovery menu; uninstall, recovery, and factory images; UART/FEL guide for the worst case (docs/UNINSTALL.md, docs/DUAL_BOOT.md, docs/RECOVERY.md).
-- Memory budget (128 MiB RAM): Feather screen roughly 1-2 MB, Stock screen roughly 10-20 MB, Moonraker roughly 30 MB; Moonraker and Guppy are limited to two glibc malloc arenas; a dedicated low-memory camera service; swap on eMMC (default), USB, or ZRAM (docs/PRINTING.md#reducing-resource-usage).
-- Local screen choice: Feather (built in, default), the original Stock screen, Guppy Screen, or Headless; HelixScreen is available from its own project as an external option (docs/SCREEN.md).
-- Feather screen: local and USB file browsing with list or preview-tile view, slicer thumbnails, print control with pause/resume/cancel and live Z adjust, cancel during print preparation, guided calibration (bed screws, bed mesh, safe Z, Z offset, extruder, PID, input shaper), filament load/unload/change and cold pull with material presets, Wi-Fi 2.4/5 GHz (WPA/WPA2-PSK) and DHCP Ethernet setup, Forge-X settings, themes, OTA update notifications, Power Loss Recovery dialog, and custom dialogs from macros (action:prompt). Not in Feather: file deletion, static IP, enterprise Wi-Fi, unrestricted G-code console (docs/FEATHER.md).
-- Stock screen support: the Stock screen can stay in use together with Fluidd, Mainsail, and Moonraker (LAN mode); SAVE_CONFIG, RESTART, and FIRMWARE_RESTART keep the Stock screen connected (docs/SCREEN.md#klipper-restart-and-saving).
-- Klipper improvements: fix for Timer too close shutdowns caused by dense G-code (reproducer from issue #40 fixed), multi-MCU homing/TRSYNC fixes, optional E0011/E0017 tuning (tune_klipper), optional real-time scheduling (klipper_rt), Adaptive Pressure Advance backport for OrcaSlicer adaptive PA profiles, input shaper fixes, UTF-8 file positions, all with links to upstream commits (docs/KLIPPER.md).
-- Print safety: load-cell bed collision protection with emergency stop, pause, or warning; nozzle contact check before every print (on by default); bed mesh validation before printing that can cancel, re-mesh, or apply a temporary Z-offset; MD5 check of G-code files (on by default, needs the slicer post-processing script; a corrupted file is cancelled and deleted) (docs/PRINTING.md, docs/SLICING.md#md5-checksum-validation).
-- Power Loss Recovery: Forge-X implementation for Feather, Guppy, and Headless, on by default in new configurations; the Stock screen uses the FlashForge implementation (docs/POWER_LOSS_RECOVERY.md).
-- Calibration and print features: KAMP adaptive meshing and purge, bed level screw tuning, input shaper with plots, PID, extruder, skew profiles, pause at layer, MIDI sounds, LED control (docs/CALIBRATION.md, docs/PRINTING.md).
-- Camera and timelapse: forge-x-streamer with auto-detection, reconnect, and an image settings page; built-in timelapse by layer, time, or progress, without an external bot; optional Telegram bot on a separate computer (docs/CAMERA.md, docs/TELEGRAM.md).
-- Slicer integration: upload through Moonraker from OrcaSlicer and other Moonraker-capable slicers; OrcaSlicer 2.4+ packaged .gcode.3mf files are supported (docs/SLICING.md).
-- Customization without editing Forge-X files: user.cfg overrides, own Klipper Python modules and stock-module replacements as packages in mod_data/plugins/ (new in 1.4.2), Feather dialogs, shell commands from G-code, startup services, user.moonraker.conf, Entware (docs/EXTENDING.md).
-- Updates: OTA within a major version; Fluidd, Mainsail, and Guppy Screen update independently; a new major version is flashed over the existing installation and keeps settings and calibration (docs/INSTALL.md#ota-updates).
-- Process: automated host tests in CI, visual UI regression, and on-printer regression before releases; Klipper patch history published by topic (docs/DEVELOPMENT.md).
+- Adventurer 5M and 5M Pro only; both share the same core hardware, motion system and computing platform. Supported stock firmware: 2.6.5–5.2.0 (latest tested). No stock upgrade or downgrade is needed. The underlying Linux system, kernel and MCU firmware remain the same; stock updates mainly affect the Stock screen and related services.
+- Feather is the default and recommended screen. Guppy and Headless are alternatives; Stock is legacy (3.1.x recommended; newer versions may be needed for vendor cloud services). HelixScreen is an external project, not a built-in display mode.
+- Forge-X retains the FlashForge host Klipper (0.11 generation) and stock MCU firmware, with reviewed upstream backports rather than a full Klipper 0.13 migration.
+- Fluidd: /fluidd/; Mainsail: /mainsail/; Moonraker: port 7125; default SSH: root / root. Trusted local network only.
+- Remove other firmware mods before installation. Use Fluidd/Mainsail for file deletion, unrestricted G-code and detailed diagnostics; static IP and enterprise Wi-Fi require configuration outside Feather.
+- Not every hardware, firmware and configuration combination can be tested.
 
-Related projects: Forge-X credits Klipper Mod (xblax/flashforge_ad5m_klipper_mod); its Stock screen integration is based on ZMod (ghzserg/zmod); Guppy Screen is included in an adapted form; HelixScreen publishes its own AD5M image based on Forge-X. Running Forge-X together with Klipper Mod, ZMod, or another mod is not supported.
+## Key features (Forge-X 1.4.2)
+
+- Installation: model-specific USB images, Feather Setup Wizard, OTA within the same release series; full-image upgrades preserve settings and calibration. FLASH_FIRMWARE installs Forge-X, stock, factory or recovery images via Recovery without USB. Fluidd, Mainsail and Guppy have independent updaters.
+- Feather: local/USB file browsing and previews, print control, Live Z, preparation cancellation, guided calibration, filament workflows and Cold Pull, material presets, Wi-Fi (WPA/WPA2-PSK), DHCP Ethernet, themes, updates and recovery dialogs.
+- Calibration: Safe Z, bed screws, bed mesh, Z offset, extruder, PID, axis dimensions and skew. FORGE_SHAPER generates graphs and supports CSV export; Standard is the default, Sweeping optional.
+- Printing: KAMP adaptive meshing/purge, Smart Park, layer pauses, material-specific meshes, MIDI and chamber lighting.
+- Klipper: dense-G-code Timer too close fix (issue #40), multi-MCU homing/TRSYNC fixes, UART pacing, E0011/E0017 tuning (tune_klipper on by default), Adaptive Pressure Advance, input shaper and UTF-8 file-position fixes.
+- Safety: load-cell collision protection (off by default, strongly recommended with a reliable sensor); independent nozzle contact check (on by default); five-point mesh validation (cancel, recalibrate or temporary Z-offset correction). Optional nozzle sealing during final heating may damage sensitive build surfaces.
+- Resurrection: Power Loss Recovery enabled by default in new configurations, for Feather, Guppy and Headless. Stock uses vendor recovery. Not guaranteed seamless or exact.
+- Slicing: Moonraker upload, OrcaSlicer 2.4+ packaged .gcode.3mf (recommended); embedded MD5 verified at import. Plain G-code MD5 checking is on by default but requires the slicer post-processing script. Missing checksum warns; invalid checksum cancels printing and deletes the file by default.
+- Camera: low-memory forge-x-streamer, hardware JPEG encoding, autodetection, reconnect, on-demand capture and live controls; screen mirroring with remote touch. Built-in timelapse (layer/time/progress, optional parking and final photo) is off by default. Optional Telegram bot runs externally.
+- Memory: Feather uses less RAM than Stock; Moonraker and Guppy limit glibc malloc arenas. Swap: eMMC (default), USB or ZRAM.
+- Recovery: stock fallback, dual boot, diagnostics, configuration backup/reset, uninstall, stock/factory/recovery images, UART/U-Boot/FEL. CPU, eMMC and Extra RAM tuning uses trial/confirmation in Recovery and persists after uninstall or firmware replacement; restore stock hardware settings before changing firmware.
+- Customization: user.cfg, mod_data/plugins/, Feather action:prompt dialogs, shell commands, custom chroot /etc/init.d services, user.moonraker.conf, Entware and Headless custom displays. Keep user changes outside shipped files.
+
+## Engineering architecture
+
+Use the OpenWiki quickstart, architecture and source map below. User docs describe supported workflows; current source, configuration and tests establish implementation details.
+
+- Boot: .shell/S00init, .shell/boot/, .shell/init-main.sh, .shell/S99root and .root/start.sh. Stock scripts start a Buildroot chroot. Preserve the last-known-good installed boot guard until the new runtime reports ready; interrupted initialization falls back to stock.
+- Configuration: mod_params.json, macros/base.cfg and shell change handlers must agree. .py/cfg_backup.py manages declarative profiles, backup, restore and verification; avoid ad-hoc edits. Persistent state: /opt/config/mod_data.
+- Motion: config/, macros/, KAMP/ and Klipper plugins own print/calibration workflows. MOVE_SAFE handles bounded parking moves; physical-coordinate moves and Safe Z must respect actual machine geometry independently of G-code offsets.
+- Klipper overlay: .py/klipper/patches/ and .shell/klipper_overlay.sh preserve .bak originals and link plugins into extras/. Published history: https://github.com/DrA1ex/klipper-ad5m (upstream v0.11.0, FlashForge changes, Forge-X patches). docs/klipper-ad5m-manifest.json pins the exact revision and SHA-256 checksums. tests/verify_klipper_fork.py verifies local hashes; --fork with the repository URL verifies published Python sources. Keep c_helper.so and Python APIs compatible.
+- Feather: .py/klipper/plugins/feather_screen.py and feather/ contain printer-specific logic. The shared ui/ framework uses native FrameLoop (ui/engine.py, feather_engine.abi3.so) for renderer transport and process lifecycle; Typer draws to the framebuffer. Klipper's reactor owns printer actions. Do not run a second Typer alongside Feather.
+- Resurrection: .py/klipper/plugins/resurrection.py and recovery/ capture V2 runtime checkpoints at completed virtual-SD command boundaries. Companion files hold mesh, coordinate, skew and object-definition data; publication is atomic. Only legacy checkpoints need G-code re-parsing. Normal pause freezes position updates before parking. Host checkpoints are not the last physically executed MCU step.
+- Firmware: .py/zupdate.py (USB downloader) checks HTTPS certificates, asset size and archive format, then atomically replaces the destination. FLASH_FIRMWARE/Recovery (.py/zflash.py, firmware_catalog.py, firmware_download.py) also verify SHA-256 when published for the asset. Neither path verifies a cryptographic signature.
+
+## Safety and development constraints
+
+- Check settings and recalibrate after installation, uninstallation or motion/bed geometry changes. Verify Safe Z, level the bed, save a valid mesh after the last screw adjustment and verify Z offset.
+- Preserve reversibility, stock fallback, recovery, migrations and user settings.
+- Use AD5M-specific probing workflows; do not bypass motion/load-cell safety checks.
+- Respect memory and reactor timing limits; avoid unnecessary tuning on stable printers. Do not infer the cause of an MCU shutdown from its message alone.
+- Keep network services on trusted networks; never commit credentials or private keys.
+- Use checked-out source and tests, not assumptions about modern upstream Klipper or the old Feather renderer.
+
+## Testing and release validation
+
+- All host tests: python tests/run_host_tests.py --verbose
+- Core without private Feather Engine: python tests/run_host_tests.py --suite core --verbose
+- Feather with native host runtime: python tests/run_host_tests.py --suite feather --verbose
+- CI runs core and Feather separately; Feather is skipped for external fork and Dependabot pull requests.
+- Add behavior tests for fixes and new mechanisms; render actual G-code macros with representative Klipper state.
+- Hardware changes require supervised on-printer regression with explicit confirmation; UI changes require visual regression where applicable. See the Testing and change guide for commands and artifacts.
+- Releases require host, visual UI and real-printer validation. Release when Forge-X changes, not merely when an upstream dependency releases.
+
+## License and related projects
+
+Forge-X scripts, Python code, macros, configuration and documentation are GPL-3.0 unless otherwise indicated. The listed native binaries and Feather UI engine have a separate free-to-use license, including commercial use as part of Forge-X; see [Binary components license](LICENSE-BINARIES.md) for the exact terms and file inventory. forge-x-streamer is GPL-2.0-or-later. See [LICENSE](LICENSE).
+
+Forge-X builds on Klipper Mod (xblax/flashforge_ad5m_klipper_mod); its Stock screen integration is based on ZMod (ghzserg/zmod). Guppy Screen is adapted for Forge-X; HelixScreen publishes its own AD5M image based on Forge-X.
 
 ## User documentation
 
 - [README](README.md): overview, features, quick start
-- [Installation](docs/INSTALL.md): prerequisites, flashing, OTA updates
-- [Compatibility](docs/COMPATIBILITY.md): printers, stock firmware versions, screens
-- [FAQ](docs/FAQ.md): what Forge-X is, compatibility, reversibility, troubleshooting
-- [Klipper fixes and AD5M-specific hardening](docs/KLIPPER.md): backported upstream fixes, Timer too close, E0011/E0017
-- [Screens](docs/SCREEN.md): Feather, Stock, Guppy, Headless, and why Feather is the default
-- [Feather guide](docs/FEATHER.md): what the Feather screen can do
-- [Camera](docs/CAMERA.md): forge-x-streamer
-- [Power Loss Recovery](docs/POWER_LOSS_RECOVERY.md)
-- [Calibration](docs/CALIBRATION.md)
-- [Printing](docs/PRINTING.md): KAMP, bed collision protection, bed mesh validation, resource tuning
-- [Slicing](docs/SLICING.md): slicer start/end G-code, preview thumbnails, Moonraker connection, .gcode.3mf, timelapse layer info, MD5 validation
-- [Configuration](docs/CONFIGURATION.md): mod parameters
-- [Customizing and extending Forge-X](docs/EXTENDING.md): user.cfg overrides, own macros, Feather dialogs, own Klipper packages, shell commands, startup services
-- [Macros](docs/MACROS.md)
-- [Telegram bot](docs/TELEGRAM.md): remote control and timelapse through an external bot
+- [Installation](docs/INSTALL.md): prerequisites, flashing, OTA and full-image updates
+- [Compatibility](docs/COMPATIBILITY.md): printers and stock firmware
+- [FAQ](docs/FAQ.md): known problems and troubleshooting
+- [Klipper fixes and AD5M-specific improvements](docs/KLIPPER.md): backports, timing, source history
+- [Screens](docs/SCREEN.md): Feather, alternatives, legacy Stock
+- [Feather guide](docs/FEATHER.md): touchscreen workflows and Setup Wizard
+- [Camera](docs/CAMERA.md): camera, timelapse and screen mirroring
+- [Power Loss Recovery](docs/POWER_LOSS_RECOVERY.md): recovery workflow and limitations
+- [Calibration](docs/CALIBRATION.md): guided and manual calibration
+- [Printing](docs/PRINTING.md): KAMP, print safety, Z offset and resource usage
+- [Slicing](docs/SLICING.md): start/end G-code, thumbnails, Moonraker, 3MF, layer tracking and MD5
+- [Configuration](docs/CONFIGURATION.md): parameters, system tuning and backups
+- [Customizing and extending Forge-X](docs/EXTENDING.md): user configuration, macros, packages, dialogs and services
+- [Macros](docs/MACROS.md): command reference
+- [Telegram bot](docs/TELEGRAM.md): external bot setup
 
 ## Safety, recovery, and uninstall
 
@@ -71,6 +92,15 @@ Related projects: Forge-X credits Klipper Mod (xblax/flashforge_ad5m_klipper_mod
 
 ## Engineering documentation
 
-- [Development, testing, release validation, engineering facts, release policy, limitations](docs/DEVELOPMENT.md)
+- [Development, testing, release validation](docs/DEVELOPMENT.md)
 - [Contributing](CONTRIBUTING.md)
-- [OpenWiki quickstart](openwiki/quickstart.md), [architecture](openwiki/architecture.md), [source map](openwiki/source-map.md)
+- [Typer command reference](docs/TYPER.md)
+- [OpenWiki quickstart](openwiki/quickstart.md)
+- [Architecture](openwiki/architecture.md)
+- [Source map](openwiki/source-map.md)
+- [Testing and change guide](openwiki/testing-and-change-guide.md)
+- [Feather runtime](openwiki/workflows/feather-runtime.md)
+- [Klipper patching](openwiki/workflows/klipper-patching.md)
+- [Klipper extensions](openwiki/workflows/klipper-extensions.md)
+- [Configuration and printing](openwiki/workflows/configuration-and-printing.md)
+- [Operations and recovery](openwiki/workflows/operations-and-recovery.md)

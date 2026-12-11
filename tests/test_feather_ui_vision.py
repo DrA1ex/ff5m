@@ -1322,28 +1322,33 @@ class HybridCompositionTest(unittest.TestCase):
         script = pathlib.Path(
             HYBRID.__file__).with_name("designer_capture.cjs")
         program = """
+const { setImmediate } = require("node:timers/promises");
 const capture = require(process.argv[1]);
 let active = 0;
 let maximum = 0;
-capture.mapConcurrent([40, 5, 20, 1], 2, async (delay, index) => {
+const completed = [];
+capture.mapConcurrent(["first", "second", "third", "fourth"], 2, async (name, index) => {
   active += 1;
   maximum = Math.max(maximum, active);
-  await new Promise((resolve) => setTimeout(resolve, delay));
+  // Let the second worker finish its queued jobs before releasing the first.
+  await (index === 0 ? setImmediate() : Promise.resolve());
   active -= 1;
-  return `case-${index}`;
+  completed.push(name);
+  return name;
 }).then((results) => {
-  process.stdout.write(JSON.stringify({ maximum, results }));
+  process.stdout.write(JSON.stringify({ maximum, completed, results }));
 });
 """
 
         result = subprocess.run(
             ["node", "-e", program, str(script)],
-            check=False, capture_output=True, text=True, timeout=5)
+            check=False, capture_output=True, text=True, timeout=15)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {
             "maximum": 2,
-            "results": ["case-0", "case-1", "case-2", "case-3"],
+            "completed": ["second", "third", "fourth", "first"],
+            "results": ["first", "second", "third", "fourth"],
         })
 
     def test_designer_capture_command_streams_frame_count_and_eta(self):
@@ -1685,104 +1690,6 @@ class PrinterCollectorSafetyTest(unittest.TestCase):
         with self.assertRaisesRegex(
                 PRINTER.PrinterCollectionError, "print is active"):
             collector.preflight()
-
-
-class NativeDialogContractTest(unittest.TestCase):
-    def setUp(self):
-        plugins = ROOT / ".py" / "klipper" / "plugins"
-        self.enterContext(mock.patch.object(sys, "path", [str(plugins), *sys.path]))
-
-    def render(self, kind, fixture):
-        from ui import FeatherRenderer
-        from feather_screen import FeatherScreen, ScreenDialog, ScreenPage
-        from tests.feather_render_test_helper import RenderFrame
-
-        renderer = FeatherRenderer()
-        captured = []
-
-        def capture(commands, **_metadata):
-            if renderer._composite_commands is not None:
-                renderer._composite_commands.extend(commands)
-            else:
-                captured.extend(commands)
-                renderer._finish_surface(True)
-            return True
-
-        renderer.send = capture
-        screen = FeatherScreen.__new__(FeatherScreen)
-        screen.renderer = renderer
-        screen.page = ScreenPage.IDLE_HOME
-        screen._paint_page = lambda: None
-        screen._paint_dialog = lambda instance: instance.painter(instance)
-        if kind == "message":
-            content = {
-                "message": fixture["message"], "title": fixture.get("title"),
-                "actions": tuple(tuple(button) for button in fixture.get(
-                    "buttons", (("message.ok", "OK", "enabled"),))),
-            }
-        else:
-            content = {
-                "message": fixture["message"], "category": fixture.get("category", ""),
-                "recovery": fixture["recovery"], "terminal": False,
-            }
-        instance = screen._show_dialog(ScreenDialog[kind.upper()], content=content)
-        if fixture.get("page"):
-            instance.page = fixture["page"]
-            captured.clear()
-            screen._render_dialog()
-        frame = RenderFrame(captured, renderer)
-        screen._close_dialog(instance)
-        return frame
-
-    def test_error_dialog_preserves_recovery_actions(self):
-        for recovery, action, title in (
-                ("restart", "error.restart", "KLIPPER ERROR"),
-                ("firmware_restart", "error.firmware_restart", "MCU RESTART REQUIRED"),
-                (None, None, "KLIPPER IS NOT READY")):
-            with self.subTest(recovery=recovery):
-                frame = self.render("error", {
-                    "message": "Connection failed", "recovery": recovery,
-                })
-                self.assertIn(title.upper(), [item.value for item in frame.texts])
-                self.assertEqual(set(frame.buttons), {action} if action else set())
-
-    def test_shutdown_dialog_uses_product_specific_explanation(self):
-        frame = self.render("error", {
-            "message": "Shutdown due to webhooks request. Restart firmware.",
-            "category": "shutdown", "recovery": "firmware_restart",
-        })
-        self.assertIn("REMOTE SHUTDOWN", [item.value for item in frame.texts])
-        self.assertIn("error.firmware_restart", frame.buttons)
-
-    def test_message_dialog_preserves_title_body_and_custom_actions(self):
-        for fixture, title, actions in (
-                ({"title": "Print finished", "message": ""},
-                 "Print finished", {"message.ok"}),
-                ({"title": "Print cancelled", "message": "FILAMENT RUNOUT"},
-                 "Print cancelled", {"message.ok"}),
-                ({"message": "Save the active mesh?", "buttons": [
-                    ["mesh.save", "SAVE & RESTART", "enabled"],
-                    ["message.ok", "LATER", "enabled"]]},
-                 "Save bed mesh?", {"mesh.save", "message.ok"})):
-            with self.subTest(title=title):
-                frame = self.render("message", fixture)
-                self.assertIn(title.upper(), [item.value for item in frame.texts])
-                self.assertEqual(set(frame.buttons), actions)
-                if fixture["message"]:
-                    self.assertIn(fixture["message"], [item.value for item in frame.texts])
-
-    def test_dialog_fixtures_render_requested_page(self):
-        for kind in ("message", "error"):
-            with self.subTest(kind=kind):
-                fixture = {
-                    "message": "\n".join("Line %02d" % i for i in range(100)),
-                    "recovery": "restart",
-                }
-                first = self.render(kind, fixture)
-                second = self.render(kind, dict(fixture, page=1))
-                self.assertNotEqual([item.value for item in first.texts],
-                                    [item.value for item in second.texts])
-                self.assertIn(kind + ".prev", second.buttons)
 
 
 class RegressionOrchestratorTest(unittest.TestCase):

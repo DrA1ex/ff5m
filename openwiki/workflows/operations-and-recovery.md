@@ -2,7 +2,7 @@
 
 ## Supported installation envelope
 
-The documented target is Flashforge Adventurer 5M / 5M Pro stock firmware from 2.6.5 through tested 5.1.x releases, with at least 512 MB free in `/data` and 128 MB free in `/` ([`docs/INSTALL.md`](../../docs/INSTALL.md)). Do not generalize support beyond this documented range based on the common architecture alone.
+The documented target is Flashforge Adventurer 5M / 5M Pro stock firmware from 2.6.5 through 5.2.0, with at least 512 MB free in `/data` and 128 MB free in `/` ([`docs/INSTALL.md`](../../docs/INSTALL.md)). Do not generalize support beyond this documented range based on the common architecture alone.
 
 Installation uses a FAT32 USB drive and an intact release archive named for the specific model. Follow the procedural source exactly: [`docs/INSTALL.md`](../../docs/INSTALL.md). Afterward, configure slicer G-code/host access and complete calibration before printing.
 
@@ -16,6 +16,30 @@ Installation uses a FAT32 USB drive and an intact release archive named for the 
 - Moonraker's update manager defines the Forge-X, Fluidd, Mainsail, and GuppyScreen updaters in [`moonraker.conf`](../../moonraker.conf). User instructions say OTA updates are initiated through **Configuration → Software Update** and are limited to the same major version ([`docs/INSTALL.md`](../../docs/INSTALL.md)).
 
 Before an OTA or configuration migration, retain logs and backups. `init-main.sh` rotates stock logs and links mod logs into `/data/logFiles/mod`; `S99root` uses a bootstrap start/stop cycle to initialize/migrate the Moonraker database when absent.
+
+Swap setup, Klipper overlay installation, Moonraker SQL migrations and bootstrap OTA metadata restoration are best-effort during boot. Failures are logged without stopping the remaining startup steps. The underlying operations retain their error status; failed SQL migrations do not advance the migration version. Required filesystem and configuration preparation, normal service startup checks, and explicit patch reload error handling remain unchanged.
+
+### Boot guard ABI and OTA migration contract
+
+The installed `/etc/init.d/S00init` is a physical, last-known-good guard.
+The marker `# FORGE_X_BOOT_GUARD_ABI=1` identifies its interface with the
+mutable `init-main.sh` and `boot/recovery.sh`. The repository guard's marker
+is the sole source of the expected ABI.
+
+Moonraker 1.4.0 and 1.4.1 run `verify` before Git pull and execute the new
+checkout's `.root/forge-x restart` after pull, before reboot. The service
+reuses the stock root mount or mounts it when needed. It preserves a
+physical guard with the same ABI. A missing guard, legacy symlink, unmarked
+guard, or different ABI is replaced using a hidden candidate in the same
+directory and rename. The candidate must not match the stock rcS glob
+`S??*`, even if copying is interrupted.
+
+The service does not execute or source the guard. If mounting, copying or
+renaming fails, no reboot is requested and the error reaches Moonraker.
+Git may already have advanced; this is not a transactional rollback.
+After successful normal boot, the guard's original `commit_boot_guard()`
+remains responsible for its own updates. Change the ABI only when the boot
+interface changes incompatibly.
 
 ### Early USB boot-media inspection
 
@@ -113,7 +137,7 @@ This path intentionally depends on kernel block metadata rather than partition-t
 1. **Preserve evidence:** do not delete install, boot, uninstall, or recovery logs. The root README calls this out because logs can make recovery possible.
 2. **Check the current mode:** determine whether a `SKIP_MOD` condition, failed mod boot, network setup in alternate mode, or a service failure is responsible.
 3. **Use the lowest-risk documented escape hatch:** the project offers dual boot/failsafe before destructive recovery.
-4. **Use the documented recovery ladder:** debug image, dry-run image, full recovery, uninstall image, factory image; only then consider UART/U-Boot/FEL work.
+4. **Use the documented recovery ladder:** debug image, dry-run image, full recovery, factory image (see `docs/UNINSTALL.md` for mod removal); only then consider UART/U-Boot/FEL work.
 
 ## Dual boot, uninstall, and recovery
 

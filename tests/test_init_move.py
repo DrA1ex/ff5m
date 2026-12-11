@@ -52,7 +52,13 @@ class InitMoveTest(unittest.TestCase):
         function = source[source.index("extract_move_section() {"):source.index("rotate_logs() {")]
         function = function.replace("/tmp/", str(self.runtime) + "/")
         function = function.replace("/opt/config", str(self.config))
-        command = function + "\n" + command
+        command = """
+            load_common() {
+                local MOD SCRIPTS PY CMDS BINS MOD_DATA VAR_PATH PATH
+                source "$1"
+            }
+            load_common "$1"
+        """ + function + "\n" + command
         env = dict(os.environ,
                    MOD=str(self.root / "chroot"),
                    PY="/opt/config/mod/.py",
@@ -62,7 +68,8 @@ class InitMoveTest(unittest.TestCase):
                    KLIPPER_USER_CONFIG=str(self.config / "mod_data/plugins.cfg"),
                    HOST_PYTHON=sys.executable,
                    CFG_BACKUP_SCRIPT=str(ROOT / ".py/cfg_backup.py"))
-        return subprocess.run(["bash", "-e", "-c", command], env=env,
+        return subprocess.run(["bash", "-e", "-c", command, "init-move-test",
+                               str(ROOT / ".shell/common.sh")], env=env,
                               cwd=self.runtime, capture_output=True, text=True, timeout=20)
 
     def run_fix_config(self):
@@ -77,7 +84,7 @@ class InitMoveTest(unittest.TestCase):
                 esac
             }
             sync() { :; }
-            fix_config
+            required fix_config
         """)
 
     def test_existing_sections_use_one_awk_pass_without_sources_or_temp_files(self):

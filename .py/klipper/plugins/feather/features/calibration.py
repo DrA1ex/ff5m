@@ -6,6 +6,7 @@
 
 import logging
 
+from ui.actions import Back
 from ui.lazy import LazyModule
 from ff5m_ui.screen import ScreenPage
 from feather.features.manager import FeatureHostProxy
@@ -18,6 +19,7 @@ PAGES = frozenset((
     ScreenPage.CALIBRATION_RESULT,
 ))
 calibration_screws_ui = LazyModule("ff5m_ui.calibration_screws.runtime")
+preparation_ui = LazyModule("ff5m_ui.calibration_preparation")
 shaper_calibration = LazyModule("feather.calibration.shaper")
 
 
@@ -33,7 +35,9 @@ class CalibrationFeature(FeatherControlsMixin, FeatureHostProxy):
         materials = getattr(host, "heating_materials", ())
         self.calibration_material = materials[0] if materials else "n/a"
         self.calibration_clean_nozzle = True
+        self._preparation = None
         self.calibration_repeat_probe = False
+        self.screw_heater_off = None
         self.calibration_results = []
         self.calibration_mesh = []
         self.calibration_error = None
@@ -48,10 +52,59 @@ class CalibrationFeature(FeatherControlsMixin, FeatureHostProxy):
         {
             ScreenPage.CALIBRATION_HOME: self._render_calibration_home,
             ScreenPage.CALIBRATION_GUIDE: self._render_calibration_guide,
-            ScreenPage.CALIBRATION_CONFIRM: self._render_calibration_confirm,
             ScreenPage.CALIBRATION_PROGRESS: self._render_calibration_progress,
             ScreenPage.CALIBRATION_RESULT: self._render_calibration_result,
         }[page]()
+
+    def _screw_results_shown(self, page):
+        """The screw results page instead of the result painter (its error and cancelled screens come first)."""
+        return (page == ScreenPage.CALIBRATION_RESULT and not self.calibration_error
+                and not getattr(self, "calibration_cancelled", False)
+                and self.calibration_kind == "screws" and bool(self.calibration_results))
+
+    def page_content(self, page):
+        if self._screw_results_shown(page):
+            return calibration_screws_ui.PAGE, "Calibration result", False
+        shaper = self._active_shaper()
+        if shaper is not None:
+            return shaper.page_content(page)
+        if page == ScreenPage.CALIBRATION_CONFIRM:
+            tree = self._preparation_page()
+            return tree, tree.title, tree.show_back
+        return None
+
+    def write_page_values(self, page):
+        if self._screw_results_shown(page):
+            calibration_screws_ui.PAGE.state.update(calibration_screws_ui.result_values(
+                self.calibration_results, self._screw_reference_name()))
+            return
+        shaper = self._active_shaper()
+        if shaper is not None:
+            shaper.write_page_values(page)
+        elif page == ScreenPage.CALIBRATION_CONFIRM:
+            self._write_preparation_values()
+
+    def _preparation_page(self):
+        kind = self.calibration_kind
+        materials = () if kind == "shaper" else tuple(self.heating_materials)
+        key = (kind, materials)
+        if self._preparation is None or key != self._preparation[0]:
+            self._preparation = key, preparation_ui.create_page(kind, materials)
+        return self._preparation[1]
+
+    def _write_preparation_values(self):
+        tree = self._preparation_page()
+        kind = self.calibration_kind
+        material = self.calibration_material
+        skip = kind in preparation_ui.OPTIONAL_CLEANING and not self.calibration_clean_nozzle
+        nozzle = bed = None
+        if skip:
+            nozzle = self.params.variables["clear_cooldown_temp"]
+        elif kind != "shaper" and material in self.heating_materials:
+            nozzle, bed = self._limited_preheat(material)
+        tree.state.update(preparation_ui.values(
+            material, skip, nozzle, bed, kind == "shaper" or skip or bool(self.heating_materials),
+        ))
 
     def allows_action(self, page, action):
         exact = {
@@ -95,6 +148,9 @@ class CalibrationFeature(FeatherControlsMixin, FeatureHostProxy):
         return calibration_screws_ui.PAGE.resolve_action(wire_id)
 
     def handle_semantic_action(self, page, action):
+        # A page's own BACK button (the fullscreen shaper chart) takes the header's Back path.
+        if isinstance(action, Back):
+            return self.back(page)
         shaper = self._active_shaper()
         if shaper is not None:
             return shaper.handle(page, action)
@@ -115,36 +171,42 @@ class CalibrationFeature(FeatherControlsMixin, FeatureHostProxy):
         shaper = self._active_shaper()
         return shaper is not None and shaper.confirm(kind)
 
-    def _render_calibration_confirm(self):
-        shaper = self._active_shaper()
-        if shaper is None:
-            return super()._render_calibration_confirm()
-        shaper.render_start()
+    def start_mesh(self):
+        self._handle_calibration_action("cal.mesh")
+
+    def start_shaper(self):
+        if self._forge_shaper() is None:
+            raise RuntimeError("Input Shaper is unavailable")
+        if self.shaper is not None:
+            self.shaper.sweep = False
+        self._handle_calibration_action("cal.shaper")
+
+    def _run_calibration(self, eventtime):
+        setup = self._setup_calibration()
+        if setup is not None and not self._safety_print_active(eventtime):
+            setup.calibration_started()
+        super()._run_calibration(eventtime)
 
     def _prepare_calibration_progress(self):
         super()._prepare_calibration_progress()
-        # A new job starts a new flow; drop the previous one with its graph cache.
+        # A new job drops the previous flow's views and graph cache. The
+        # session itself stays, with the method chosen on the start page.
         if self.shaper is not None:
             self.shaper.deactivate()
-            self.shaper = None
         shaper = self._active_shaper()
         if shaper is not None:
             shaper.follow_new_job()
 
-    def _render_calibration_progress(self):
+    def _shaper_calibration_script(self):
         shaper = self._active_shaper()
-        if shaper is None or not shaper.render_progress():
-            super()._render_calibration_progress()
+        if shaper is None:
+            return super()._shaper_calibration_script()
+        return "FORGE_SHAPER_CALIBRATE SWEEP=%d" % shaper.sweep
 
     def _update_calibration_progress(self):
         shaper = self._active_shaper()
         if shaper is None or not shaper.update_progress():
             super()._update_calibration_progress()
-
-    def _render_calibration_result(self):
-        shaper = self._active_shaper()
-        if shaper is None or not shaper.render_result():
-            super()._render_calibration_result()
 
     def _start_z_calibration(self):
         self.feature_manager.get("z").start_calibration()
@@ -162,26 +224,37 @@ class CalibrationFeature(FeatherControlsMixin, FeatureHostProxy):
         if page == ScreenPage.CALIBRATION_HOME:
             self._show_page(ScreenPage.CONTROL_HOME)
         elif page == ScreenPage.CALIBRATION_GUIDE:
-            self._show_page(ScreenPage.CALIBRATION_HOME)
+            self._return_from_calibration()
         elif page == ScreenPage.CALIBRATION_CONFIRM:
             if self.calibration_kind == "z":
                 self.feature_manager.get("z").cancel_calibration()
             else:
-                self._show_page(ScreenPage.CALIBRATION_HOME)
+                self._return_from_calibration()
         else:
             return False
         return True
+
+    def _restart_klipper(self, command):
+        setup = self._setup_calibration()
+        if command == "SAVE_CONFIG" and setup is not None and setup.running_step() in ("mesh", "shaper"):
+            setup.save_calibration()
+            return
+        self._host._restart_klipper(command)
 
     def begin_recovery(self):
         self.calibration_kind = "recovery"
         self.calibration_starting_text = "STARTING..."
         self._reset_calibration_progress()
 
-    def begin_external(self, frame_id, kind):
+    def begin_external(self, frame_id, kind, context_type):
         if self.external_context_id is not None:
             return
         self.external_context_id = frame_id
         self.calibration_kind = kind
+        self.screw_heater_off = {
+            "bed_screws": "TURN_OFF_HEATERS",
+            "bed_screws_cooldown": "M104 S0",
+        }.get(context_type)
         self.calibration_repeat_probe = False
         self._prepare_calibration_progress()
         try:
@@ -193,8 +266,8 @@ class CalibrationFeature(FeatherControlsMixin, FeatureHostProxy):
     def on_operation_end(self, frame_id, outcome):
         if frame_id != self.external_context_id:
             return
-        # Recovery starts the virtual SD and cleanup updates its status after
-        # ending the context. Observe those effects after the command returns.
+        # Observe the final effects of the external operation after the
+        # context event, outside the G-code command.
         self.reactor.register_callback(
             lambda eventtime: self._finish_external(frame_id, outcome, eventtime))
 
@@ -208,7 +281,14 @@ class CalibrationFeature(FeatherControlsMixin, FeatureHostProxy):
                 self.page == ScreenPage.CALIBRATION_PROGRESS
                 or (cancel_page and self.operation_cancel_return_page
                     == ScreenPage.CALIBRATION_PROGRESS))
-            if not showing_calibration or self._safety_print_active(eventtime):
+            if not showing_calibration:
+                return
+            if self.calibration_kind == "recovery":
+                if cancel_page:
+                    self._reset_operation_cancel()
+                self._finish_recovery_ui()
+                return
+            if self._safety_print_active(eventtime):
                 return
             if cancel_page:
                 self._reset_operation_cancel()
@@ -221,24 +301,19 @@ class CalibrationFeature(FeatherControlsMixin, FeatureHostProxy):
             shaper = self._active_shaper()
             if shaper is not None:
                 shaper.apply_job_outcome()
-            if self.calibration_kind == "recovery":
-                status = (self.resurrection.get_status(eventtime)
-                          if self.resurrection is not None else {})
-                if status.get("state") == "printing":
-                    return
-                failed = (outcome != "completed"
-                          or status.get("state") != "idle")
-                self._show_message(
-                    "Recovery interrupted" if failed else "Recovery data cleaned up",
-                    ScreenPage.RECOVERY_PROMPT if failed else ScreenPage.IDLE_HOME)
-                return
+            if self.calibration_kind == "screws" and outcome != "completed":
+                try:
+                    self._finish_screw_calibration()
+                except Exception:
+                    logging.exception("[feather_screen] external screw calibration cleanup failed")
+                    self.calibration_error = self.calibration_error or "Unable to finish calibration cleanup"
             if self.calibration_kind == "mesh" and outcome == "completed":
                 self.calibration_mesh = self._read_mesh_matrix(eventtime)
             self._show_page(ScreenPage.CALIBRATION_RESULT)
         except Exception:
             logging.exception("[feather_screen] unable to finish external operation")
 
-    def update(self, eventtime):
+    def update_view(self, eventtime):
         if self._page_paint_allowed(ScreenPage.CALIBRATION_PROGRESS):
             self._update_calibration_progress()
         elif self._page_paint_allowed(ScreenPage.CALIBRATION_RESULT):

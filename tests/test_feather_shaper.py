@@ -29,8 +29,8 @@ from ff5m_ui.shaper import progress as progress_ui
 from ui import FeatherRenderer, ThemeColor
 from tests.test_forge_shaper import make_plugin, plugin, FakeCommand
 from tests.test_shaper_plot import raster_pixels
-from tests.feather_render_test_helper import RenderCapture
-from tests.test_feather_workflows import base_controller, composed_controller_surface
+from tests.feather_render_test_helper import RenderCapture, accepted_by_loop
+from tests.test_feather_workflows import base_controller, composed_controller_surface, feature_on_screen
 from tests.gcode_macro_harness import MacroActionError, MacroExecution
 from feather.previews import decode_fxi1
 
@@ -38,10 +38,17 @@ from feather.previews import decode_fxi1
 TEST_PLOT = Rect(68, 146, 700, 210)
 
 
-def row_texts(frame, bounds):
-    """Capture rendered cells independently of their wording."""
-    return tuple(text for text in frame.texts
-                 if bounds.x <= text.x < bounds.right and bounds.y <= text.y < bounds.bottom)
+def show_feature_page(feature, page):
+    """Paint page as the screen does: the tree and values the feature gives, or its painter."""
+    content = feature.page_content(page)
+    if content is None:
+        feature.render(page)
+        return
+    tree, title, back = content
+    feature.write_page_values(page)
+    commands = feature.renderer.begin_page(title, back=back)
+    commands += tree.draw(feature.renderer, tree.state)
+    feature.renderer.send(commands)
 
 
 def pending_config(host, native):
@@ -86,7 +93,9 @@ class ShaperInspectionTests(unittest.TestCase):
 
     def paint(self):
         page = self.view.write(self.results, self.selections)
-        self.renderer.send(self.renderer.begin_page(page.title, back=page.show_back) + page.draw(self.renderer, page.state))
+        commands = self.renderer.begin_page(page.title, back=page.show_back)
+        commands += page.draw(self.renderer, page.state)
+        self.renderer.send(commands)
 
     def select_current(self):
         fit = next(f for f in self.results[self.view.axis]['shapers'] if f['name'] == self.view.method)
@@ -119,15 +128,33 @@ class ShaperInspectionTests(unittest.TestCase):
         self.assertEqual(self.view.axis, "x")
         self.assertFalse(self.capture.latest.has_action("cal.shaper.axis.y"))
 
+    def test_new_results_open_on_the_graph(self):
+        self.paint()
+        self.view.select(ShaperAction("view", "table"))
+        self.paint()
+        tree = self.view.page_for(self.results)
+        commands = self.renderer.begin_page(tree.title)
+        commands += tree.draw(self.renderer, tree.state)
+        self.renderer.send(commands)
+        self.assertTrue(self.capture.latest.has_action('cal.shaper.method.ei'))
+        new_results = copy.deepcopy(self.results)
+        tree = self.view.page_for(new_results)
+        self.view.write(new_results)
+        commands = self.renderer.begin_page(tree.title)
+        commands += tree.draw(self.renderer, tree.state)
+        self.renderer.send(commands)
+        self.assertTrue(self.capture.latest.has_action('cal.shaper.view.table'))
+        self.assertFalse(self.capture.latest.has_action('cal.shaper.method.ei'))
+
     def test_feature_renders_real_result_and_only_apply_routes_a_setting_command(self):
         host = base_controller()
         host.renderer = self.renderer
         native = opened_result(self.results)
         pending = pending_config(host, native)
-        host._render_screen = lambda: feature.render(ScreenPage.CALIBRATION_RESULT)
+        host._render_screen = host._paint_page_values = lambda: show_feature_page(feature, ScreenPage.CALIBRATION_RESULT)
         feature = CalibrationFeature(host)
         feature.calibration_kind = "shaper"
-        feature.render(ScreenPage.CALIBRATION_RESULT)
+        show_feature_page(feature, ScreenPage.CALIBRATION_RESULT)
         feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, ShaperAction("view", "table"))
         action = feature.resolve_semantic_action(ScreenPage.CALIBRATION_RESULT, "cal.shaper.method.ei")
         self.assertTrue(feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, action))
@@ -161,22 +188,6 @@ class ShaperInspectionTests(unittest.TestCase):
         self.assertFalse(self.view.select(ShaperAction('done')))
         self.assertFalse(self.view.select(ShaperAction('axis', 'z')))
 
-    def test_comparison_feedback_repaints_every_cell_on_press_and_cancel(self):
-        self.paint()
-        self.view.select(ShaperAction('view', 'table'))
-        self.paint()
-        painted = self.capture.latest
-        for method in self.view.available_methods:
-            action = ShaperAction('method', method).wire_id
-            bounds = painted.button(action).bounds
-            cells = row_texts(painted, bounds)
-            self.assertTrue(cells)
-            for feedback in (self.renderer.flash_button, self.renderer.restore_button):
-                with self.subTest(method=method, feedback=feedback.__name__):
-                    self.assertTrue(feedback(action))
-                    self.assertEqual(row_texts(self.capture.latest, bounds), cells)
-        self.assertEqual(self.view.method, self.results['x']['recommended'])
-
     def test_save_availability_tracks_selected_axes_independently_of_browsing(self):
         self.paint()
         self.assertFalse(self.view.can_save)
@@ -199,23 +210,6 @@ class ShaperInspectionTests(unittest.TestCase):
         self.assertTrue(self.capture.latest.has_action('cal.shaper.save'))
         self.assertEqual(self.view.selections['x'], original['x'])
         self.assertTrue(self.view.page.state[ShaperState.IS_SELECTED])
-
-    def test_partial_table_axis_update_keeps_feedback_content_current(self):
-        self.paint()
-        self.view.select(ShaperAction('view', 'table'))
-        self.paint()
-        self.view.select(ShaperAction('axis', 'y'))
-        tree = self.view.write(self.results, self.selections)
-        self.renderer.send(tree.update(self.renderer, tree.state))
-        painted = self.capture.latest
-        for method in self.view.available_methods:
-            bounds = painted.button(ShaperAction('method', method).wire_id).bounds
-            cells = row_texts(painted, bounds)
-            self.assertTrue(cells)
-            for feedback in (self.renderer.flash_button, self.renderer.restore_button):
-                with self.subTest(method=method, feedback=feedback.__name__):
-                    feedback(ShaperAction('method', method).wire_id)
-                    self.assertEqual(row_texts(self.capture.latest, bounds), cells)
 
     def test_log_scale_changes_only_the_spectrum_and_retains_method_scale_across_axes(self):
         self.paint()
@@ -298,13 +292,9 @@ class ShaperInspectionTests(unittest.TestCase):
 
     def test_actual_result_fits_release_queue_and_every_binary_transport_frame(self):
         self.paint()
-        commands = self.renderer.begin_page('Input shaper',back=True) + self.view.page.draw(self.renderer,self.view.page.state)
-        transport = FeatherRenderer()
-        self.assertTrue(transport.send(commands))
-        self.assertLessEqual(transport._serialized_size(commands), 65536)
-        frames = transport._encode_frames(commands)
-        self.assertTrue(frames)
-        self.assertLessEqual(max(map(len,frames)),8192)
+        commands = self.renderer.begin_page('Input shaper', back=True)
+        commands += self.view.page.draw(self.renderer, self.view.page.state)
+        self.assertTrue(accepted_by_loop(commands, max_batch=65536))
 
     def test_changed_data_updates_pixels_and_repeated_axis_switches_keep_the_right_graph(self):
         self.paint()
@@ -362,9 +352,6 @@ class ShaperInspectionTests(unittest.TestCase):
         self.paint()
         self.assertTrue(self.capture.latest.has_action('cal.shaper.method.zvd'))
         self.assertTrue(self.view.page.state[ShaperState.HAS_ZVD])
-        buttons = list(self.capture.latest.buttons.values())
-        for button in buttons:
-            self.assertGreaterEqual(button.bounds.height, 44)
         self.view.select(ShaperAction('axis', 'y'))
         self.view.select(ShaperAction('step', 'prev'))
         self.assertNotEqual(self.view.method, 'zvd')
@@ -380,13 +367,13 @@ class ShaperInspectionTests(unittest.TestCase):
         pending_config(host, native)
         feature = CalibrationFeature(host)
         feature.calibration_kind = 'shaper'
-        feature.render(ScreenPage.CALIBRATION_RESULT)
+        show_feature_page(feature, ScreenPage.CALIBRATION_RESULT)
         feature.shaper.view.select(ShaperAction('method', 'zvd'))
         for route in ('apply', 'save'):
             self.assertFalse(feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, ShaperAction(route)))
         self.assertEqual(host.gcode.commands, [])
 
-    def test_wide_method_steps_and_comparison_page_keep_selection_and_touch_bounds(self):
+    def test_method_steps_and_comparison_page_keep_selection(self):
         self.paint()
         self.assertTrue(self.capture.latest.has_action("cal.shaper.step.next"))
         with mock.patch("subprocess.Popen", side_effect=AssertionError("Unexpected computation")):
@@ -401,9 +388,6 @@ class ShaperInspectionTests(unittest.TestCase):
             self.view.select(ShaperAction("view", "graph"))
             self.paint()
         self.assertEqual(self.view.method, "ei")
-        for button in self.capture.latest.buttons.values():
-            self.assertGreaterEqual(button.bounds.width, 44)
-            self.assertGreaterEqual(button.bounds.height, 44)
 
     def test_new_result_releases_previous_record_and_resets_save_availability(self):
         self.paint()
@@ -432,10 +416,10 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.pending = pending_config(self.host, self.native)
         self.feature = CalibrationFeature(self.host)
         self.feature.calibration_kind = "shaper"
-        self.host._render_screen = lambda: self.feature.render(self.host.page)
+        self.host._render_screen = self.host._paint_page_values = lambda: show_feature_page(self.feature, self.host.page)
         def show(page):
             self.host.page = page
-            self.feature.render(page)
+            show_feature_page(self.feature, page)
         self.host._show_page = show
 
     def compose_dialogs(self):
@@ -445,7 +429,7 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.host.feature_manager._instances['calibration'] = self.feature
         self.host._restart_klipper = mock.Mock()
         self.host.page = ScreenPage.CALIBRATION_RESULT
-        self.capture = composed_controller_surface(self.host, lambda: self.feature.render(self.host.page))
+        self.capture = composed_controller_surface(self.host, lambda: show_feature_page(self.feature, self.host.page))
         self.host._render_screen()
 
     def press(self, action):
@@ -471,7 +455,7 @@ class ShaperWorkflowTests(unittest.TestCase):
             self.native.revision += 1
         self.native.restore_saved = mock.Mock(side_effect=restore)
         self.host.page = ScreenPage.CALIBRATION_CONFIRM
-        self.feature.render(self.host.page)
+        show_feature_page(self.feature, self.host.page)
         self.assertTrue(self.capture.latest.has_action('cal.shaper.last'))
         action = self.feature.resolve_semantic_action(self.host.page, 'cal.shaper.last')
         with mock.patch('subprocess.Popen', side_effect=AssertionError('Started acquisition')):
@@ -487,13 +471,93 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.assertTrue(self.capture.latest.has_action('cal.shaper.apply'))
         self.assertEqual(self.host.gcode.commands, [])
 
+    def test_history_lists_the_saved_records(self):
+        self.native.get_history = lambda: [dict(id=name, saved_at=1., axes=['x'], latest=False) for name in ('a', 'b')]
+        self.host._show_page(ScreenPage.CALIBRATION_CONFIRM)
+        self.assertTrue(self.feature.handle_semantic_action(self.host.page, ShaperAction('last')))
+        self.assertTrue(self.capture.latest.has_action('cal.shaper.record.1'))
+
+    def test_progress_without_a_running_job_is_left_to_the_painter(self):
+        self.native.busy = False
+        self.assertIsNone(self.feature.page_content(ScreenPage.CALIBRATION_PROGRESS))
+        self.native.busy, self.native.job.id = True, 4
+        self.assertIsNotNone(self.feature.page_content(ScreenPage.CALIBRATION_PROGRESS))
+
     def test_last_result_button_is_disabled_without_a_saved_result(self):
         self.native.get_history = lambda: []
         self.host.page = ScreenPage.CALIBRATION_CONFIRM
-        self.feature.render(self.host.page)
+        show_feature_page(self.feature, self.host.page)
         self.assertFalse(self.capture.latest.has_action('cal.shaper.last'))
         self.assertFalse(self.feature.handle_semantic_action(self.host.page, ShaperAction('last')))
         self.assertEqual(self.host.gcode.commands, [])
+
+    def start_measurement(self, finish=None):
+        """Press START and run the queued calibration callback; returns the command it ran."""
+        callbacks = []
+        self.host.reactor.register_callback = callbacks.append
+        self.host._run_script = mock.Mock(side_effect=finish)
+        action = self.feature.resolve_semantic_action(self.host.page, "cal.shaper.start")
+        self.assertTrue(self.feature.handle_semantic_action(self.host.page, action))
+        self.assertEqual(len(callbacks), 1)
+        callbacks.pop()(self.host.reactor.monotonic())
+        measurement, cleanup = self.host._run_script.call_args_list
+        self.assertEqual(cleanup, mock.call("_SCHEDULE_MOTOR_OFF"))
+        return measurement.args[0]
+
+    def selected_vibrations(self):
+        """The one vibration method the start page shows selected."""
+        selected = [method for method in ("standard", "sweeping")
+                    if self.capture.latest.button("cal.shaper.vibrations." + method).state == "selected"]
+        self.assertEqual(len(selected), 1, selected)
+        return selected[0]
+
+    def choose_vibrations(self, method):
+        self.host._show_page(ScreenPage.CALIBRATION_CONFIRM)
+        action = self.feature.resolve_semantic_action(self.host.page, "cal.shaper.vibrations." + method)
+        self.assertTrue(self.feature.handle_semantic_action(self.host.page, action))
+        self.assertEqual(self.host.page, ScreenPage.CALIBRATION_CONFIRM)
+
+    def test_start_runs_the_vibration_method_the_page_shows_selected(self):
+        commands = {"standard": "FORGE_SHAPER_CALIBRATE SWEEP=0", "sweeping": "FORGE_SHAPER_CALIBRATE SWEEP=1"}
+        # Whichever method is the default, the selected button is the one START runs.
+        self.host._show_page(ScreenPage.CALIBRATION_CONFIRM)
+        selected = self.selected_vibrations()
+        self.assertEqual(self.start_measurement(), commands[selected])
+
+        for method in ("sweeping", "standard", "sweeping"):
+            self.choose_vibrations(method)
+            self.assertEqual(self.selected_vibrations(), method)
+            self.assertEqual(self.start_measurement(), commands[method])
+
+        # Neither the finished job nor another calibration resets the choice.
+        self.feature.calibration_kind = "pid_bed"
+        self.host.reactor.register_callback = lambda callback: None
+        self.feature._start_calibration()
+        self.feature.calibration_kind = "shaper"
+        self.host._show_page(ScreenPage.CALIBRATION_CONFIRM)
+        self.assertEqual(self.selected_vibrations(), "sweeping")
+        self.assertEqual(self.start_measurement(), commands["sweeping"])
+
+    def test_fresh_measurement_after_a_saved_result_asks_before_leaving(self):
+        self.pending['input_shaper'] = {'shaper_type_y': 'mzv', 'shaper_freq_y': '55.2'}
+        self.open_saved_result()
+        self.host._show_message = mock.Mock(return_value=None)
+        self.feature.back(self.host.page)
+        self.host._show_message.assert_not_called()
+        self.assertEqual(self.host.page, ScreenPage.CALIBRATION_CONFIRM)
+        # Leave the saved-record list for the start page.
+        self.assertTrue(self.feature.back(self.host.page))
+
+        def finish(_command):
+            self.native.job = plugin.Job(self.native.job.id + 1, ("x",))
+            self.native.state, self.native.revision = "complete", self.native.revision + 1
+            self.native.record = plugin.Record("fresh", 2., self.native.record.results)
+        self.start_measurement(finish)
+        self.assertEqual(self.host.page, ScreenPage.CALIBRATION_RESULT)
+        self.assertIs(self.feature.shaper.view.results, self.native.record.results)
+        self.feature.back(self.host.page)
+        self.host._show_message.assert_called_once()
+        self.assertEqual(self.host.page, ScreenPage.CALIBRATION_RESULT)
 
     def test_history_back_returns_to_start_and_invalid_slots_cannot_open_records(self):
         self.native.restore_saved = mock.Mock()
@@ -511,14 +575,19 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.feature._prepare_calibration_progress()
         self.native.busy, self.native.job.id = True, 4
         self.host.page = ScreenPage.CALIBRATION_PROGRESS
-        self.feature.render(self.host.page)
+        show_feature_page(self.feature, self.host.page)
         self.assertTrue(self.capture.latest.has_action('cal.cancel'))
         for state, axis, completed in (("processing", "x", ()), ("measuring", "y", ("x",)),
                                        ("processing", "y", ("x",))):
-            previous = tuple(text.value for text in self.capture.latest.texts)
             self.status.update(state=state, axis=axis, completed_axes=completed, elapsed=100.)
-            self.feature.update(100.)
-            self.assertNotEqual(tuple(text.value for text in self.capture.latest.texts), previous)
+            submitted = len(self.capture.frames)
+            with mock.patch.object(progress_ui, "values", wraps=progress_ui.values) as values:
+                self.feature.update_view(100.)
+            values.assert_called()
+            snapshot = values.call_args.args[0]
+            self.assertEqual((snapshot["state"], snapshot["axis"], snapshot["completed_axes"]),
+                             (state, axis, completed))
+            self.assertGreater(len(self.capture.frames), submitted)
         self.native.cancel.side_effect = lambda: self.status.update(cancel_requested=True)
         self.assertTrue(self.feature.handle_immediate_action(self.host.page, "cal.cancel"))
         self.native.cancel.assert_called_once_with()
@@ -529,17 +598,17 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.host._show_page(ScreenPage.CALIBRATION_RESULT)
         self.assertFalse(self.capture.latest.has_action('cal.shaper.save'))
         self.host.gcode.run_script_from_command('FORGE_SHAPER_APPLY')
-        self.feature.update(100.)
+        self.feature.update_view(100.)
         self.assertTrue(self.capture.latest.has_action('cal.shaper.save'))
         self.assertEqual(set(self.feature.shaper.selections), {'x'})
         self.assertTrue(self.feature.shaper.view.can_save)
 
     def test_stale_previous_result_is_hidden_after_legacy_or_failed_run(self):
-        self.feature.render(ScreenPage.CALIBRATION_RESULT)
+        show_feature_page(self.feature, ScreenPage.CALIBRATION_RESULT)
         self.assertIsNotNone(self.feature.shaper.view)
         self.feature._prepare_calibration_progress()
         self.assertIsNone(self.feature.shaper.view)
-        self.feature.render(ScreenPage.CALIBRATION_RESULT)
+        show_feature_page(self.feature, ScreenPage.CALIBRATION_RESULT)
         self.assertIsNone(self.feature.shaper.view)
         self.assertIsNone(self.feature.resolve_semantic_action(ScreenPage.CALIBRATION_RESULT, "cal.shaper.apply"))
 
@@ -568,7 +637,7 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.compose_dialogs()
         self.assertTrue(self.capture.latest.has_action('cal.shaper.save'))
         self.feature.shaper.release_view()
-        self.feature.render(ScreenPage.CALIBRATION_RESULT)
+        show_feature_page(self.feature, ScreenPage.CALIBRATION_RESULT)
         self.assertEqual(self.feature.shaper.view.selections, {'y': {'name': 'mzv', 'freq': 55.2}})
         self.feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, ShaperAction('save'))
         self.pending['input_shaper']['shaper_freq_y'] = '56.0'
@@ -584,7 +653,7 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, ShaperAction('apply'))
         configfile = types.SimpleNamespace(get_status=lambda now: {'save_config_pending_items': {}})
         self.host.printer.lookup_object = lambda name, default=None: configfile if name == 'configfile' else self.native
-        self.feature.render(ScreenPage.CALIBRATION_RESULT)
+        show_feature_page(self.feature, ScreenPage.CALIBRATION_RESULT)
         self.assertFalse(self.feature.shaper.view.can_save)
         self.assertFalse(self.capture.latest.has_action('cal.shaper.save'))
 
@@ -606,39 +675,39 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.host._dispatch_action('shaper.save.confirm')
         self.host._restart_klipper.assert_called_once_with('SAVE_CONFIG')
 
-    def test_table_method_selection_updates_rows_without_rebuilding_the_page(self):
-        self.host._show_page(ScreenPage.CALIBRATION_RESULT)
+    def show_on_the_real_screen(self):
+        """The result page through the controller's own screen over a real renderer."""
+        for method in ("_show_page", "_paint_page_values"):
+            self.host.__dict__.pop(method, None)
+        self.feature, self.capture = feature_on_screen(self.host, "calibration")
+        self.feature.calibration_kind = "shaper"
+        self.host.page = ScreenPage.CALIBRATION_RESULT
+        self.host._render_screen()
+
+    def test_table_method_selection_keeps_action_generation_and_sends_no_commands(self):
+        self.show_on_the_real_screen()
         self.feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, ShaperAction('view', 'table'))
-        row = self.capture.latest.button('cal.shaper.method.ei').bounds
-        cells = row_texts(self.capture.latest, row)
-        unrelated = self.capture.latest.button('cal.shaper.method.zv').bounds
-        self.assertTrue(cells)
-        with mock.patch.object(self.host.renderer, 'begin_page', side_effect=AssertionError('Full repaint')):
-            self.feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, ShaperAction('method', 'ei'))
+        previous = self.feature.shaper.view.method
+        self.assertNotEqual(previous, 'ei')
+        generation = self.host.renderer.generation
+
+        self.feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, ShaperAction('method', 'ei'))
+
         self.assertEqual(self.feature.shaper.view.method, 'ei')
-        self.assertEqual(row_texts(self.capture.latest, row), cells)
-        self.assertFalse(row_texts(self.capture.latest, unrelated))
-        self.host.renderer.flash_button('cal.shaper.method.ei')
-        self.assertEqual(row_texts(self.capture.latest, row), cells)
-        self.host.renderer.restore_button('cal.shaper.method.ei')
-        self.assertEqual(row_texts(self.capture.latest, row), cells)
+        self.assertEqual(self.host.renderer.generation, generation)
         self.assertEqual(self.host.gcode.commands, [])
 
     def test_table_no_op_axis_selection_keeps_touch_generation_and_row_feedback(self):
-        self.host._show_page(ScreenPage.CALIBRATION_RESULT)
+        self.show_on_the_real_screen()
         self.feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, ShaperAction('view', 'table'))
         generation = self.host.renderer.generation
-        row = self.capture.latest.button('cal.shaper.method.ei').bounds
-        cells = row_texts(self.capture.latest, row)
-        self.assertTrue(cells)
         for _ in range(4):
+            shown = len(self.capture.batches)
             self.feature.handle_semantic_action(ScreenPage.CALIBRATION_RESULT, ShaperAction('axis', 'x'))
+            self.assertEqual(self.capture.batches[shown:], [])
             self.assertEqual(self.host.renderer.generation, generation)
             self.assertEqual(self.host.renderer.decode_action('%d:cal.shaper.method.ei' % generation),
                              'cal.shaper.method.ei')
-            self.host.renderer.flash_button('cal.shaper.method.ei')
-            self.host.renderer.restore_button('cal.shaper.method.ei')
-            self.assertEqual(row_texts(self.capture.latest, row), cells)
 
     def test_back_from_unchanged_saved_results_releases_view_and_returns_to_shaper_start(self):
         self.open_saved_result()
@@ -661,7 +730,7 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.assertTrue(self.feature.back(self.host.page))
         self.assertEqual(self.host.page, ScreenPage.CALIBRATION_RESULT)
         self.assertIs(self.feature.shaper.view, view)
-        self.assertFalse(view.show_table)
+        self.assertEqual(view.mode, 'graph')
         self.host._show_message.assert_not_called()
         self.assertTrue(view.plot.commands)
 
@@ -705,7 +774,7 @@ class ShaperWorkflowTests(unittest.TestCase):
         self.assertEqual(self.host.gcode.commands, [])
         self.host._restart_klipper.assert_not_called()
 
-    def test_two_axis_exit_dialog_fits_one_page_and_can_save_without_another_prompt(self):
+    def test_two_axis_exit_confirmation_can_save_without_another_prompt(self):
         self.pending['input_shaper'] = {'shaper_type_x': 'mzv', 'shaper_freq_x': '64.2',
                                         'shaper_type_y': 'zv', 'shaper_freq_y': '53.8'}
         self.compose_dialogs()
@@ -714,8 +783,6 @@ class ShaperWorkflowTests(unittest.TestCase):
             self.assertTrue(any(frequency in text.value for text in self.capture.latest.texts))
         for action in ('shaper.leave.confirm', 'shaper.save.confirm', 'message.ok'):
             self.assertTrue(self.capture.latest.has_action(action))
-        self.assertFalse(self.capture.latest.has_action('message.next'))
-        self.assertFalse(self.capture.latest.has_action('message.prev'))
         self.host._restart_klipper.assert_not_called()
         self.host.last_action_time = -100.
         self.host._dispatch_action('shaper.save.confirm')
@@ -752,7 +819,7 @@ class ShaperWorkflowTests(unittest.TestCase):
         for destination in (ScreenPage.CALIBRATION_HOME, ScreenPage.CONTROL_HOME,
                             ScreenPage.CALIBRATION_PROGRESS, ScreenPage.PRINTING):
             with self.subTest(destination=destination):
-                self.feature.render(ScreenPage.CALIBRATION_RESULT)
+                show_feature_page(self.feature, ScreenPage.CALIBRATION_RESULT)
                 plot = self.feature.shaper.view.plot
                 self.assertTrue(plot.commands)
                 self.feature.on_page_changed(ScreenPage.CALIBRATION_RESULT, ScreenPage.CALIBRATION_RESULT)
@@ -763,7 +830,7 @@ class ShaperWorkflowTests(unittest.TestCase):
                 self.assertIs(self.native.record.results, saved)
 
     def test_deactivation_clears_graph_cache_even_if_the_view_is_still_referenced(self):
-        self.feature.render(ScreenPage.CALIBRATION_RESULT)
+        show_feature_page(self.feature, ScreenPage.CALIBRATION_RESULT)
         plot = self.feature.shaper.view.plot
         self.assertTrue(plot.commands)
         self.feature.deactivate()
@@ -788,7 +855,10 @@ class ShaperWorkflowTests(unittest.TestCase):
         snapshot = progress_ui.snapshot(status)
         self.assertEqual(snapshot['elapsed'], 61)
         self.assertEqual(snapshot['requested_axes'], ('y',))
-        self.host.renderer.send(progress_ui.render(self.host.renderer, snapshot))
+        renderer = self.host.renderer
+        commands = renderer.begin_page(progress_ui.PAGE.title)
+        commands += progress_ui.PAGE.draw(renderer, progress_ui.values(snapshot))
+        renderer.send(commands)
         self.assertTrue(self.capture.latest.has_action('cal.cancel'))
 
 

@@ -3,6 +3,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
 import copy
+import csv
 import json
 import os
 from pathlib import Path
@@ -112,6 +113,46 @@ class ShaperConsoleTests(unittest.TestCase):
         self.assertEqual(self.settings, [])
         self.gcode.run_script_from_command.assert_not_called()
 
+    def test_csv_export_is_optional_and_reads_selected_saved_axis_without_side_effects(self):
+        older = self.save(1.)
+        expected = copy.deepcopy(self.results["x"])
+        self.results["x"]["psd_sum"] = [v * 100 for v in expected["psd_sum"]]
+        self.save(2.)
+        self.instance.restore_saved()
+        opened, reference, revision = self.instance.record, self.instance.reference, self.instance.revision
+        before = (self.directory / storage.LAST_RESULT).read_bytes()
+        self.inspect("FORGE_SHAPER_RESULTS", CSV=0)
+        self.assertFalse((self.directory / "csv").exists())
+        with mock.patch.object(plugin, "NativeProcess", side_effect=AssertionError("Started worker")):
+            report = self.inspect("FORGE_SHAPER_RESULTS", CSV=1, RESULT=older["id"], AXIS="x")
+        path, = (self.directory / "csv").glob("*.csv")
+        self.assertIn(str(path), report)
+        with path.open(newline="") as stream:
+            header, *rows = csv.reader(stream)
+        fits = expected["shapers"]
+        self.assertEqual(header, ["freq", "psd_x", "psd_y", "psd_z", "psd_xyz"] +
+                         ["%s(%.1f)" % (fit["name"], fit["freq"]) for fit in fits])
+        self.assertEqual([tuple(map(float, row)) for row in rows],
+                         list(zip(expected["freq_bins"], expected["psd_y"], expected["psd_x"],
+                                  expected["psd_z"], expected["psd_sum"],
+                                  *(fit["response"] for fit in fits))))
+        self.assertIs(self.instance.record, opened)
+        self.assertIs(self.instance.reference, reference)
+        self.assertEqual(self.instance.revision, revision)
+        self.assertEqual((self.directory / storage.LAST_RESULT).read_bytes(), before)
+        self.assertEqual(self.settings, [])
+        self.gcode.run_script_from_command.assert_not_called()
+
+    def test_csv_and_plot_can_be_requested_together(self):
+        self.save()
+        with mock.patch.object(self.instance, "_export_plots", return_value=["graph.png"]) as plot:
+            report = self.inspect("FORGE_SHAPER_RESULTS", CSV=1, PLOT=1)
+        self.assertEqual(set(p.name.split("_")[2] for p in (self.directory / "csv").glob("*.csv")), {"x", "y"})
+        self.assertIn("graph.png", report)
+        plot.assert_called_once()
+        with self.assertRaises(RuntimeError):
+            self.inspect("FORGE_SHAPER_RESULTS", CSV=2)
+
     def test_apply_without_parameters_uses_saved_recommendations_after_restart(self):
         self.save()
         self.inspect("FORGE_SHAPER_APPLY")
@@ -165,6 +206,9 @@ class ShaperConsoleTests(unittest.TestCase):
                     plugin, "NativeProcess", side_effect=AssertionError("Started export")):
                 with self.assertRaises(RuntimeError):
                     self.inspect("FORGE_SHAPER_RESULTS", PLOT="1")
+                with self.assertRaises(RuntimeError):
+                    self.inspect("FORGE_SHAPER_RESULTS", CSV="1")
+        self.assertFalse((self.directory / "csv").exists())
 
     def test_failed_export_preserves_previous_images_measurements_and_selections(self):
         entry = self.save()
@@ -313,14 +357,13 @@ def shaper_macros(instance, gcode, objects):
     return execution, messages
 
 
-@unittest.skipUnless(NATIVE and PLOT_PYTHON, "Set native helper and legacy plot Python for the complete workflow")
-class ShaperPipelineTests(unittest.TestCase):
+class ShaperPipelineFixture:
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
         options = {"plot_command": shlex.join([PLOT_PYTHON, str(PLOT), "--history"])}
-        self.instance, self.settings, self.gcode, self.sweep, self.objects = make_plugin(
+        self.instance, self.settings, self.gcode, self.standard, self.objects = make_plugin(
             self.directory, NATIVE, options)
         self.execution, self.messages = shaper_macros(self.instance, self.gcode, self.objects)
         disk = mock.patch.object(plugin, "disk_directory", return_value=str(self.directory))
@@ -334,84 +377,10 @@ class ShaperPipelineTests(unittest.TestCase):
             self.instance.printer.send_event("gcode:command_error")
             raise
 
-    def attach_feather(self, miss_begin=False):
-        from tests.test_feather_lazy_features import ControllerFeatureRoutingTest
-        from tests.test_feather_screen import StatusObject
-        from ff5m_ui.screen import ScreenPage
-        from tests.feather_render_test_helper import RenderCapture
-        self.host = ControllerFeatureRoutingTest.controller()
-        self.host.printer = self.instance.printer
-        self.host.reactor = self.instance.reactor
-        self.host.operation_context = self.objects["operation_context"]
-        self.objects["forge_shaper"] = self.instance
-        self.host.print_stats = StatusObject({"state": "standby"})
-        self.host.virtual_sdcard = types.SimpleNamespace(is_active=lambda: False)
-        self.host._prompt_draft = None
-        self.callbacks = []
-        self.host.reactor.register_callback = self.callbacks.append
-        self.host._run_script = self.run_macro
-        self.capture = RenderCapture(self.host.renderer)
-        self.progress_seen = []
-        def show_page(page):
-            self.host.page = page
-            self.host.feature_manager.get("calibration").render(page)
-        self.host._show_page = show_page
-        self.host._render_screen = lambda: show_page(self.host.page)
-        if not miss_begin:
-            self.instance.printer.register_event_handler("operation_context:begin", self.host._handle_operation_begin)
-        self.instance.printer.register_event_handler("operation_context:end", self.host._handle_operation_end)
-        def observe():
-            self.host._update_operation_context(self.instance.reactor.monotonic())
-            self.host.feature_manager.update(self.instance.reactor.monotonic())
-            self.progress_seen.append(self.host.page == ScreenPage.CALIBRATION_PROGRESS
-                                      and self.capture.latest.has_action("cal.cancel"))
-        self.sweep.observe = observe
-        return self.host.feature_manager.get("calibration") if not miss_begin else None
-
-    def finish_feather_callbacks(self):
-        callbacks, self.callbacks[:] = self.callbacks[:], []
-        for callback in callbacks:
-            callback(self.instance.reactor.monotonic())
-
-    def test_console_macro_is_adopted_by_feather_and_shows_automatically_staged_settings(self):
-        from ff5m_ui.screen import ScreenPage
-        self.attach_feather()
-        for _ in range(2):
-            self.run_macro("FORGE_SHAPER AXIS=x")
-            self.finish_feather_callbacks()
-            self.assertEqual(self.host.page, ScreenPage.CALIBRATION_RESULT)
-            feature = self.host.feature_manager.peek("calibration")
-            self.assertIs(feature.shaper.view.results, self.instance.record.results)
-            self.assertTrue(self.capture.latest.has_action("cal.shaper.save"))
-            self.assertEqual(self.capture.latest.button("cal.shaper.apply").state, "selected")
-        self.assertTrue(self.progress_seen)
-        self.assertTrue(all(self.progress_seen))
-
-    def test_feather_adopts_an_already_running_measurement_from_context_snapshot(self):
-        from ff5m_ui.screen import ScreenPage
-        self.attach_feather(miss_begin=True)
-        self.run_macro("FORGE_SHAPER_CALIBRATE AXIS=y")
-        self.finish_feather_callbacks()
-        self.assertTrue(self.progress_seen)
-        self.assertTrue(all(self.progress_seen))
-        self.assertEqual(self.host.page, ScreenPage.CALIBRATION_RESULT)
-        self.assertTrue(self.capture.latest.has_action("cal.shaper.apply"))
-        self.assertFalse(self.capture.latest.has_action("cal.shaper.save"))
-
-    def test_feather_start_executes_measurement_without_automatic_apply_or_png(self):
-        from ff5m_ui.screen import ScreenPage
-        feature = self.attach_feather()
-        feature.calibration_kind = "shaper"
-        feature._start_calibration()
-        self.finish_feather_callbacks()
-        self.assertEqual(self.host.page, ScreenPage.CALIBRATION_RESULT)
-        self.assertIs(feature.shaper.view.results, self.instance.record.results)
-        self.assertEqual(self.settings, [])
-        self.assertFalse((self.directory / "plots").exists())
-        self.assertFalse(self.objects["toolhead"].motors_enabled)
-
+@unittest.skipUnless(NATIVE and PLOT_PYTHON, "Set native helper and legacy plot Python for the complete workflow")
+class ShaperPipelineTests(ShaperPipelineFixture, unittest.TestCase):
     def test_complete_macro_measures_stages_reports_and_exports_real_images(self):
-        self.run_macro("FORGE_SHAPER AXIS=x")
+        self.run_macro("FORGE_SHAPER SWEEP=0 AXIS=x")
         record = self.instance.record
         self.assertEqual(set(record.results), {"x"})
         self.assertEqual(self.instance.history.load(record.id)[0], record.results)
@@ -426,28 +395,31 @@ class ShaperPipelineTests(unittest.TestCase):
         self.assertFalse(self.objects["toolhead"].motors_enabled)
         self.assertFalse(self.objects["operation_context"].get_status(0.)["context_types"])
 
-    def test_feather_measurement_stores_data_without_staging_or_exporting(self):
-        self.run_macro("FORGE_SHAPER_CALIBRATE AXIS=y")
+    def test_single_axis_measurement_applies_only_that_axis_without_exporting(self):
+        self.run_macro("FORGE_SHAPER_CALIBRATE SWEEP=0 AXIS=y")
         self.assertEqual(set(self.instance.record.results), {"y"})
-        self.assertEqual(self.settings, [])
+        self.assertEqual(self.settings, [('input_shaper', 'shaper_type_y', 'mzv'),
+                                         ('input_shaper', 'shaper_freq_y', '42.6')])
+        self.assertEqual(self.objects['input_shaper'].live, {'y': {'type': 'mzv', 'freq': 42.6}})
         self.assertFalse((self.directory / "plots").exists())
         self.assertFalse(self.objects["toolhead"].motors_enabled)
 
     def test_failed_measurement_preserves_history_and_does_not_apply_or_plot(self):
-        self.run_macro("FORGE_SHAPER_CALIBRATE AXIS=x")
+        self.run_macro("FORGE_SHAPER_CALIBRATE SWEEP=0 AXIS=x")
         before = self.instance.history.entries()
-        self.sweep.fail_axis = "y"
+        selected = list(self.settings)
+        self.standard.fail_axis = "y"
         with self.assertRaises(RuntimeError):
-            self.run_macro("FORGE_SHAPER")
+            self.run_macro("FORGE_SHAPER SWEEP=0")
         self.assertEqual(self.instance.history.entries(), before)
-        self.assertEqual(self.settings, [])
+        self.assertEqual(self.settings, selected)
         self.assertFalse((self.directory / "plots").exists())
         self.assertFalse(self.objects["toolhead"].motors_enabled)
 
     def test_plot_failure_preserves_measurement_settings_and_powers_down_motors(self):
         self.instance.plot_command = [sys.executable, "-c", "raise SystemExit('Plot renderer failed')"]
         with self.assertRaisesRegex(RuntimeError, "Plot renderer failed"):
-            self.run_macro("FORGE_SHAPER AXIS=y")
+            self.run_macro("FORGE_SHAPER SWEEP=0 AXIS=y")
         record = self.instance.record
         self.assertEqual(self.instance.history.load(record.id)[0], record.results)
         self.assertEqual(self.instance.state, "complete")
@@ -456,7 +428,7 @@ class ShaperPipelineTests(unittest.TestCase):
         self.assertEqual(list((self.directory / "plots").glob("*.png")), [])
 
     def test_empty_renderer_output_is_an_error_and_cannot_replace_previous_graphs(self):
-        self.run_macro("FORGE_SHAPER AXIS=x")
+        self.run_macro("FORGE_SHAPER SWEEP=0 AXIS=x")
         before = {p: p.read_bytes() for p in (self.directory / "plots").glob("*.png")}
         self.instance.plot_command = [sys.executable, "-c", "pass"]
         command = Command(PLOT="1")
@@ -474,7 +446,7 @@ class ShaperPipelineTests(unittest.TestCase):
         first_x = None
         for timestamp in range(1, 8):
             with mock.patch.object(plugin.time, "time", return_value=float(timestamp)):
-                self.run_macro("FORGE_SHAPER AXIS=xy" if timestamp == 1 else "FORGE_SHAPER AXIS=x")
+                self.run_macro("FORGE_SHAPER SWEEP=0 AXIS=xy" if timestamp == 1 else "FORGE_SHAPER SWEEP=0 AXIS=x")
             plots = list((self.directory / "plots").glob("*.png"))
             for path in plots:
                 if path.name == "custom.png":

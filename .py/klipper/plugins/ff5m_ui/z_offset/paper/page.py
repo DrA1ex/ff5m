@@ -197,7 +197,7 @@ def _content():
     layout = Grid(
         matrix=((controls, gauge),),
         columns=(FLEX, 70), rows=Equal(1), gap=(20, 0),
-    ).padding(left=20, top=10, right=20, bottom=10).ref(PaperRef.LAYOUT)
+    ).padding(left=24, top=18, right=24, bottom=18).ref(PaperRef.LAYOUT)
     pressure = When(
         derived(lambda dialog: dialog == "pressure", bind(PaperState.DIALOG)),
         Dialog(
@@ -220,11 +220,3 @@ def _content():
 PAGE = Page(
     _content(), CONTENT, page_id=PAGE_ID, styles=UI_STYLES,
     component_templates=(VALUE_CARD,))
-
-
-def render(renderer, values):
-    return PAGE.draw(renderer, values)
-
-
-def update_gauge(renderer, gauge):
-    return PAGE.update(renderer, {PaperState.GAUGE: gauge})

@@ -70,7 +70,7 @@ CHECK_MD5 DELETE=False
 
 Without `FILENAME`, it checks the current virtual-SD file. The expected checksum is the first line in the format `; MD5:<digest>`; the plugin hashes the rest of the file. A file with no MD5 header is allowed with a warning. On a mismatch, the default behavior deletes the G-code and same-basename `.bmp`, cancels the current print, and raises an error. `DELETE=False` is useful for diagnosis when preserving the invalid file is intentional.
 
-The shared `START_PRINT` flow invokes `CHECK_MD5` before preparation when the `check_md5` parameter is enabled (default enabled) and preparation has not already completed. It is effective only for G-code whose checksum was added by the slicer post-processing helper. Configure `addMD5.sh` or `addMD5.bat` as documented in [`docs/SLICING.md`](../../docs/SLICING.md#md5-checksum-validation); see [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md) for the setting.
+The shared `START_PRINT` flow invokes `CHECK_MD5` before preparation when the `check_md5` parameter is enabled (default enabled) and preparation has not already completed. For plain G-code, it is effective only when a checksum was added by the slicer post-processing helper. Supported OrcaSlicer 3MF files are verified during import and do not require this integration. For plain G-code, configure `addMD5.sh` or `addMD5.bat` as documented in [`docs/SLICING.md`](../../docs/SLICING.md#md5-checksum-validation); see [`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md) for the setting.
 
 ## `tone_player`: PWM sound
 
@@ -85,82 +85,31 @@ The extension drives the printer PWM audio output while yielding through Klipper
 
 ## `resurrection`: optional power-loss recovery
 
-Dedicated operator guidance, limitations, UPS advice, and the controlled-pause workflow are documented in [`docs/POWER_LOSS_RECOVERY.md`](../../docs/POWER_LOSS_RECOVERY.md).
+Dedicated operator guidance, limitations, UPS advice, and the controlled-pause workflow are documented in [Power Loss Recovery](../../docs/POWER_LOSS_RECOVERY.md).
 
-[`resurrection.py`](../../.py/klipper/plugins/resurrection.py) is configured only through `headless.cfg`, which is also included by Feather. It stores recovery state in `/opt/config/mod_data/resurrection.json`. It remains inactive unless:
+[`resurrection.py`](../../.py/klipper/plugins/resurrection.py) is configured through `headless.cfg`, which is also included by Feather. It stores recovery state in `/opt/config/mod_data/resurrection.json`. The `power_loss_recovery` mod parameter is enabled by default in new 1.4.2 configurations; changing it requires a Klipper restart.
 
-```gcode
-SET_MOD PARAM=power_loss_recovery VALUE=1
-```
+### Checkpoint and recovery lifecycle
 
-While an eligible print is running, it periodically saves the G-code path/position, machine position, temperature targets, mesh, Z offset, and object exclusions; `dump_time` in a user `[resurrection]` section controls the interval (default 3 seconds). On startup, a valid saved state makes a recovery prompt available in Fluidd/Mainsail and Guppy, and the extension exposes:
+- During an eligible print, the timer requests a completed virtual-SD command boundary at the configured interval (`[resurrection] dump_time`, default 3 seconds, minimum 1). The checkpoint describes host-owned state, not the last physically executed MCU step.
+- [`snapshot.py`](../../.py/klipper/plugins/recovery/snapshot.py) captures version-2 runtime state, including coordinate modes and offsets, temperatures (recorded by the caller), motion limits, extrusion, fans, Pressure Advance, retraction, progress and exclusions. File path, position, size and modification time identify the original G-code.
+- [`companion.py`](../../.py/klipper/plugins/recovery/companion.py) stores mesh geometry, offsets, skew and object definitions separately. The immutable companion is published before its checkpoint reference; unchanged data can be reused. The main JSON is written to a temporary file, flushed and atomically replaced. Old companions are pruned only after successful publication.
+- Recovery validates the file, checkpoint and companion, then restores the captured state directly. Only unversioned legacy checkpoints use [`legacy.py`](../../.py/klipper/plugins/recovery/legacy.py) to parse G-code up to the saved offset. The next regular checkpoint after successful legacy recovery upgrades it to version 2.
+- A new print clears the old checkpoint; saving begins only after print preparation has completed and the SD job is running. An interrupted recovery retains its saved state where possible.
 
-```gcode
-RESURRECT
-RESURRECT_ABORT
-```
+`RESURRECT` loads the original job and mesh, heats the bed before the nozzle, homes if needed, tares the load cell, restores coordinate and physical position separately, restores print state, and resumes virtual-SD printing. Failed recovery reports the original error and attempts cleanup, including canceling the loaded job and turning off heaters. `RESURRECT_ABORT` abandons recovery through a separate cleanup path that can heat and home before deleting the checkpoint. See the [operator instructions](../../docs/POWER_LOSS_RECOVERY.md#recovering-a-print).
 
-`RESURRECT` validates the file and saved state, loads the saved mesh and virtual-SD position, restores selected motion/fan/pressure-advance state found in the G-code, homes, tares the load cell, returns to position, and resumes. `RESURRECT_ABORT` performs cleanup instead. This procedure can move a hot printer and is explicitly emergency recovery rather than a substitute for stable power. Follow the warnings and monitoring procedure in [`docs/POWER_LOSS_RECOVERY.md`](../../docs/POWER_LOSS_RECOVERY.md); a UPS remains the reliable solution.
-
-Pause-safe checkpoints do not require a patched `virtual_sdcard`. The shared
-`PAUSE` macro calls the private `_RESURRECTION_PAUSE` marker immediately before
-`PAUSE_BASE`, and `RESUME` calls `_RESURRECTION_RESUME` immediately after a
-successful `RESUME_BASE`. A third-party macro set should preserve that ordering.
-Both calls are guarded by the `resurrection.supports_pause_markers` status field,
-so the same macros remain compatible when the extension is absent or older.
+The shared [PAUSE and RESUME macros](../../macros/client.cfg) call `_RESURRECTION_PAUSE` after `PAUSE_BASE` but before parking, and `_RESURRECTION_RESUME` after normal resume. Both calls are guarded by `supports_pause_markers`. Position checkpoint updates remain frozen while parked; subsequent object-exclusion changes may update the saved exclusions without replacing the pre-park position. The next completed SD command can produce a new position checkpoint after resume.
 
 ### Object-exclusion checkpoint contract and RFC gate
 
-**Problem and desired behavior:** virtual-SD loading resets `exclude_object`, so
-power-loss recovery previously forgot exclusions made through any client. Save
-those identifiers and apply them before virtual-SD resume, including exclusions
-made after an earlier recovery and a checkpoint inside an excluded object.
+Klipper owns live exclusion state. Loading a virtual-SD job resets it, so recovery must restore definitions, active object, canonical excluded names and relevant extrusion-transform state before resuming. Version-2 snapshots store the live exclusion state and reference the companion object definitions; legacy checkpoints reconstruct definitions and markers from G-code. Missing exclusions in a legacy checkpoint mean none were saved.
 
-**Ownership and state:** Klipper owns live exclusion state. Resurrection observes
-`excluded_objects` when writing a checkpoint and stores a sorted, deduplicated
-list of canonical names. Names are stable identifiers; list indexes and hashes
-cannot replace them. Empty lists are omitted. The G-code reducer reconstructs
-object definitions, optional center/polygon data, and the active START/END marker
-from the original file up to the checkpoint, so none of that geometry is duplicated
-in the checkpoint. The existing checkpoint cache contains only the last successfully
-written snapshot. Paused updates replace only the exclusion field and never the
-pre-park position; an unchanged list causes no write.
+Malformed names, missing required exclusion support, or restoration failures prevent resume. Restore names through the same quoting rules used by Feather. If a new transform is installed for a legacy checkpoint, set its initial extrusion-move count to zero so a currently excluded object is skipped immediately; version-2 recovery restores the saved transform state. Preparation movements must not pass through the recovered exclusion transform.
 
-**Compatibility:** `excluded_objects` is optional and defaults to no exclusions.
-Existing required fields keep their meaning, and unknown fields remain accepted.
-No schema version or migration is needed. Older readers ignore the additional
-field; they can resume but do not gain exclusion recovery. Compact ASCII JSON
-retains older readers' locale compatibility while preserving Unicode identifiers.
-Checkpoint publication still uses one temporary file, fsync, and atomic replacement.
+Rollback clears loaded exclusion state where possible, and a subsequent job load resets it again. The checkpoint remains available for retry where possible. No per-click durability beyond the checkpoint interval or exact reconstruction of physical motion on an abrupt power cut is promised.
 
-**Failure and recovery:** invalid exclusion lists or command-breaking names stop
-checkpoint loading. Required exclusion support is checked before loading the job
-or preparing the printer. Restoration uses the same name quoting as Feather and
-the normal EXCLUDE_OBJECT protocol. A command or transform failure prevents resume
-and uses the existing rollback, leaving the checkpoint available. Already restored
-definitions, exclusions, and their transform are reset during rollback and again
-by the next file load before a retry.
-
-One necessary Klipper integration exception is setting `initial_extrusion_moves`
-to zero after installing the exclusion transform. Upstream primes a new transform
-with five extrusion moves; recovery has already restored modal E/flow state and
-must immediately skip a currently excluded object. The transform must be installed
-successfully before this adjustment. No transform offsets or private coordinate
-buffers are serialized, and no preparation move runs through the restored exclusion
-transform.
-
-**Tests:** unittest covers compact identifier snapshots, atomic-write failure,
-missing/empty and unknown fields, Unicode/quoting, object marker parsing across
-chunks, pause-safe updates, repeated recovery, exclusions before resume, initial
-skipped movements, absent plugin, and command failure rollback. Local supplemental
-checks exercise the pre-change checkpoint reader and the actual local Klipper
-ExcludeObject movement transform. Neither check contacts a printer.
-
-**Non-goals:** physical printer access, deployment, recovering exclusions that were
-never captured by an old checkpoint, immediate per-click durability beyond the
-existing checkpoint interval, and exact reconstruction of every motion queued
-before an abrupt outage. RFC review keeps one owner for live state, one checkpoint
-publication path, the existing reducer and rollback, and no new recovery framework.
+Relevant regression tests:
 
 ```sh
 .venv/bin/python -m unittest tests.test_resurrection tests.test_resurrection_exclusions tests.test_feather_exclude_objects

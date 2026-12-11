@@ -763,7 +763,9 @@ class TimelapseConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             user_config = pathlib.Path(directory) / "user.moonraker.conf"
             custom = ("[authorization]\ntrusted_clients: 192.168.1.0/24\n\n"
-                      "[webcam cam]\nstream_url: /my-camera\n")
+                      "[webcam cam]\nstream_url: /my-camera\n\n"
+                      "[update_manager forge-x]\n"
+                      "primary_branch: tmp/ota-shadow-main\n")
             user_config.write_text(custom, encoding="utf-8")
 
             result = subprocess.run(
@@ -781,6 +783,8 @@ class TimelapseConfigTest(unittest.TestCase):
             self.assertTrue(parsed.getboolean("timelapse", "autorender"))
             self.assertFalse(parsed.getboolean("timelapse", "parkhead"))
             self.assertEqual(parsed["webcam cam"]["stream_url"], "/my-camera")
+            self.assertEqual(parsed["update_manager forge-x"]["primary_branch"],
+                             "tmp/ota-shadow-main")
 
             result = subprocess.run(
                 [sys.executable, str(CFG_BACKUP), "--mode", "restore",
