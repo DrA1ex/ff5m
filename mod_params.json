@@ -132,6 +132,13 @@
       "type": "str",
       "values": {"AUTO": "AUTO", "ON": "ON", "OFF": "OFF"}
     },
+    "FeatherPreviewPendingEnum": {
+      "type": "str",
+      "values": {
+        "HIDE": "HIDE",
+        "FADED": "FADED"
+      }
+    },
     "FeatherPreviewFitEnum": {
       "type": "str",
       "values": {
@@ -322,6 +329,7 @@
         "order": 16,
         "parameters": [
           "feather_preview_type",
+          "feather_preview_pending",
           "feather_preview_cache",
           "feather_preview_grid",
           "feather_preview_yaw",
@@ -1278,6 +1286,19 @@
         "LAYER_LINES": "Layer outlines on the model surface"
       },
       "order": 80000,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_pending",
+      "type": "FeatherPreviewPendingEnum",
+      "default": "HIDE",
+      "label": "Unprinted layers",
+      "description": "Hide or fade layers above selection.",
+      "options": {
+        "HIDE": "Cut away unprinted layers",
+        "FADED": "Show unprinted layers in a secondary color"
+      },
+      "order": 80011,
       "hidden": true
     },
     {

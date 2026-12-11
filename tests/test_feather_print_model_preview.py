@@ -104,8 +104,9 @@ class PrintModelPreviewTest(unittest.TestCase):
         return next_tick
 
     def track(self, route):
-        ref = (PAGE.common_ui.PreviewRef.YAW_PAD if route == PreviewRoute.YAW_JOYSTICK
-               else PAGE.common_ui.PreviewRef.TILT_PAD)
+        refs = PAGE.common_ui.PreviewRef
+        ref = {PreviewRoute.YAW_JOYSTICK: refs.YAW_PAD, PreviewRoute.PITCH_JOYSTICK: refs.TILT_PAD,
+               PreviewRoute.LAYER_JOYSTICK: refs.LAYER_PAD}[route]
         page = self.state["page_tree"]
         return page.node(ref).track_bounds(page.rect(ref))
 
@@ -246,7 +247,9 @@ class PrintModelPreviewTest(unittest.TestCase):
         image, info = page.rect(refs.IMAGE), page.rect(refs.INFO)
         yaw, tilt = page.rect(refs.YAW_PAD), page.rect(refs.TILT_PAD)
         frame = self.controller.renderer.capture.latest
-        self.assertLess(info.right, image.x)
+        layer = page.rect(refs.LAYER_PAD)
+        self.assertLess(info.right, layer.x)
+        self.assertLess(layer.right, image.x)
         self.assertGreater(image.width, PAGE._preview_rect()[2])
         self.assertGreater(image.height, PAGE._preview_rect()[3])
         self.assertGreater(yaw.y, image.bottom)
@@ -256,7 +259,7 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.assertFalse(frame.has_action("model.print"))
         for index in range(5):
             self.assertFalse(frame.has_action("model.style.%d" % index))
-        for action in ("scale_up", "scale_down", "yaw_joystick", "pitch_joystick"):
+        for action in ("scale_up", "scale_down", "yaw_joystick", "pitch_joystick", "layer_joystick"):
             self.assertTrue(frame.has_action("model." + action))
 
     def test_preview_and_motion_z_use_the_same_complete_slider(self):
@@ -315,6 +318,24 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.tick(next_tick)
         self.assertEqual(session.frames[-1][1], round(57 * 0.5))
         self.assertEqual(self.controller.print_state, PrintState.PRINTING)
+
+    def test_layer_drag_overrides_live_progress_without_reopening_session(self):
+        next_tick = self.tick(self.initial_tick)
+        session = self.state["session"]
+        track = self.track(PreviewRoute.LAYER_JOYSTICK)
+        self.touch(PreviewRoute.LAYER_JOYSTICK, "begin", (track.center_x, track.bottom))
+        self.touch(PreviewRoute.LAYER_JOYSTICK, "end", (track.center_x, track.bottom))
+        self.tick(self.controller.reactor.now)
+        self.assertEqual(session.frames[-1][1], 1)
+        self.assertTrue(session.hide_pending[-1])
+        self.assertIs(self.state["session"], session)
+        self.assertTrue(self.controller.renderer.capture.latest.has_text("1/57"))
+        self.controller.print_stats.status["info"]["current_layer"] = 5
+        self.touch(PreviewRoute.LAYER_JOYSTICK, "begin", (track.center_x, track.y))
+        self.touch(PreviewRoute.LAYER_JOYSTICK, "end", (track.center_x, track.y))
+        self.tick(self.controller.reactor.now)
+        self.assertEqual(session.frames[-1][1], session.layers)
+        self.assertIs(self.state["session"], session)
 
     def test_live_status_keeps_the_innermost_steps_of_a_long_path(self):
         next_tick = self.tick(self.initial_tick)
@@ -868,16 +889,23 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
         self.assertTrue(info.contains(page.rect(refs.SCALE)))
         self.assertEqual(self.controller.print_state, PrintState.IDLE)
 
-    def test_filename_spans_information_and_model_while_tilt_owns_the_full_column(self):
-        page = self.open()["page_tree"]
+    def test_full_width_filename_and_symmetric_preview_rails(self):
+        self.open()
         refs = PAGE.common_ui.PreviewRef
-        filename, information, tilt = (page.rect(ref) for ref in (refs.FILENAME, refs.INFO, refs.TILT_PAD))
-        self.assertEqual(filename.x, information.x)
-        self.assertEqual(filename.y, tilt.y)
-        self.assertEqual(tilt.bottom, information.bottom)
-        self.assertLess(filename.bottom, information.y)
-        self.assertEqual(tilt.x - filename.right, page.node(refs.ROOT).column_gap)
-        self.assertEqual((page.rect(refs.IMAGE).width, page.rect(refs.IMAGE).height), (368, 248))
+        for before_print in (False, True):
+            with self.subTest(before_print=before_print):
+                page = PAGE.print_preview_ui.create_page(before_print)
+                page.prepare_layout()
+                filename, info, layer, tilt, image = (page.rect(ref) for ref in
+                    (refs.FILENAME, refs.INFO, refs.LAYER_PAD, refs.TILT_PAD, refs.IMAGE))
+                self.assertEqual(filename.x, info.x)
+                self.assertEqual(filename.right, tilt.right)
+                self.assertLess(filename.bottom, info.y)
+                self.assertEqual((layer.y, layer.bottom), (tilt.y, tilt.bottom))
+                self.assertEqual(layer.y, info.y)
+                self.assertEqual(info.width, 220)
+                self.assertLessEqual(abs(image.x - layer.right - (tilt.x - image.right)), 1)
+                self.assertEqual((image.width, image.height), (368, 248))
 
     def test_openings_own_independent_layout_nodes_and_preserve_the_designer_declaration(self):
         ui, refs = PAGE.print_preview_ui, PAGE.common_ui.PreviewRef
@@ -982,12 +1010,45 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
         self.assertGreater(button.bounds.x, frame.text("PREVIEW").x)
         self.controller._run_script.assert_not_called()
 
+    def test_file_layer_slider_starts_full_and_keeps_latest_selection_during_render(self):
+        state = self.open()
+        self.controller.file_worker.finish(0)
+        self.controller.reactor.now = state["frame_at"]
+        self.controller._model_preview_frame_tick(state["frame_at"])
+        self.controller.file_worker.finish(1)
+        page = state["page_tree"]
+        refs, keys = PAGE.common_ui.PreviewRef, PAGE.common_ui.PreviewState
+        self.assertEqual(page.state[keys.LAYER_FRACTION], 1.0)
+        self.assertEqual(page.state[keys.FILE_LAYERS], "57/57")
+        session = state["session"]
+        track = page.node(refs.LAYER_PAD).track_bounds(page.rect(refs.LAYER_PAD))
+        wire = self.controller.renderer._wire_action(PreviewAction(PreviewRoute.LAYER_JOYSTICK))
+
+        def drag(y):
+            for phase in ("begin", "end"):
+                self.controller._handle_continuous_touch(*typer_events(
+                    self.controller.renderer.decode_action, "touch %s %s %d %d" %
+                    (wire, phase, track.center_x, y)))
+
+        drag(track.bottom)
+        self.controller._model_preview_frame_tick(self.controller.reactor.now)
+        drag(track.y)
+        self.controller.file_worker.finish(2)
+        self.assertEqual(state["selected_layer"], 57)
+        self.controller._model_preview_frame_tick(self.controller.reactor.now)
+        self.controller.file_worker.finish(3)
+        self.assertEqual([frame[1] for frame in session.frames], [57, 1, 57])
+        self.assertIs(state["session"], session)
+        self.assertEqual(page.state[keys.FILE_LAYERS], "57/57")
+
     def test_file_details_and_full_model_do_not_depend_on_current_print_progress(self):
         state = self.open()
         self.assertFalse(self.controller.renderer.capture.latest.has_text("BEFORE PRINT"))
+        self.assertTrue(self.controller.renderer.capture.latest.has_text("Z"))
+        self.assertFalse(self.controller.renderer.capture.latest.has_text("LAYERS"))
         self.controller.file_worker.finish(0)
         frame = self.controller.renderer.capture.latest
-        for value in ("01:00:00", "10"):
+        for value in ("01:00:00", "10/10"):
             self.assertTrue(frame.has_text(value), value)
         for label in ("DIMENSIONS", "FILAMENT", "20x20x2 MM", "3.5 G PLA"):
             self.assertFalse(frame.has_text(label), label)
@@ -1125,7 +1186,7 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
         self.controller._model_preview_frame_tick(state["frame_at"])
         self.controller.file_worker.finish(1)
         frame = self.controller.renderer.capture.latest
-        self.assertTrue(frame.has_text(str(Session.layers)))
+        self.assertTrue(frame.has_text("%d/%d" % (Session.layers, Session.layers)))
         self.assertTrue(frame.has_action("model.print"))
 
     def test_new_print_or_lost_selection_closes_file_preview(self):

@@ -35,6 +35,8 @@ CAMERA_TOUCH_TIMEOUT = 1.0
 CAMERA_DRAW_TIMEOUT = 1.0
 SLIDER_YAW_LIMIT = 150.0
 SLIDER_PITCH_LIMIT = 70.0
+SLIDER_REFS = {"model.yaw_joystick": "YAW_PAD", "model.pitch_joystick": "TILT_PAD",
+               "model.layer_joystick": "LAYER_PAD"}
 
 
 def _preview_rect():
@@ -51,7 +53,7 @@ def _places(page, mode):
     refs = common_ui.PreviewRef
     page.prepare_layout()
     return {ref: (page.node(ref), page.rect(ref))
-            for ref in ((refs.IMAGE,) if mode == "lab" else (refs.IMAGE, refs.YAW_PAD, refs.TILT_PAD))}
+            for ref in ((refs.IMAGE,) if mode == "lab" else (refs.IMAGE, refs.YAW_PAD, refs.TILT_PAD, refs.LAYER_PAD))}
 
 
 class ModelPreviewPagesMixin:
@@ -194,7 +196,9 @@ class ModelPreviewPagesMixin:
             "touch_action": None, "touch_at": now,
             "cursor_receipt": ReceiptTracker(CAMERA_DRAW_TIMEOUT), "cursor_number": 0, "cursor_redraw": False,
             "use_cache": bool(self._setting("feather_preview_cache", True)),
-            "printed": 0, "rotation": False, "build": False, "blob": None,
+            "printed": 0, "layers": 0, "selected_layer": None,
+            "hide_pending": self._setting("feather_preview_pending", "HIDE") != "FADED",
+            "rotation": False, "build": False, "blob": None,
             "build_direction": 1, "build_tick": 0,
             "session": None, "pending": False, "render_key": None, "error": None,
             "generation": 0, "frames": 0, "display_frames": 0, "fps": 0.0, "gen_fps": 0.0,
@@ -253,13 +257,10 @@ class ModelPreviewPagesMixin:
     def _selected_model_preview_values(self, state):
         keys = common_ui.PreviewState
         info = state["file_info"] or {}
-        layers = info.get("layers")
-        if layers is None and state.get("session") is not None:
-            layers = state["session"].layers or None
         return {
             keys.FILE_TIME: self._clock_duration(info.get("seconds")),
-            keys.FILE_LAYERS: str(layers) if layers is not None else "--",
             keys.FILE_SIZE: self._format_size(info.get("size", self.selected_file.size)),
+            keys.FILE_LAYERS: self._model_preview_layer_values(state)[keys.FILE_LAYERS],
         }
 
     def _update_print_model_preview(self, eventtime):
@@ -280,9 +281,25 @@ class ModelPreviewPagesMixin:
             return
         self._paint_model_preview(state, self._print_model_preview_values(eventtime))
 
+    def _model_preview_layer_values(self, state):
+        keys = common_ui.PreviewState
+        total = state["layers"]
+        selected = state["selected_layer"]
+        displayed = state["printed"]
+        if not total and state["mode"] == "file":
+            total = (state["file_info"] or {}).get("layers") or 0
+            displayed = total
+        layer = displayed if selected is None else selected
+        fraction = (min(1.0, max(0.0, (layer - 1) / (total - 1))) if total > 1
+                    else 1.0 if total or state["mode"] == "file" else 0.0)
+        return {keys.LAYER_FRACTION: fraction,
+                keys.FILE_LAYERS: "%d/%d" % (displayed, total) if total else "--"}
+
     def _model_preview_camera_values(self, state):
         keys = common_ui.PreviewState
-        return {keys.YAW: state["yaw"], keys.PITCH: state["pitch"]}
+        values = {keys.YAW: state["yaw"], keys.PITCH: state["pitch"]}
+        values[keys.LAYER_FRACTION] = self._model_preview_layer_values(state)[keys.LAYER_FRACTION]
+        return values
 
     def _model_preview_cursor_commands(self, state):
         # Keep one delta in flight: it restores the last submitted knob, so
@@ -310,7 +327,7 @@ class ModelPreviewPagesMixin:
             action = None
             if (isinstance(event, TouchEvent) and event.phase == "move"
                     and getattr(self, "page", None) == ScreenPage.PRINT_PREVIEW
-                    and event.action in ("model.yaw_joystick", "model.pitch_joystick")):
+                    and event.action in SLIDER_REFS):
                 action = event.wire
             if pending is not None and action != pending_action:
                 yield pending
@@ -323,7 +340,7 @@ class ModelPreviewPagesMixin:
             yield pending
 
     def _handle_model_preview_touch(self, action, phase, x, y, now):
-        if action not in ("model.yaw_joystick", "model.pitch_joystick"):
+        if action not in SLIDER_REFS:
             return False
         state = getattr(self, "model_preview", None)
         if state is None or state["mode"] == "lab" or self.page != ScreenPage.PRINT_PREVIEW:
@@ -335,9 +352,14 @@ class ModelPreviewPagesMixin:
             return True
         if phase != "begin" and state["touch_action"] != action:
             return True
-        yaw = action == "model.yaw_joystick"
-        slider, bounds = state["places"][common_ui.PreviewRef.YAW_PAD if yaw else common_ui.PreviewRef.TILT_PAD]
-        state["yaw" if yaw else "pitch"] = slider.value_at(x, y, bounds, state["page_tree"].state)
+        slider, bounds = state["places"][getattr(common_ui.PreviewRef, SLIDER_REFS[action])]
+        value = slider.value_at(x, y, bounds, state["page_tree"].state)
+        if action == "model.layer_joystick":
+            if not state["layers"]:
+                return True
+            state["selected_layer"] = 1 + round(value * (state["layers"] - 1))
+        else:
+            state["yaw" if action == "model.yaw_joystick" else "pitch"] = value
         state["touch_action"] = None if phase == "end" else action
         state["touch_at"] = now
         self._model_preview_cursor_commands(state)
@@ -354,6 +376,7 @@ class ModelPreviewPagesMixin:
         values = {keys.BANDS: state["blob"] or (), keys.PLACEHOLDER: placeholder}
         if state["mode"] != "lab":
             values[keys.ERROR] = state["error"] or ""
+            values.update(self._model_preview_layer_values(state))
         if state["mode"] == "file":
             values.update(self._selected_model_preview_values(state))
         if state["mode"] == "lab" and self.reactor.monotonic() >= state["status_at"]:
@@ -491,6 +514,7 @@ class ModelPreviewPagesMixin:
         elif action == "model.reset":
             state["yaw"], state["pitch"], state["printed"] = state["settings"][2], state["settings"][3], 0
             state["scale"] = state["settings"][7]
+            state["selected_layer"] = None
             state["build_direction"], state["build_tick"] = 1, 0
             state["error"], state["render_key"] = None, None
             if not state["use_cache"]:
@@ -507,6 +531,7 @@ class ModelPreviewPagesMixin:
         restart = (settings[:2] != state["settings"][:2] or settings[8:] != state["settings"][8:]
                    or key == "feather_preview_cache" or state["error"])
         state["settings"] = settings
+        state["hide_pending"] = self._setting("feather_preview_pending", "HIDE") != "FADED"
         state["use_cache"] = bool(self._setting("feather_preview_cache", True))
         for name, index in (("yaw", 2), ("pitch", 3), ("scale", 7)):
             if key == "feather_preview_" + name:
@@ -551,7 +576,10 @@ class ModelPreviewPagesMixin:
             session = model_runtime.ModelPreview(state["path"], settings, width, height, threading.Event(),
                                    use_cache=state["use_cache"])
             state["session"] = session
-        if state["mode"] == "print":
+        layer_fraction = None
+        if state["mode"] != "lab" and state["selected_layer"] is not None:
+            printed = min(session.layers or state["layers"], state["selected_layer"])
+        elif state["mode"] == "print":
             layer_state = self._gcode_preview_render_spec(self.print_stats.get_status(now))[1]
             # Capture progress before dispatch; the worker learns physical layers.
             layer_fraction = layer_state[2] if layer_state else 0.0
@@ -561,7 +589,7 @@ class ModelPreviewPagesMixin:
             printed = session.layers
         elif state["rotation"]:
             state["yaw"] = (state["yaw"] + elapsed * settings[5] + 180) % 360 - 180
-        if state["build"] and session.layers:
+        if state["build"] and session.layers and state["layers"]:
             # Advance every second animation tick, including skipped cached frames.
             state["build_tick"] = 1 - state["build_tick"]
             if state["build_tick"] == 0:
@@ -574,8 +602,13 @@ class ModelPreviewPagesMixin:
         colors = tuple(self.renderer.color(color) for color in
                        (ThemeColor.PRIMARY, ThemeColor.SECONDARY, ThemeColor.PANEL))
         if state["mode"] == "lab":
-            printed = state["printed"]
-        key = (state["yaw"], state["pitch"], printed, colors, state["scale"], settings[4])
+            if not state["layers"]:
+                # The first frame resolves the physical count in the worker.
+                layer_fraction = 1.0
+                printed = session.layers
+            else:
+                printed = state["printed"]
+        key = (state["yaw"], state["pitch"], printed, colors, state["scale"], settings[4], state["hide_pending"])
         if key == state["render_key"] and (state["use_cache"] or not state["build"]):
             return state["frame_at"]
         state["pending"] = True
@@ -598,10 +631,14 @@ class ModelPreviewPagesMixin:
                 if state["blob"] is None:
                     # Static previews have no later frame to publish loaded layers.
                     state["status_at"] = 0
-                if state["mode"] != "lab":
+                state["layers"] = session.layers
+                if state["mode"] != "lab" or layer_fraction is not None:
                     # Publish the actual first-frame count after the handshake.
-                    state["printed"] = round(session.layers * layer_fraction)
+                    state["printed"] = (round(session.layers * layer_fraction) if layer_fraction is not None
+                                        else min(session.layers, max(0, key[2])))
                     state["render_key"] = (key[0], key[1], state["printed"]) + key[3:]
+                    if state["mode"] == "lab":
+                        state["build_direction"] = -1
                 else:
                     state["render_key"] = key
                 state["blob"] = blob
@@ -617,7 +654,8 @@ class ModelPreviewPagesMixin:
 
         if self.file_worker is None or not self.file_worker.submit(
                 lambda: model_runtime.model_frame_bands(session.render(
-                    key[0], key[2], *colors, scale=key[4], layer_fraction=layer_fraction if state["mode"] != "lab" else None)), ready):
+                    key[0], key[2], *colors, scale=key[4], layer_fraction=layer_fraction,
+                    hide_pending=key[6])), ready):
             ready(None, RuntimeError("File worker unavailable"))
         return state["frame_at"]
 

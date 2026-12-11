@@ -16,15 +16,16 @@ class ModelFrameBandsTest(unittest.TestCase):
     def test_bands_preserve_pixels_palette_and_fit_the_atomic_transport(self):
         renderer = FeatherRenderer()
         RenderCapture(renderer)
-        for width, height in ((16, 16), (189, 188), (257, 255), (511, 511), (512, 512)):
-            with self.subTest(width=width, height=height):
+        for width, height, palette_size in ((16, 16, 8), (189, 188, 16), (257, 255, 16),
+                                            (511, 511, 8), (512, 512, 16)):
+            with self.subTest(width=width, height=height, palette_size=palette_size):
                 count = width * height
-                packed = bytes((index % 8 << 4) | ((index + 1) % 8)
+                packed = bytes((index % palette_size << 4) | ((index + 1) % palette_size)
                                for index in range(0, count, 2))
-                palette = tuple(0xff000000 | index for index in range(8))
-                blob = (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4,
+                palette = tuple(0xff000000 | index for index in range(palette_size))
+                blob = (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, palette_size, 4,
                                     width, height, len(packed), len(packed))
-                        + struct.pack("<8I", *palette) + packed)
+                        + struct.pack("<%dI" % palette_size, *palette) + packed)
                 bands = PREVIEW.model_frame_bands(blob)
                 output, rows = bytearray(), 0
                 commands = []

@@ -45,18 +45,19 @@ def model_frame_bands(blob):
     """Keep each image command below Typer's 8 KiB atomic transport limit."""
     image = decode_fxi1(blob)
     width, height = image["width"], image["height"]
-    if image["bpp"] != 4 or len(image["palette"]) != 8:
+    palette_size = len(image["palette"])
+    if image["bpp"] != 4 or palette_size not in (8, 16):
         raise RuntimeError("Model preview returned an invalid palette")
     # Even row counts keep nibble alignment for odd viewport widths.
     rows = max(2, (7168 * 2 // width) // 2 * 2)
-    palette = struct.pack("<8I", *image["palette"])
+    palette = struct.pack("<%dI" % palette_size, *image["palette"])
     bands = []
     for y in range(0, height, rows):
         count = min(rows, height - y)
         start = y * width // 2
         size = (count * width + 1) // 2
         payload = image["packed"][start:start + size]
-        header = struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4, width, count, size, size)
+        header = struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, palette_size, 4, width, count, size, size)
         bands.append((0, y, header + palette + payload))
     return tuple(bands)
 
@@ -136,7 +137,7 @@ class ModelPreview:
             result.extend(chunk)
         return bytes(result)
 
-    def render(self, yaw, printed_layers, primary, pending, panel, scale=1.0, layer_fraction=None):
+    def render(self, yaw, printed_layers, primary, pending, panel, scale=1.0, layer_fraction=None, hide_pending=None):
         try:
             if self.cancelled.is_set():
                 raise PreviewCancelled()
@@ -145,7 +146,9 @@ class ModelPreview:
                 style, grid = self.settings[:2]
                 density = self.settings[8] if len(self.settings) > 8 else 0
                 if self.use_cache:
-                    identity = "%s\0%d\0%d\0rev2" % (self.path, style, grid)
+                    # The surface modes share the native shell geometry.
+                    cache_style = 3 if style in (0, 3, 4) else style
+                    identity = "%s\0%d\0%d\0rev2" % (self.path, cache_style, grid)
                     if density:
                         identity += "\0density4:%d" % density
                     name = hashlib.sha256(identity.encode("utf-8")).hexdigest() + ".gcp"
@@ -172,17 +175,24 @@ class ModelPreview:
             if layer_fraction is not None:
                 # The first request needs the physical count from the handshake.
                 printed_layers = round(self.layers * layer_fraction)
-            request = "%g %g %d %d %x %x %x %g\n" % (
+            request = "%g %g %d %d %x %x %x %g" % (
                 yaw, self.settings[3], min(self.layers, max(0, printed_layers)),
                 int(self.settings[4]), _parse_argb(primary), _parse_argb(pending), _parse_argb(panel), scale)
-            self.process.stdin.write(request.encode("ascii"))
+            if hide_pending is not None:
+                request += " %d" % int(hide_pending)
+            self.process.stdin.write((request + "\n").encode("ascii"))
             deadline = time.monotonic() + 5
             render_us, size = struct.unpack("<II", self._read(8, deadline))
             self.last_render_ms = render_us / 1000.0
-            if size != 52 + (self.width * self.height + 1) // 2:
-                raise RuntimeError("Model preview returned an invalid frame size")
+            packed_size = (self.width * self.height + 1) // 2
+            if size not in (52 + packed_size, 84 + packed_size):
+                raise RuntimeError(
+                    "Model preview returned an invalid frame size: %d B, expected %d or %d B (%dx%d)" %
+                    (size, 52 + packed_size, 84 + packed_size, self.width, self.height))
             blob = self._read(size, deadline)
             image = decode_fxi1(blob)
+            if image["bpp"] != 4 or len(image["palette"]) not in (8, 16):
+                raise RuntimeError("Model preview returned an invalid palette")
             if (image["width"], image["height"]) != (self.width, self.height):
                 raise RuntimeError("Model preview returned an invalid viewport")
             if not self.use_cache:

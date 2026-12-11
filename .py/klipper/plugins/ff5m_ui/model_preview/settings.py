@@ -18,10 +18,7 @@ def current_view_pitch(state, row_width):
 
 
 def parameter_keys(style, mode):
-    keys = ["type", "cache"]
-    # SOLID chooses its grid from physical model dimensions in the renderer.
-    if style != "SOLID":
-        keys.append("grid")
+    keys = ["type", "pending", "cache", "grid"]
     if style == "STACKED":
         keys.append("stacked_density")
     elif style == "POINTS":

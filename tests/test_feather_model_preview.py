@@ -55,13 +55,15 @@ class Session:
         self.frames = []
         self.scales = []
         self.pitches = []
+        self.hide_pending = []
         self.cancelled = False
 
-    def render(self, yaw, printed, *_colors, scale=1.0, layer_fraction=None):
+    def render(self, yaw, printed, *_colors, scale=1.0, layer_fraction=None, hide_pending=None):
         if self.cancelled:
             raise PreviewCancelled()
         self.frames.append((yaw, round(self.layers * layer_fraction) if layer_fraction is not None else printed))
         self.scales.append(scale)
+        self.hide_pending.append(hide_pending)
         self.pitches.append(self.settings[3])
         return (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4, 16, 16, 128, 128)
                 + struct.pack("<8I", *range(8)) + bytes(128))
@@ -269,8 +271,8 @@ class ModelPreviewPacingTest(unittest.TestCase):
         for _ in range(116):
             next_tick = self.tick(next_tick)
             progress.append(self.state["printed"])
-        self.assertEqual(progress[:4], [0, 1, 1, 2])
-        self.assertEqual(progress[-4:], [56, 57, 57, 56])
+        self.assertEqual(progress[:4], [57, 56, 56, 55])
+        self.assertEqual(progress[-4:], [1, 0, 0, 1])
         self.assertEqual(len(self.state["session"].frames), 59)
         self.assertEqual(len(self.controller.renderer.batches) - batches, 58)
         self.assertTrue(self.state["build"])
@@ -282,7 +284,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
         next_tick = self.initial_tick + 1 / 30
         for _ in range(4):
             next_tick = self.tick(next_tick)
-        self.assertEqual([printed for _yaw, printed in self.state["session"].frames], [0, 0, 1, 1, 2])
+        self.assertEqual([printed for _yaw, printed in self.state["session"].frames], [57, 57, 56, 56, 55])
 
     def test_rotation_and_build_generate_each_frame_with_cache(self):
         self.state["rotation"] = self.state["build"] = True
@@ -290,7 +292,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
         for _ in range(4):
             next_tick = self.tick(next_tick)
         frames = self.state["session"].frames
-        self.assertEqual([printed for _yaw, printed in frames], [0, 1, 1, 2])
+        self.assertEqual([printed for _yaw, printed in frames], [57, 57, 56, 56])
         self.assertEqual(len({yaw for yaw, _printed in frames}), 4)
 
     def test_cached_build_regenerates_when_theme_changes_on_a_duplicate_tick(self):
@@ -299,7 +301,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.controller.renderer.color = lambda _color: "123456"
         self.tick(next_tick)
         self.assertEqual(len(self.state["session"].frames), 2)
-        self.assertEqual(self.state["printed"], 0)
+        self.assertEqual(self.state["printed"], 57)
 
     def test_cached_build_from_full_reverses_at_zero_and_stop_resume_preserves_progress(self):
         next_tick = self.tick(self.initial_tick)
@@ -396,15 +398,26 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.assertTrue(self.state["accepted"])
         self.assertEqual(len(self.state["session"].frames), 2)
         self.assertTrue(self.controller.renderer.capture.submitted[-1].receipt.startswith("mpl:"))
-        self.assertTrue(any("LAYERS 0/57" in text.value
+        self.assertTrue(any("LAYERS 57/57" in text.value
                             for text in self.controller.renderer.capture.latest.texts))
 
-    def test_static_preview_publishes_loaded_layer_count_on_its_first_frame(self):
+    def test_static_preview_publishes_full_model_on_its_first_frame(self):
         next_tick = self.tick(self.initial_tick)
-        self.assertTrue(any("LAYERS 0/57" in text.value
+        session = self.state["session"]
+        self.assertEqual(session.frames[0][1], session.layers)
+        self.assertEqual(self.state["printed"], session.layers)
+        self.assertTrue(any("LAYERS 57/57" in text.value
                             for text in self.controller.renderer.capture.latest.texts))
+        next_tick = self.tick(next_tick)
+        self.assertEqual(len(session.frames), 1)
+        self.controller._handle_model_preview_action("model.layer_down")
+        self.assertEqual(self.state["printed"], 55)
+        next_tick = self.tick(next_tick)
+        self.assertEqual([printed for _, printed in session.frames], [57, 55])
+        self.controller._handle_model_preview_action("model.layer_up")
         self.tick(next_tick)
-        self.assertEqual(len(self.state["session"].frames), 1)
+        self.assertEqual([printed for _, printed in session.frames], [57, 55, 57])
+        self.assertIs(self.state["session"], session)
 
     def test_failed_receipt_retries_static_frame_and_old_session_receipts_are_ignored(self):
         next_tick = self.tick(self.initial_tick)

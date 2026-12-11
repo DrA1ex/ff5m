@@ -175,7 +175,7 @@ class PreviewSettingsTest(unittest.TestCase):
                 break
             self.tap("mod.next")
         self.assertEqual(seen, {"feather_preview_" + key for key in
-                               ("type", "cache", "grid", "yaw", "pitch", "scale", "fit", "fps")})
+                               ("type", "pending", "cache", "grid", "yaw", "pitch", "scale", "fit", "fps")})
 
     def test_option_explanations_fit_beside_the_selected_icon(self):
         self.open_settings()
@@ -236,10 +236,26 @@ class PreviewSettingsTest(unittest.TestCase):
         self.assertEqual(self.state["settings"][0], 0)
         self.assertTrue(session.cancelled)
         keys = {param.key for param in feature._mod_parameters()}
-        self.assertNotIn("feather_preview_grid", keys)
+        self.assertIn("feather_preview_grid", keys)
         self.assertNotIn("feather_preview_rotation_speed", keys)
         self.style("POINTS")
         self.assertIn("feather_preview_grid", {param.key for param in feature._mod_parameters()})
+
+    def test_unprinted_layers_setting_is_persisted_without_reopening_geometry(self):
+        self.load_frame()
+        session = self.state["session"]
+        self.assertTrue(session.hide_pending[-1])
+        self.open_settings()
+        self.edit("pending")
+        self.option("FADED")
+        self.assertFalse(self.state["hide_pending"])
+        self.assertIs(self.state["session"], session)
+        self.tap("nav.back")
+        self.feature._model_preview_frame_tick(self.controller.reactor.now)
+        self.controller.file_worker.finish(len(self.controller.file_worker.submitted) - 1)
+        self.assertFalse(session.hide_pending[-1])
+        self.manager._reload()
+        self.assertEqual(self.manager.variables["feather_preview_pending"], "FADED")
 
     def test_numeric_cancel_and_save_use_the_mod_numeric_editor(self):
         self.open_settings()

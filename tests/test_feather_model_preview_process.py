@@ -50,11 +50,12 @@ for request in sys.stdin:
     if mode == "stop":
         sys.stderr.write("fixture process stopped\\n")
         break
-    size = 0 if mode == "invalid" else 180
+    palette_size = 16 if mode == "shaded" and request.split()[-1] == "0" else 8
+    size = 0 if mode == "invalid" else 20 + 4 * palette_size + 128
     sys.stdout.buffer.write(struct.pack("<II", 1234, size))
     if size:
-        sys.stdout.buffer.write(struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4, 16, 16, 128, 128))
-        sys.stdout.buffer.write(struct.pack("<8I", *([0xff123456] * 8)) + bytes(128))
+        sys.stdout.buffer.write(struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, palette_size, 4, 16, 16, 128, 128))
+        sys.stdout.buffer.write(struct.pack("<%dI" % palette_size, *([0xff123456] * palette_size)) + bytes(128))
     sys.stdout.buffer.flush()
 ''')
         self.executable.chmod(0o755)
@@ -104,6 +105,29 @@ for request in sys.stdin:
         self.assertEqual([float(request[-1]) for request in requests], [1.0, 1.75])
         self.assertIs(session.process, process)
 
+    def test_layer_clipping_is_per_frame_and_surface_modes_share_cache(self):
+        for style in (0, 3, 4, 1, 2):
+            session = self.session()
+            session.settings = (style,) + session.settings[1:]
+            session.render(45, 1, "123456", "654321", "111111", hide_pending=True)
+            process = session.process
+            session.render(45, 3, "123456", "654321", "111111", hide_pending=False)
+            self.assertIs(session.process, process)
+            session.close()
+        requests = [line.split() for line in self.source.with_suffix(".requests").read_text().splitlines()]
+        self.assertEqual([(int(r[2]), int(r[8])) for r in requests], [(1, 1), (3, 0)] * 5)
+        caches = self.source.with_suffix(".starts").read_text().splitlines()
+        self.assertEqual(len(set(caches[:3])), 1)
+        self.assertEqual(len(set(caches)), 3)
+
+    def test_shaded_pending_frames_can_change_palette_without_restarting(self):
+        self.source.write_text("shaded")
+        session = self.session()
+        for hide, expected in ((True, 8), (False, 16), (True, 8)):
+            blob = session.render(45, 1, "123456", "654321", "111111", hide_pending=hide)
+            self.assertEqual(len(decode_fxi1(blob)["palette"]), expected)
+            self.assertEqual(len(self.source.with_suffix(".starts").read_text().splitlines()), 1)
+
     def test_density_is_forwarded_to_native_preparation_and_separates_caches(self):
         for density in (5, 100):
             session = self.session()
@@ -137,7 +161,8 @@ for request in sys.stdin:
         self.assertNotEqual(starts[-1], starts[-2])
 
     def test_invalid_frame_and_process_exit_reap_helper_and_clean_scratch(self):
-        for mode, diagnostic in (("invalid", "invalid frame size"), ("stop", "fixture process stopped")):
+        for mode, diagnostic in (("invalid", "invalid frame size: 0 B, expected 180 or 212 B"),
+                                 ("stop", "fixture process stopped")):
             with self.subTest(mode=mode):
                 self.source.write_text(mode)
                 session = self.session(use_cache=False)

@@ -29,6 +29,7 @@ class PreviewState(StateKey):
     SCALE = state(float, default=1.0, minimum=0.25, maximum=3.0, simulation_role="preview.scale")
     YAW = state(float, default=0.0, minimum=-150.0, maximum=150.0, simulation_role="preview.yaw")
     PITCH = state(float, default=30.0, minimum=-70.0, maximum=70.0, simulation_role="preview.pitch")
+    LAYER_FRACTION = state(float, default=1.0, minimum=0.0, maximum=1.0)
     STATUS = state(str, default="")
     METRICS = state(str, default="")
     DETAIL = state(str, default="")
@@ -48,6 +49,7 @@ class PreviewRef(Enum):
     INFO = "model_preview.info"
     YAW_PAD = "model_preview.yaw_pad"
     TILT_PAD = "model_preview.tilt_pad"
+    LAYER_PAD = "model_preview.layer_pad"
     ERROR = "model_preview.error"
 
 

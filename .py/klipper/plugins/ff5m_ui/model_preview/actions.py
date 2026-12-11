@@ -27,6 +27,7 @@ class PreviewRoute(Enum):
     SCALE_UP = "scale_up"
     YAW_JOYSTICK = "yaw_joystick"
     PITCH_JOYSTICK = "pitch_joystick"
+    LAYER_JOYSTICK = "layer_joystick"
     RESET = "reset"
     FULL = "full"
     ROTATION = "rotation"

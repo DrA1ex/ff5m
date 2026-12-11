@@ -142,7 +142,7 @@ def decode_fxi1(blob):
     if version != 1:
         raise RuntimeError("preview helper returned unsupported FXI1 version")
 
-    if palette_size < 1 or palette_size > 8:
+    if palette_size < 1 or palette_size > 16:
         raise RuntimeError("preview helper returned invalid FXI1 palette size")
 
     expected_bpp = 1 if palette_size <= 2 else 2 if palette_size <= 4 else 4

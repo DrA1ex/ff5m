@@ -26,14 +26,14 @@ CONTENT = Grid(
     cells=(
         Cell(Text(bind(PreviewState.FILENAME), color=ThemeColor.BRIGHT, font=FONT,
                   horizontal="left", truncate=True).ref(PreviewRef.FILENAME),
-             0, 0, column_span=2),
+             0, 0, column_span=4),
         Cell(Column(
             Column(
                 Metric("PRINT TIME", bind(PreviewState.FILE_TIME), orientation="vertical",
                        label_font=FONT, value_font="JetBrainsMono 12pt")
                 .padding(left=4, right=4).height("content"),
                 Fill(ThemeColor.BORDER).height(1),
-                Metric("LAYERS", bind(PreviewState.FILE_LAYERS), orientation="vertical",
+                Metric("Z", bind(PreviewState.FILE_LAYERS), orientation="vertical",
                        label_font=FONT, value_font="JetBrainsMono 12pt")
                 .padding(left=4, right=4).height("content"),
                 Fill(ThemeColor.BORDER).height(1),
@@ -51,6 +51,12 @@ CONTENT = Grid(
             ),), columns=Equal(2), rows=(FLEX,), gap=12).height(46),
             gap=10,
         ).ref(PreviewRef.INFO), 0, 1),
+        Cell(Slider(PreviewAction(PreviewRoute.LAYER_JOYSTICK), "Z", "z",
+                    value=bind(PreviewState.LAYER_FRACTION), minimum=0.0, maximum=1.0,
+                    glyph="bars", background=ThemeColor.BACKGROUND,
+                    track_color=ThemeColor.BORDER, label_color=ThemeColor.DIM,
+                    label_font=FONT, label_top=4)
+             .ref(PreviewRef.LAYER_PAD).repaint_boundary(), 1, 1),
         Cell(Column(
             Overlay(
                 Panel(border=ThemeColor.PRIMARY, background=ThemeColor.PANEL),
@@ -68,15 +74,15 @@ CONTENT = Grid(
                    label_font=FONT, label_height=18, track_insets=(0, 20, 0, 6))
             .height(56).ref(PreviewRef.YAW_PAD).repaint_boundary(),
             gap=10,
-        ).width(384).align(horizontal="center").ref(PreviewRef.CAMERA), 1, 1),
+        ).width(384).align(horizontal="center").ref(PreviewRef.CAMERA), 2, 1),
         Cell(Slider(PreviewAction(PreviewRoute.PITCH_JOYSTICK), "TILT", "z",
                     value=bind(PreviewState.PITCH), minimum=-70.0, maximum=70.0,
                     glyph="bars", background=ThemeColor.BACKGROUND,
                     track_color=ThemeColor.BORDER, label_color=ThemeColor.DIM,
                     label_font=FONT, label_top=4)
-             .ref(PreviewRef.TILT_PAD).repaint_boundary(), 2, 0, row_span=2),
+             .ref(PreviewRef.TILT_PAD).repaint_boundary(), 3, 1),
     ),
-    columns=(220, FLEX, 56), rows=(26, FLEX), gap=(20, 8),
+    columns=(220, 56, FLEX, 56), rows=(26, FLEX), gap=(8, 8),
 ).padding(bottom=12).ref(PreviewRef.ROOT)
 
 
@@ -104,12 +110,12 @@ def create_page(before_print=False):
         metrics = Column(
             PathText(bind(PrintingState.STATUS), separator=" -> ", trim="", color=ThemeColor.PRIMARY,
                      font=FONT, horizontal="left").height(22),
-            Metric("PROGRESS", derived(lambda value: "%d%%" % value, bind(PrintingState.PROGRESS)),
-                   orientation="vertical").height("content"),
-            Metric("ELAPSED", bind(PrintingState.ELAPSED), orientation="vertical").height("content"),
-            Metric("REMAINING", bind(PrintingState.REMAINING), orientation="vertical").height("content"),
-            Metric("LAYER", bind(PrintingState.LAYER), orientation="vertical").height("content"),
-            Metric("HEIGHT", bind(PrintingState.HEIGHT), orientation="vertical").height("content"),
+            Metric("PROGRESS", derived(lambda value: "%d%%" % value, bind(PrintingState.PROGRESS))).height(28),
+            Metric("ELAPSED", bind(PrintingState.ELAPSED)).height(28),
+            Metric("REMAINING", bind(PrintingState.REMAINING)).height(28),
+            Metric("LAYER", bind(PrintingState.LAYER)).height(28),
+            Metric("HEIGHT", bind(PrintingState.HEIGHT)).height(28),
+            Metric("Z", bind(PreviewState.FILE_LAYERS)).height(28),
             gap=2,
         ).height("content").ref(PreviewRef.METRICS)
         information.replace_preview_children(tuple(
