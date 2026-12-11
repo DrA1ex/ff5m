@@ -178,9 +178,10 @@ class ParameterControlsTest(unittest.TestCase):
     def test_enum_and_theme_choices_fit_different_viewports(self):
         for size in self.SIZES:
             bounds = self.bounds(size)
-            for suffix in ("grid", "fit", "type"):
-                with self.subTest(size=size, parameter=suffix):
-                    param = self.manager.params_map["feather_preview_" + suffix]
+            for key in ("feather_preview_grid", "feather_preview_fit", "feather_preview_type",
+                        "feather_print_model_preview_animation"):
+                with self.subTest(size=size, parameter=key):
+                    param = self.manager.params_map[key]
                     entries = [SimpleNamespace(value=name, label=name, description=mod.option_description(param, name), enabled=True)
                                for name in mod.enum_names(param)]
                     capacity = controls.options_capacity(param, bounds)
@@ -213,6 +214,32 @@ class ParameterControlsTest(unittest.TestCase):
                 root.paint()
                 self.assertTrue({"keyboard.key.q", "keyboard.key.z", "keyboard.space", "keyboard.backspace",
                                  "mod.save", "mod.cancel"} <= shown_actions(root))
+
+    def test_print_preview_interval_visibility_and_validation(self):
+        prefix = "feather_print_model_preview"
+        for enabled in (False, True):
+            for mode in ("OFF", "PAUSE", "LAYER", "ALWAYS"):
+                with self.subTest(enabled=enabled, mode=mode):
+                    self.manager.variables.update(display=self.manager.params_map["display"].type["FEATHER"].value, **{
+                        prefix: enabled, prefix + "_animation": mode})
+                    visible = {param.key for param in mod.visible_parameters(self.manager)}
+                    for suffix in ("_pending", "_animation", "_layer_interval"):
+                        self.assertEqual(prefix + suffix in visible, enabled, suffix)
+                    self.assertEqual(prefix + "_interval" in visible, enabled and mode in ("PAUSE", "LAYER", "ALWAYS"))
+                    self.assertEqual(prefix + "_step" in visible, enabled and mode != "OFF")
+        self.manager.variables["display"] = self.manager.params_map["display"].type["HEADLESS"].value
+        self.assertFalse(any(param.key.startswith(prefix) for param in mod.visible_parameters(self.manager)))
+        self.assertEqual(self.manager.params_map[prefix + "_step"].default, 10.0)
+        for suffix, default in (("_interval", .2), ("_layer_interval", 5.0)):
+            param = self.manager.params_map[prefix + suffix]
+            spec = mod.numeric_input_spec(param)
+            self.assertTrue(spec.is_valid("0.05"))
+            self.assertFalse(spec.is_valid("0.04"))
+            self.assertEqual(param.default, default)
+            for size in self.SIZES:
+                page = controls.create_numeric_page(param, bounds=self.bounds(size, "numeric"))
+                page.state.update(controls.numeric_values("0.05"))
+                self.assert_page_fits(page)
 
     def test_numeric_editor_only_offers_optional_keys_allowed_by_the_parameter(self):
         for name, auxiliary in (

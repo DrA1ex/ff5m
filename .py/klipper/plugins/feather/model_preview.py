@@ -66,13 +66,15 @@ class ModelPreview:
     """One worker-owned process and model; cancellation may kill it from the reactor."""
 
     def __init__(self, path, settings, width, height, cancel,
-                 executable=MODEL_EXECUTABLE, cache_dir=MODEL_CACHE_DIR, use_cache=True):
+                 executable=MODEL_EXECUTABLE, cache_dir=MODEL_CACHE_DIR, use_cache=True,
+                 keep_resident=False):
         self.path = path
         self.settings = settings
         self.width, self.height = width, height
         self.cancelled = cancel
         self.executable, self.cache_dir = executable, cache_dir
         self.use_cache = use_cache
+        self.keep_resident = keep_resident
         self.scratch = None
         self.retired_cpu = 0.0
         self.process = None
@@ -165,6 +167,10 @@ class ModelPreview:
                 ]
                 if density:
                     command.append(str(density))
+                # A child of real-time Klipper must not inherit SCHED_RR/FIFO.
+                if (hasattr(os, "sched_getscheduler") and
+                        os.sched_getscheduler(0) in (os.SCHED_RR, os.SCHED_FIFO)):
+                    command = ["chrt", "-o", "0"] + command
                 self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                 stderr=subprocess.PIPE, bufsize=0)
                 self.layers = struct.unpack("<I", self._read(4, time.monotonic() + 120))[0]
@@ -195,7 +201,7 @@ class ModelPreview:
                 raise RuntimeError("Model preview returned an invalid palette")
             if (image["width"], image["height"]) != (self.width, self.height):
                 raise RuntimeError("Model preview returned an invalid viewport")
-            if not self.use_cache:
+            if not self.use_cache and not self.keep_resident:
                 self._close_process()
             return blob
         except BaseException:

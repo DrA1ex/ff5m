@@ -60,11 +60,11 @@ for request in sys.stdin:
 ''')
         self.executable.chmod(0o755)
 
-    def session(self, use_cache=True):
+    def session(self, use_cache=True, keep_resident=False):
         session = PREVIEW.ModelPreview(
             str(self.source), (4, 192, 45.0, 45.0, False, 24.0, 30), 16, 16,
             threading.Event(), executable=str(self.executable),
-            cache_dir=str(self.cache), use_cache=use_cache)
+            cache_dir=str(self.cache), use_cache=use_cache, keep_resident=keep_resident)
         self.addCleanup(session.close)
         return session
 
@@ -159,6 +159,18 @@ for request in sys.stdin:
             self.assertEqual({path.name: path.read_bytes() for path in self.cache.iterdir()}, existing)
         starts = self.source.with_suffix(".starts").read_text().splitlines()
         self.assertNotEqual(starts[-1], starts[-2])
+
+    def test_uncached_print_keeps_geometry_resident_without_disk_cache(self):
+        session = self.session(use_cache=False, keep_resident=True)
+        self.render(session)
+        process = session.process
+        self.assertIsNotNone(process)
+        self.render(session)
+        self.assertIs(session.process, process)
+        self.assertEqual(list(self.cache.iterdir()), [])
+        self.assertEqual(len(self.source.with_suffix(".starts").read_text().splitlines()), 1)
+        session.close()
+        self.assertIsNone(session.process)
 
     def test_invalid_frame_and_process_exit_reap_helper_and_clean_scratch(self):
         for mode, diagnostic in (("invalid", "invalid frame size: 0 B, expected 180 or 212 B"),

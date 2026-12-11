@@ -413,6 +413,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         # lazy feature until ACTION=RUN is explicitly requested on a printer.
         self.gcode.register_command("_FEATHER_UI_TEST", self.cmd_FEATHER_UI_TEST)
         self.gcode.register_command("_FEATHER_PREVIEW_LAB", self.cmd_FEATHER_PREVIEW_LAB)
+        self.gcode.register_command("_FEATHER_REACTOR_MONITOR", self.cmd_FEATHER_REACTOR_MONITOR)
         # Start only once the reactor can accept callbacks posted by worker.
         self.reactor.register_callback(self._deferred_start_pre_ready_ui)
 
@@ -714,6 +715,10 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self._stop_startup_animation()
         self._stop_joystick()
         self._stop_gcode_preview_loader()
+        monitor = getattr(self, "_reactor_monitor", None)
+        if monitor is not None:
+            monitor.stop()
+            self._reactor_monitor = None
         self.print_state = PrintState.INACTIVE
         if self.joystick_timer is not None:
             self.reactor.unregister_timer(self.joystick_timer)
@@ -788,6 +793,27 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         if benchmark is not None:
             status["benchmark"] = benchmark.get_status()
         return status
+
+    def cmd_FEATHER_REACTOR_MONITOR(self, gcmd):
+        """Temporary passive diagnostic, independent of the UI test harness."""
+        action = gcmd.get("ACTION", "STATUS").strip().upper()
+        monitor = getattr(self, "_reactor_monitor", None)
+        if action == "START":
+            if monitor is not None:
+                raise gcmd.error("Feather reactor monitor already active")
+            from feather.reactor_monitor import ReactorMonitor
+            self._reactor_monitor = ReactorMonitor(self.reactor)
+            gcmd.respond_info("Feather reactor monitor started (100 ms interval)")
+        elif action in ("STATUS", "STOP"):
+            if monitor is None:
+                gcmd.respond_info("Feather reactor monitor is idle")
+                return
+            if action == "STOP":
+                monitor.stop()
+                self._reactor_monitor = None
+            gcmd.respond_info(monitor.summary())
+        else:
+            raise gcmd.error("Expected ACTION=START, STATUS or STOP")
 
     def cmd_FEATHER_UI_TEST(self, gcmd):
         """Route the hidden on-printer test command without eager imports."""
@@ -1522,6 +1548,9 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 self, "_stop_gcode_preview_loader", None)
             if stop_preview_loader is not None:
                 stop_preview_loader()
+            preview = getattr(self, "_gcode_preview", None)
+            if preview is not None and len(preview["key"]) > 2:
+                self._cancel_gcode_preview()
         self.previous_page = old_page
         self.page = page
         root = getattr(self, "_screen_root", None)

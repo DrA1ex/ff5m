@@ -74,6 +74,9 @@ class PreviewReactor(Reactor):
     def update_timer(self, _timer, _when):
         pass
 
+    def unregister_timer(self, _timer):
+        pass
+
 
 class SynchronousPreviewWorker:
     """Run the off-reactor task inline while preserving its error contract."""
@@ -203,6 +206,8 @@ def _controller(file_path, worker=None):
     controller.file_preview_preload_attempted = set()
     controller.file_preview_visible_attempted = set()
     controller._gcode_preview = None
+    # Legacy preview scenarios explicitly select the old rendering mode.
+    controller._setting = lambda key, default=None: False if key == "feather_print_model_preview" else default
     return controller
 
 
@@ -588,6 +593,218 @@ class PrintPreviewLayoutTest(unittest.TestCase):
 
 
 class PrintPreviewLifecycleTest(unittest.TestCase):
+    def test_model_preview_is_default_and_runs_only_on_worker_at_layer_update_cadence(self):
+        worker = DeferredPreviewWorker()
+        worker.submit_write = mock.Mock(return_value=True)
+        controller = _controller("/data/model.gcode", worker)
+        settings = {"feather_preview_type": "SOLID",
+                    "feather_preview_grid": "256", "feather_preview_yaw": 55,
+                    "feather_preview_pitch": 20, "feather_preview_scale": 1.5,
+                    "feather_preview_fit": "VIEW", "feather_preview_cache": False,
+                    "feather_preview_pending": "HIDE",
+                    "feather_print_model_preview_animation": "OFF"}
+        controller._setting = lambda key, default=None: settings.get(key, default)
+        controller.print_stats.status["info"] = {"current_layer": 1, "total_layer": 2}
+        from feather import model_preview
+        from feather.files import FileTaskSuperseded
+        width, height = PAGES._gcode_preview_image_rect()[2:]
+        packed = bytes((width * height + 1) // 2)
+        blob = (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 16, 4, width, height,
+                            len(packed), len(packed)) + struct.pack("<16I", *range(16)) + packed)
+        session = mock.Mock()
+        session.render.return_value = blob
+
+        with mock.patch.object(model_preview, "ModelPreview", return_value=session) as factory, \
+                mock.patch.object(PAGES, "_render_gcode_preview") as old:
+            controller._render_screen()
+            self.assertEqual(worker.submitted, [])
+            session.render.assert_not_called()
+            controller.reactor.flush_callbacks()
+            self.assertEqual(len(worker.submitted), 1)
+            session.render.assert_not_called()
+            factory.assert_called_once()
+            args, kwargs = factory.call_args
+            self.assertEqual(args[:4], ("/data/model.gcode",
+                model_preview.model_settings(controller._setting), width, height))
+            self.assertFalse(kwargs["use_cache"])
+            self.assertTrue(kwargs["keep_resident"])
+            worker.finish(0)
+            self.assertEqual(session.render.call_args[0][0], 55)
+            self.assertEqual(session.render.call_args[1],
+                             {"scale": 1.5, "layer_fraction": .5, "hide_pending": False})
+            preview = controller._gcode_preview
+            self.assertEqual(preview["status"], "ready")
+            bands = controller._gcode_preview_values(preview)[printing_ui.PrintingState.PREVIEW_BANDS]
+            self.assertTrue(bands)
+            self.assertEqual(sum(decode_fxi1(b[2])["height"] for b in bands), height)
+            old.assert_not_called()
+            controller.print_stats.status["info"]["current_layer"] = 2
+            controller.reactor.now = 104
+            controller._update_print_progress(104)
+            self.assertEqual(len(worker.submitted), 1)
+            controller.reactor.now = 105
+            controller._update_print_progress(105)
+            controller._update_print_progress(106)
+            self.assertEqual(len(worker.submitted), 2)
+            self.assertEqual(session.render.call_count, 1)
+            worker.finish(1)
+            self.assertEqual(session.render.call_args[1]["layer_fraction"], 1.0)
+            factory.assert_called_once()
+            controller.reactor.now = 110
+            controller._update_print_progress(110)
+            self.assertEqual(len(worker.submitted), 2)
+
+            # A disabled toggle retires the native helper and returns to the
+            # legacy path; an old callback cannot paint the new request.
+            controller.print_stats.status["info"]["current_layer"] = 1
+            controller.reactor.now = 115
+            controller._update_print_progress(115)
+            self.assertEqual(len(worker.submitted), 3)
+            settings["feather_print_model_preview"] = False
+            controller._update_print_progress(115)
+            self.assertIsNot(controller._gcode_preview, preview)
+            session.cancel.assert_called_once()
+            worker.submit_write.assert_called_once_with(session.close)
+            session.close.assert_not_called()
+            controller.reactor.flush_callbacks()
+            self.assertEqual(len(worker.submitted), 4)
+            worker.submitted[2][1](None, FileTaskSuperseded("stale"))
+            self.assertEqual(controller._gcode_preview["status"], "loading")
+            old.return_value = decode_fxi1(_preview_fixture_blob())
+            old.return_value["bounds"] = (18, 20)
+            worker.finish(3)
+            old.assert_called_once()
+            self.assertEqual(controller._gcode_preview["status"], "ready")
+
+    def test_print_animation_defaults(self):
+        controller = _controller("/data/model.gcode", DeferredPreviewWorker())
+        controller._setting = lambda key, default=None: default
+        key = controller._gcode_preview_key_for("/data/model.gcode")
+        self.assertEqual(key[-4:], ("PAUSE", .2, 10.0, 5.0))
+
+    def test_fastest_print_animation_still_has_only_one_inflight_frame(self):
+        from feather import model_preview
+        worker = DeferredPreviewWorker()
+        worker.submit_write = mock.Mock(return_value=True)
+        controller = _controller("/data/model.gcode", worker)
+        settings = {"feather_print_model_preview_animation": "ALWAYS",
+                    "feather_print_model_preview_interval": .05}
+        controller._setting = lambda key, default=None: settings.get(key, default)
+        controller._request_print_values = mock.Mock()
+        session = mock.Mock()
+        with mock.patch.object(model_preview, "ModelPreview", return_value=session), \
+                mock.patch.object(model_preview, "model_frame_bands", return_value=()):
+            preview = controller._prepare_gcode_preview()
+            controller.reactor.flush_callbacks()
+            worker.finish(0)
+            timer = preview["animation_timer"][0]
+            controller.reactor.now = 100.049
+            timer(100.049)
+            self.assertEqual(len(worker.submitted), 1)
+            controller.reactor.now = 100.05
+            timer(100.05)
+            self.assertEqual(len(worker.submitted), 2)
+            for now in (100.1, 100.2, 101.0):
+                controller.reactor.now = now
+                timer(now)
+            self.assertEqual(len(worker.submitted), 2)
+            self.assertEqual(session.render.call_count, 1)
+            worker.finish(1)
+            self.assertAlmostEqual(preview["redraw_after"], 101.05)
+            controller.reactor.now = 101.05
+            timer(101.05)
+            self.assertEqual(len(worker.submitted), 3)
+            worker.finish(2)
+            # Even a layer update due between two animation frames must
+            # respect the shared frame-rate limit.
+            preview["layer_after"] = 101.06
+            controller.print_stats.status["info"]["current_layer"] = 6
+            controller.reactor.now = 101.06
+            self.assertAlmostEqual(timer(101.06), 101.10)
+            self.assertEqual(len(worker.submitted), 3)
+            controller.reactor.now = 101.10
+            timer(101.10)
+            self.assertEqual(len(worker.submitted), 4)
+            controller._cancel_gcode_preview()
+
+    def test_print_animation_preparation_pause_layer_and_always(self):
+        from feather import model_preview
+        for mode in ("PAUSE", "LAYER", "ALWAYS"):
+            with self.subTest(mode=mode):
+                worker = DeferredPreviewWorker()
+                worker.submit_write = mock.Mock(return_value=True)
+                controller = _controller("/data/model.gcode", worker)
+                settings = {"feather_print_model_preview_animation": mode,
+                            "feather_print_model_preview_interval": .5,
+                            "feather_print_model_preview_layer_interval": 1.0 if mode == "LAYER" else 5.0,
+                            "feather_print_model_preview_step": -90.0,
+                            "feather_print_model_preview_pending": "HIDE",
+                            "feather_preview_yaw": 55}
+                controller._setting = lambda key, default=None: settings.get(key, default)
+                controller.print_stats.status["info"] = {"current_layer": 1, "total_layer": 4}
+                controller.print_state = PrintState.PREPARING
+                controller._request_print_values = mock.Mock()
+                session = mock.Mock()
+                with mock.patch.object(model_preview, "ModelPreview", return_value=session), \
+                        mock.patch.object(model_preview, "model_frame_bands", return_value=()):
+                    preview = controller._prepare_gcode_preview()
+                    controller.reactor.flush_callbacks()
+                    self.assertEqual(len(worker.submitted), 1)
+                    session.render.assert_not_called()
+                    worker.finish(0)
+                    self.assertEqual(session.render.call_args[0][0], 55)
+                    self.assertEqual(session.render.call_args[1]["layer_fraction"], 1.0)
+                    self.assertTrue(session.render.call_args[1]["hide_pending"])
+                    timer = preview["animation_timer"][0]
+
+                    def tick(now, expected, fraction=None):
+                        controller.reactor.now = now
+                        before = len(worker.submitted)
+                        rendered = session.render.call_count
+                        timer(now)
+                        timer(now)
+                        self.assertEqual(session.render.call_count, rendered)
+                        self.assertEqual(len(worker.submitted), before + (expected is not None))
+                        if expected is not None:
+                            worker.finish(before)
+                            self.assertAlmostEqual(session.render.call_args[0][0], expected)
+                            if fraction is not None:
+                                self.assertEqual(session.render.call_args[1]["layer_fraction"], fraction)
+
+                    tick(100.1, None)
+                    tick(100.5, 145, 1.0)
+                    with mock.patch.object(controller, "_current_dialog", return_value=object()):
+                        controller.reactor.now = 101.0
+                        self.assertEqual(timer(101.0), 102.0)
+                        self.assertEqual(len(worker.submitted), 2)
+                    controller.reactor.now = 100.5
+                    controller.print_state = PrintState.PRINTING
+                    if mode == "ALWAYS":
+                        tick(101, -125, .25)
+                        controller.print_stats.status["info"]["current_layer"] = 2
+                        tick(101.5, -35, .25)
+                        tick(106, 55, .5)
+                        continue
+                    tick(100.6, 55, .25)
+                    tick(101, None)
+                    controller.print_stats.status["info"]["current_layer"] = 2
+                    if mode == "LAYER":
+                        tick(106, 145, .5)
+                        tick(106.5, None)
+                        controller.print_stats.status["info"]["current_layer"] = 3
+                        tick(107, -125, .75)
+                        tick(107.5, None)
+                        tick(108, None)
+                    else:
+                        tick(106, 55, .5)
+                    controller.print_state = PrintState.PAUSED
+                    tick(108.5, -35 if mode == "LAYER" else 145)
+                    controller.print_state = PrintState.PRINTING
+                    tick(108.6, -125 if mode == "LAYER" else 55)
+                    controller._cancel_gcode_preview()
+                    self.assertEqual(timer(109), controller.reactor.NEVER)
+                    session.cancel.assert_called_once()
+
     def test_print_reuses_a_browser_preview_with_current_metadata(self):
         path = _write_gcode()
         try:

@@ -132,6 +132,10 @@
       "type": "str",
       "values": {"AUTO": "AUTO", "ON": "ON", "OFF": "OFF"}
     },
+    "FeatherPrintPreviewAnimationEnum": {
+      "type": "str",
+      "values": {"OFF": "OFF", "PAUSE": "PAUSE", "LAYER": "LAYER", "ALWAYS": "ALWAYS"}
+    },
     "FeatherPreviewPendingEnum": {
       "type": "str",
       "values": {
@@ -268,6 +272,12 @@
           "feather_theme",
           "feather_status_bar",
           "feather_preview_back_to_files",
+          "feather_print_model_preview",
+          "feather_print_model_preview_pending",
+          "feather_print_model_preview_animation",
+          "feather_print_model_preview_layer_interval",
+          "feather_print_model_preview_interval",
+          "feather_print_model_preview_step",
           "close_dialogs",
           "disable_screen_led"
         ]
@@ -384,6 +394,42 @@
         "depends_on": "display",
         "operator": "equals",
         "value": "FEATHER"
+      },
+      {
+        "parameter": "feather_print_model_preview",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": "FEATHER"
+      },
+      {
+        "parameter": "feather_print_model_preview_pending",
+        "depends_on": "feather_print_model_preview",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "feather_print_model_preview_animation",
+        "depends_on": "feather_print_model_preview",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "feather_print_model_preview_layer_interval",
+        "depends_on": "feather_print_model_preview",
+        "operator": "equals",
+        "value": true
+      },
+      {
+        "parameter": "feather_print_model_preview_interval",
+        "depends_on": "feather_print_model_preview_animation",
+        "operator": "equals",
+        "value": ["PAUSE", "LAYER", "ALWAYS"]
+      },
+      {
+        "parameter": "feather_print_model_preview_step",
+        "depends_on": "feather_print_model_preview_animation",
+        "operator": "equals",
+        "value": ["PAUSE", "LAYER", "ALWAYS"]
       },
       {
         "parameter": "backlight",
@@ -762,6 +808,76 @@
       "default": 1,
       "label": "Preview back to files",
       "description": "Back from preview opens file browser.",
+      "order": 50000
+    },
+    {
+      "key": "feather_print_model_preview",
+      "type": "bool",
+      "default": 1,
+      "label": "3D preview while printing",
+      "description": "Render the model during printing.",
+      "order": 50000
+    },
+    {
+      "key": "feather_print_model_preview_pending",
+      "type": "FeatherPreviewPendingEnum",
+      "default": "FADED",
+      "label": "Print unprinted layers",
+      "description": "Hide or fade unprinted geometry.",
+      "options": {
+        "HIDE": "Cut away unprinted layers",
+        "FADED": "Show in secondary color"
+      },
+      "order": 50000
+    },
+    {
+      "key": "feather_print_model_preview_animation",
+      "type": "FeatherPrintPreviewAnimationEnum",
+      "default": "PAUSE",
+      "label": "Print preview animation",
+      "description": "When to rotate the model.",
+      "options": {
+        "OFF": "Static",
+        "PAUSE": "During preparation and pause",
+        "LAYER": "Layer change, preparation and pause",
+        "ALWAYS": "Continuous rotation"
+      },
+      "warning": "ALWAYS mode increases CPU load and may interrupt printing. Use with caution.",
+      "order": 50000
+    },
+    {
+      "key": "feather_print_model_preview_layer_interval",
+      "type": "float",
+      "default": 5.0,
+      "minimum": 0.05,
+      "maximum": 60.0,
+      "fraction_digits": 2,
+      "label": "Layer update interval, seconds",
+      "description": "Time between layer updates.",
+      "warning": "Very short layer update intervals may overload the CPU and interrupt printing.",
+      "order": 50000
+    },
+    {
+      "key": "feather_print_model_preview_interval",
+      "type": "float",
+      "default": 0.2,
+      "minimum": 0.05,
+      "maximum": 10.0,
+      "fraction_digits": 2,
+      "label": "Rotation interval, seconds",
+      "description": "Time between rotation frames.",
+      "warning": "Very short rotation intervals may overload the CPU and interrupt printing.",
+      "order": 50000
+    },
+    {
+      "key": "feather_print_model_preview_step",
+      "type": "float",
+      "default": 10.0,
+      "minimum": -180.0,
+      "maximum": 180.0,
+      "fraction_digits": 2,
+      "label": "Rotation step, degrees",
+      "description": "Degrees per frame; positive clockwise.",
       "order": 50000
     },
     {
