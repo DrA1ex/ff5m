@@ -76,7 +76,7 @@ All consume shared macro behavior. In non-stock modes, [`.shell/boot/boot.sh`](.
 5a. **Nozzle contact is checked right after parking.** `_START_PRINT` waits one second after the park move, then `_CHECK_NOZZLE_CONTACT` reads `weightValue` without taring and cancels the print through `_RAISE_WITH_PRINT_CANCEL` when the load reaches `weight_check_max`. The check is gated by `nozzle_contact_check` (default on) and is independent of `weight_check`. It deliberately does not tare: taring would accept a nozzle already pressing on the bed as zero. This catches a Z reference that is wrong after homing before any heating wait or first layer (see the 2026-09-28 bed-scratch review).
 6. **End-of-print flow stops/repositions and optionally schedules motor stop/reboot.** This behavior relies on mod parameters and delayed macros.
 
-The exact slicer configuration, upload route, and checksum post-processing requirements are maintained in [`docs/SLICING.md`](../../docs/SLICING.md). MD5 checking defaults on in metadata but requires the supplied slicer post-processing script; enabling it without that integration will not validate files as intended.
+The exact slicer configuration, upload route, and checksum post-processing requirements are maintained in [`docs/SLICING.md`](../../docs/SLICING.md). For plain G-code, print-time MD5 checking defaults on in metadata but requires the supplied slicer post-processing script. Supported OrcaSlicer 3MF files are verified during import and need no additional script.
 
 ## Calibration and safety
 
@@ -139,7 +139,13 @@ normal behavior outside this macro.
 real G-code parser and coordinate handlers with the rendered macro. It covers
 actual and skipped homing, partial and clearance homing, preserved calibration
 and modal state, repeated calls, transformed coordinates, invalid selections
-and homing failure. Run it with `.venv/bin/python -m pytest tests/test_gcode_origin.py -q`.
+and homing failure. Run it with `.venv/bin/python -m unittest tests.test_gcode_origin`.
+
+## Operation contexts and cancellation
+
+Preparation and related workflows expose nested operation contexts such as `PRINT -> BED MESH -> HEATING BED` to supported UIs. `interruptible` work stops at the next managed boundary, while `cancelable` contexts additionally own cleanup domains; homing, probing, and other atomic commands finish first. `non_interruptible` work offers only Continue or the immediate emergency stop `M112`.
+
+Forge-X routes controllable nozzle/bed waits—including loading, Cold Pull, and resume reheating—through `_WAIT_TEMPERATURE`; `M108` still interrupts an active managed wait. The wait has no `CONTEXT`, `STAGE`, or `ON_CANCEL` parameter. It derives a temporary heating/cooling state and restores the operation's previous state; cleanup belongs to the operation-context registry.
 
 ## Practical change checklist
 

@@ -24,12 +24,44 @@ command() {
     echo "RESPOND TYPE=command MSG='$value'" > /tmp/printer
 }
 
+migrate_boot_guard() {
+    local guard=/opt/config/mod/.shell/S00init
+    local installed=/_root/etc/init.d/S00init
+    local candidate=/_root/etc/init.d/.S00init.new
+    local marker='# FORGE_X_BOOT_GUARD_ABI='
+    local abi installed_abi
+
+    abi=$(grep "^$marker" "$guard") || {
+        echo "Missing boot guard ABI."
+        return 1
+    }
+
+    if [ ! -L "$installed" ] && [ -f "$installed" ]; then
+        installed_abi=$(grep "^$marker" "$installed")
+        if [ "$installed_abi" = "$abi" ]; then
+            return 0
+        fi
+    fi
+
+    echo "Migrating boot guard: $abi"
+    cp -p "$guard" "$candidate" || return 1
+    mv -f "$candidate" "$installed"
+}
+
 restart() {
     echo "Received restart signal."
     
     # Mount rootfs
     mkdir -p /_root
-    mount /dev/mmcblk0p6 /_root
+    if ! grep -q '^/dev/mmcblk0p6 /_root ' /proc/mounts; then
+        mount /dev/mmcblk0p6 /_root || return 1
+    fi
+
+    if ! migrate_boot_guard; then
+        umount /_root
+        echo "Boot guard migration failed. Reboot aborted."
+        return 1
+    fi
     
     # Remove the obsolete predecessor, but leave the validated S00init copy
     # owned by the early boot guard untouched.
@@ -80,6 +112,7 @@ case "$1" in
     restart)
         mv /data/logFiles/service.log.1 /data/logFiles/service.log.2 &> /dev/null
         mv /data/logFiles/service.log /data/logFiles/service.log.1 &> /dev/null
+        set -o pipefail || exit 1
         restart 2>&1 | tee /data/logFiles/service.log
     ;;
     *)

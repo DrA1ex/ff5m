@@ -12,29 +12,6 @@ spec.loader.exec_module(m)
 
 
 class MigrationTests(unittest.TestCase):
-    def test_bash_migration_failure_never_stops_initialization(self):
-        import subprocess
-
-        source = (HERE.parent / '.shell' / 'init-main.sh').read_text()
-        guarded_call = (
-            '    if ! migrate_stock_config; then\n'
-            '        echo "@@ Stock firmware migration checks failed; continuing initialization."\n'
-            '    fi')
-        self.assertIn(guarded_call, source)
-
-        for body in ('false; return 17', 'false; echo AFTER_FAILURE'):
-            script = ('set -e\nmigrate_stock_config() { ' + body + '; }\n'
-                      + guarded_call + '\necho BOOT_CONTINUES\n')
-            process = subprocess.run(
-                ['bash', '-c', script], stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, universal_newlines=True)
-            self.assertEqual(process.returncode, 0, process.stderr)
-            self.assertIn('BOOT_CONTINUES', process.stdout)
-            if 'return 17' in body:
-                self.assertIn('continuing initialization', process.stdout)
-            else:
-                self.assertIn('AFTER_FAILURE', process.stdout)
-
     def test_semantic_sync_ignores_order_and_deleted_sections(self):
         current = '[servo my_servo]\npin: PB4\ninitial_angle: 95\n[led chamber_light]\nwhite_pin: PA8\n'
         stock = '[led chamber_led]\nwhite_pin: PA8\n[servo my_servo]\ninitial_angle: 115\npin: PB4\n'

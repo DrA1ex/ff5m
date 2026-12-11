@@ -12,15 +12,23 @@ import math
 import os
 import re
 from contextlib import contextmanager
-from decimal import Decimal
 from types import SimpleNamespace
 
+from ff5m_ui import dialogs as dialog_ui
+from ff5m_ui.heat import actions as heat_actions
 from ff5m_ui.screen import ScreenDialog, ScreenPage
 from ff5m_ui.print_state import PrintState
 from ff5m_ui.move import actions as move_actions
+from ff5m_ui.move.state import MoveState
 from ff5m_ui.z_offset import actions as z_actions
+from bed_mesh_state import restore_active_mesh
 from feather.files import FileEntry
+from feather.screen.pagination import Pagination
 from timelapse_state import TimelapsePhase
+from ui import Button, SetValue, StateStore, action_wire_id
+from . import memory
+from . import preparation_visuals
+from . import shaper_visuals
 from .context_fixtures import (
     CONTEXT_TYPES, VISUAL_CONTEXTS, visual_context_cases,
 )
@@ -28,6 +36,9 @@ from .context_fixtures import (
 
 MOTION_STEP_TIMEOUT = 10.0
 MOTION_STEP_INTERVAL = 0.1
+# The printer's file scan and the preview tiles of one page: a few previews decoded on the file worker.
+FILE_LOAD_TIMEOUT = 15.0
+FILE_LOAD_INTERVAL = 0.1
 COMPONENT_CASE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,95}$")
 MAX_COMPONENT_CASE_BYTES = 32 * 1024
 MAX_COMPONENT_CASES = 64
@@ -77,9 +88,13 @@ class ScenarioCatalog:
         self.run = run
         self.motion_origin = None
         self.motion_expected = None
+        self.motion_rehome_z = None
+        self._motion_move_mode = None
         self.heat_initial = None
         self.heat_stable_since = None
         self._mesh_snapshot = None
+        # The component suite's shown page and its case state, as (page, state).
+        self._component = None
         self.ui_filament_target = None
         self._ui_last_job_original = None
         self._ui_file_view_original = None
@@ -88,6 +103,8 @@ class ScenarioCatalog:
         # The render suite restarts Typer on purpose; any other restart during
         # a run is a renderer failure.
         self.renderer_restarts_requested = 0
+        self.frozen_restart_before = None
+        self.frozen_error_shown = False
 
     @property
     def host(self):
@@ -131,6 +148,7 @@ class ScenarioCatalog:
                   if suite == "FULL" else [suite.lower()])
         builders = {
             "ui": self._steps_ui,
+            "leak": self._steps_leak,
             "component": self._steps_component,
             "render": self._steps_render,
             "motion": self._steps_motion,
@@ -148,7 +166,7 @@ class ScenarioCatalog:
             else:
                 fixtures = {
                     "screws": ("screws",),
-                    "mesh": ("mesh_clean", "mesh_skip_clean"),
+                    "mesh": ("mesh_clean", "mesh_clean_sealed", "mesh_skip_clean"),
                     "z": ("z_offset_skip_clean",),
                 }.get(phase, ("none",))
                 self._add_call(
@@ -201,10 +219,11 @@ class ScenarioCatalog:
                       "page": page, "label": button_label})
 
     @staticmethod
-    def _add_wait(steps, label, predicate, timeout, interval=0.5):
+    def _add_wait(steps, label, predicate, timeout, interval=0.5, shows_error=False):
+        """``shows_error``: the step waits on an error screen it showed itself."""
         steps.append({"kind": "wait", "label": label,
                       "predicate": predicate, "timeout": timeout,
-                      "interval": interval})
+                      "interval": interval, "shows_error": shows_error})
 
     @staticmethod
     def _add_capture(steps, label):
@@ -220,6 +239,30 @@ class ScenarioCatalog:
         steps.append({
             "kind": "capture", "label": label, "case_id": case_id,
         })
+
+    def _steps_leak(self, steps):
+        """The UI steps twice. The first pass builds every page for the first time and fills its caches; the second
+        reopens the same pages and must leave the UI holding no more than the first left (memory.LEAK_COUNTERS)."""
+        self._steps_ui(steps)
+        self._add_call(steps, "leak-baseline", self._record_leak_baseline, delay=0.0)
+        first = len(steps)
+        self._steps_ui(steps)
+        for step in steps[first:]:
+            step["label"] = "again-" + step["label"]
+        self._add_call(steps, "leak-verify", self._verify_no_leak, delay=0.0)
+
+    def _record_leak_baseline(self):
+        self._leak_baseline = memory.leak_counters()
+
+    def _verify_no_leak(self):
+        after = memory.leak_counters()
+        grown = memory.leak_growth(self._leak_baseline, after)
+        path = os.path.join(self.run.worker.run_directory, "leak.json")
+        with open(path, "w", encoding="utf-8") as stream:
+            json.dump({"first_pass": self._leak_baseline, "second_pass": after, "grown": grown}, stream, indent=1)
+        if grown:
+            raise RuntimeError("The second UI pass left more than the first: %s" % ", ".join(
+                "%s %s -> %s" % (name, values[0], values[1]) for name, values in sorted(grown.items())))
 
     def _steps_ui(self, steps):
         self._add_call(steps, "ui-pause-timer", self._pause_ui_timer)
@@ -256,10 +299,16 @@ class ScenarioCatalog:
         self._add_tap(steps, "nav.back", ScreenPage.MAIN_MENU,
                       label="ui-prompt-return-to-menu")
         self._add_tap(steps, "nav.files", ScreenPage.FILE_BROWSER)
+        # Opening the browser scans the files and the tiles load their previews on the file worker; the
+        # captures wait for both, or they show the loader or LOADING tiles instead of the browser.
+        self._add_wait(steps, "ui-files-scanned", lambda: not self.host.file_scan_loading,
+                       FILE_LOAD_TIMEOUT, FILE_LOAD_INTERVAL)
         self._add_render_capture(
             steps, "ui-files", lambda: self._render_file_view("list"))
-        self._add_render_capture(
-            steps, "ui-files-previews", lambda: self._render_file_view("tiles"))
+        self._add_call(steps, "ui-files-previews", lambda: self._render_file_view("tiles"))
+        self._add_wait(steps, "ui-files-previews-loaded", self._file_previews_loaded,
+                       FILE_LOAD_TIMEOUT, FILE_LOAD_INTERVAL)
+        self._add_capture(steps, "ui-files-previews")
         for label, callback in (
                 ("ui-files-loading", self._render_file_loading_snapshot),
                 ("ui-files-empty", self._render_empty_file_browser),
@@ -311,12 +360,23 @@ class ScenarioCatalog:
         self._add_tap(steps, "nav.back", ScreenPage.CONTROL_HOME)
         self._add_tap(steps, "nav.heat", ScreenPage.CONTROL_HEAT)
         self._add_capture(steps, "ui-heat")
+        self._add_semantic_tap(steps, heat_actions.EDIT_NOZZLE_TARGET, ScreenDialog.HEAT_TARGET)
+        self._add_capture(steps, "ui-heat-target")
+        self._add_semantic_tap(steps, heat_actions.CANCEL_TARGET, ScreenPage.CONTROL_HEAT)
         self._add_tap(steps, "nav.back", ScreenPage.CONTROL_HOME)
         self._add_tap(steps, "nav.calibration", ScreenPage.CALIBRATION_HOME)
         self._add_capture(steps, "ui-calibration")
         self._add_call(steps, "ui-calibration-pages",
                        self._render_calibration_variants)
         self._add_capture(steps, "ui-calibration-variants")
+        for case, kind, skip, empty in preparation_visuals.CASES:
+            self._add_render_capture(
+                steps, "ui-preparation-" + case,
+                lambda k=kind, s=skip, e=empty: self._render_calibration_preparation(k, s, e))
+        for kind in shaper_visuals.CASES:
+            self._add_render_capture(
+                steps, "ui-shaper-" + kind,
+                lambda value=kind: shaper_visuals.show(self, value))
         self._add_render_capture(
             steps, "ui-calibration-guide-axes",
             self._render_calibration_guide)
@@ -342,6 +402,16 @@ class ScenarioCatalog:
         self._add_tap(steps, "nav.back", ScreenPage.CONTROL_HOME)
         self._add_tap(steps, "nav.settings", ScreenPage.SETTINGS)
         self._add_capture(steps, "ui-settings")
+        for kind in (
+                "welcome", "skip", "network-offline", "network-connected", "theme", "hub", "hub-pending",
+                "timezone", "timezone-letters", "timezone-cities", "timezone-fixed", "essentials",
+                "groups-first", "groups-second", "protection", "mesh", "preparation", "peripherals",
+                "timelapse", "display", "finishing", "feather", "calibration-required", "calibration-done",
+                "calibration-incomplete"):
+            self._add_render_capture(
+                steps, "ui-setup-" + kind,
+                lambda value=kind: self._render_setup_snapshot(value))
+        self._add_call(steps, "ui-setup-return", lambda: self._show(ScreenPage.SETTINGS))
         self._add_tap(steps, "settings.mod", ScreenPage.MOD_SETTINGS)
         self._add_capture(steps, "ui-mod-parameters")
         self._add_render_capture(
@@ -353,10 +423,11 @@ class ScenarioCatalog:
             lambda: self._render_parameter_options(disabled_page=True))
         self._add_render_capture(
             steps, "ui-mod-value-numeric",
-            lambda: self._render_mod_value("numeric"))
+            lambda: self._render_numeric_mod_value("z_offset"))
         self._add_render_capture(
-            steps, "ui-mod-value-text",
-            lambda: self._render_mod_value("text"))
+            steps, "ui-mod-value-numeric-sign",
+            lambda: self._render_numeric_mod_value("cell_weight"))
+        self._add_render_capture(steps, "ui-mod-value-text", self._render_text_mod_value)
         self._add_render_capture(
             steps, "ui-applying-changes", self._render_applying_changes)
         self._add_render_capture(
@@ -473,6 +544,9 @@ class ScenarioCatalog:
             steps, "ui-busy-notice", self._render_busy_notice)
         self._add_call(steps, "ui-busy-clear", self._clear_busy_notice)
         self._add_render_capture(steps, "ui-toast", self._render_toast)
+        # The test's toast has no expiry: it stays for a steady capture, so the suite hides it itself, or the next
+        # captures (the leak suite's second pass) still show it.
+        self._add_call(steps, "ui-toast-hide", lambda: self.host._hide_toast())
         self._add_call(steps, "ui-resume-timer", self._resume_ui_timer)
 
     def _add_operation_context_visuals(self, steps):
@@ -570,25 +644,36 @@ class ScenarioCatalog:
             steps, "component-resume-timer", self._resume_ui_timer)
 
     def _render_component_default(self, page):
-        title = self._component_title(page)
-        commands = self.host.renderer.begin_page(title, back=False)
-        commands += page.draw(self.host.renderer, {})
-        self.host.renderer.send(commands)
-        self._render_component_footer()
+        self._show_component(page, {})
 
     def _render_component_case(self, case):
-        page = case["page"]
-        title = self._component_title(page)
-        commands = self.host.renderer.begin_page(title, back=False)
-        commands += page.draw(self.host.renderer, case["state"])
-        self.host.renderer.send(commands)
+        self._show_component(case["page"], case["state"])
+
+    def _show_component(self, page, state):
+        """Show page on the preview page as the screen's content, in state over
+        its declared defaults; a page the screen cannot draw fails the run."""
+        self._component = (page, state)
         self._render_component_footer()
+        self._show(ScreenPage.UI_TEST_PREVIEW)
+
+    def preview_content(self):
+        """The preview page's content as (tree, title, back), or None."""
+        if self._component is None:
+            return None
+        page = self._component[0]
+        return page, self._component_title(page), getattr(page, "show_back", False)
+
+    def write_preview_values(self):
+        """Inside the screen's transaction: the shown page's state."""
+        if self._component is not None:
+            page, state = self._component
+            page.state.update(StateStore(page.state_schema, state).as_dict())
 
     @staticmethod
     def _component_title(page):
-        title = getattr(page, "title", None)
-        if title:
-            return str(title)
+        # A page that sets a title, even None (fullscreen draws its own header), keeps it.
+        if hasattr(page, "title"):
+            return page.title
         title = str(getattr(page.page_key, "value", page.page_key))
         return title.replace("_", " ").replace(".", " / ")
 
@@ -670,7 +755,7 @@ class ScenarioCatalog:
             "last_job_name", "print_state", "print_stats", "virtual_sdcard",
             "_current_material", "_print_progress", "_print_time_values",
             "_operation_context_status", "_operation_context_text",
-            "_last_dashboard",
+            "_last_dashboard", "page",
         )
         original = dict((name, getattr(host, name)) for name in names)
         try:
@@ -702,18 +787,21 @@ class ScenarioCatalog:
                 lambda eventtime=None, status=None:
                 "PRINT -> CALIBRATING AND PREPARING PRINT SURFACE")
             host._last_dashboard = None
-            host._render_home()
+            host.page = ScreenPage.IDLE_HOME
+            host._render_screen()
         finally:
             for name, value in original.items():
                 setattr(host, name, value)
+            # The page keeps the filled values; the next show writes the dashboard.
+            host._last_dashboard = None
 
     def _render_file_loading_snapshot(self):
         with _temporary_attributes(self.host, {
-                "file_scan_loading": False,
-                "file_scan_source": None,
+                "file_scan_loading": True,
+                "file_scan_source": self.host.file_source,
                 "file_scan_phase": 0,
         }):
-            self.host._render_file_loading("internal")
+            self._show(ScreenPage.FILE_BROWSER)
 
     def _render_file_view(self, view):
         if self._ui_file_view_original is None:
@@ -722,23 +810,47 @@ class ScenarioCatalog:
         self.host.file_page = 0
         self.host._render_file_entries()
 
+    def _file_previews_loaded(self):
+        """Whether no tile of the shown page waits for its preview (a failed one shows NO PREVIEW)."""
+        host = self.host
+        visible = Pagination(host.file_entries, host.file_page, host._file_page_size()).visible
+        return all(host._file_tile_view(entry).content != "loading" for entry in visible)
+
     def _render_empty_file_browser(self):
-        with _temporary_attributes(self.host, {
-                "file_entries": [], "file_page": 0,
-                "file_source": "internal", "file_view": "list",
-        }):
-            self.host._render_file_entries()
+        self._render_file_browser_snapshot("internal", [])
 
     def _render_usb_file_browser(self):
         entries = [
             FileEntry("USB_BENCHY.gcode", "/mnt/usb/USB_BENCHY.gcode"),
             FileEntry("CALIBRATION", "/mnt/usb/CALIBRATION", directory=True),
         ]
+        self._render_file_browser_snapshot("usb", entries)
+
+    def _render_file_browser_snapshot(self, source, entries):
+        host = self.host
+        storage = SimpleNamespace(available=True) if source == "usb" else host.usb_storage
         with _temporary_attributes(self.host, {
-                "file_entries": entries, "file_page": 0,
-                "file_source": "usb", "file_view": "list",
+                "file_entries": entries, "file_entry_cache": {source: entries}, "file_page": 0,
+                "file_source": source, "file_view": "list", "file_scan_loading": False,
+                "usb_storage": storage,
         }):
-            self.host._render_file_entries()
+            host._render_file_browser()
+
+    def _render_calibration_preparation(self, kind, skip, empty):
+        calibration = self.host.feature_manager.get("calibration")
+        profiles = {} if empty else {
+            "PLA": (205, 60), "PETG": (240, 80), "ABS": (255, 100), "TPU": (225, 45),
+        }
+        with _temporary_attributes(self.host, {
+            "heating_materials": tuple(profiles),
+            "heating_profiles": profiles,
+        }), _temporary_attributes(calibration, {
+            "calibration_kind": kind,
+            "calibration_material": "PLA" if profiles else "n/a",
+            "calibration_clean_nozzle": not skip,
+            "_active_shaper": lambda: None,
+        }):
+            self._show(ScreenPage.CALIBRATION_CONFIRM)
 
     def _render_calibration_guide(self):
         self._show(ScreenPage.CALIBRATION_GUIDE)
@@ -791,7 +903,7 @@ class ScenarioCatalog:
         feature = self.host.feature_manager.get("extruder")
         session = ExtruderCalibrationSession("/tmp/feather-ui-test-user.cfg")
         session.begin(7.550)
-        session.phase = phase
+        session.phase = "measure_ready" if phase == "input" else phase
         session.temperature = 130.4 if phase == "cooling" else 42.4
         session.input_text = "98.750"
         if phase == "warning":
@@ -800,7 +912,7 @@ class ScenarioCatalog:
             session.set_measurement("96.250")
             session.file_snapshot = UserConfigSnapshot(
                 session.user_cfg_path, b"", None, [], None, None,
-                Decimal("7.550"))
+                7.55)
         elif phase == "saved":
             session.current_rotation = 7.267
 
@@ -821,6 +933,8 @@ class ScenarioCatalog:
                 "_operation_context_status": lambda eventtime=None: operation,
         }):
             self._show(ScreenPage.EXTRUDER_CALIBRATION)
+            if phase == "input":
+                feature._open_extruder_measurement_input()
 
     def _render_next_mod_page(self):
         feature = self.host.feature_manager.get("settings")
@@ -840,7 +954,7 @@ class ScenarioCatalog:
                 return parameter
         raise RuntimeError("No visible %s mod parameter" % (key or kind))
 
-    def _render_parameter_options(self, disabled_page=False):
+    def _render_parameter_options(self, disabled_page=False, setup=False):
         feature = self.host.feature_manager.get("settings")
         parameter = self._mod_parameter("str", key="feather_theme")
         entries = tuple(SimpleNamespace(
@@ -857,17 +971,23 @@ class ScenarioCatalog:
                 description="INVALID COLOR VALUE", enabled=False),)
         with _temporary_attributes(feature, {
                 "mod_parameter": parameter,
+                "mod_return_page": ScreenPage.SETUP_NETWORK if setup else ScreenPage.MOD_SETTINGS,
                 "selected_parameter_option": "DEFAULT",
                 "_parameter_options_snapshot": entries,
                 "parameter_options_page_index": 1 if disabled_page else 0,
         }):
             self._show(ScreenPage.PARAMETER_OPTIONS)
 
-    def _render_mod_value(self, kind):
+    def _render_numeric_mod_value(self, parameter_key):
+        self._show(ScreenPage.MOD_SETTINGS)
         feature = self.host.feature_manager.get("settings")
-        parameter_kind = "int" if kind == "numeric" else "str"
-        parameter = self._mod_parameter(parameter_kind)
-        value = "75" if kind == "numeric" else "STARTUP-TONE.MID"
+        feature.open_parameter_editor(self.host.params.params_map[parameter_key], ScreenPage.MOD_SETTINGS)
+        self._require_dialog_over(ScreenPage.MOD_SETTINGS, ScreenDialog.NUMERIC_INPUT)
+
+    def _render_text_mod_value(self):
+        feature = self.host.feature_manager.get("settings")
+        parameter = self._mod_parameter("str")
+        value = "STARTUP-TONE.MID"
         with _temporary_attributes(feature, {
                 "mod_parameter": parameter,
                 "mod_edit_value": value,
@@ -878,7 +998,8 @@ class ScenarioCatalog:
             self._show(ScreenPage.MOD_VALUE)
 
     def _render_applying_changes(self):
-        self.host.renderer.applying_modal()
+        with _temporary_attributes(self.host.feature_manager.get("settings"), {"mod_update_modal_visible": True}):
+            self._show(ScreenPage.MOD_SETTINGS)
 
     def _render_populated_benchmark(self):
         from ff5m_ui.benchmark.page import PAGE
@@ -896,25 +1017,83 @@ class ScenarioCatalog:
             BenchmarkState.CPU_MS: 2.1,
             BenchmarkState.FLUSH_MS: 3.4,
             BenchmarkState.PYTHON_MS: 1.8,
-            BenchmarkState.FPS_LOSS_PERCENT: 0.3,
+            BenchmarkState.PYTHON_P95_MS: 2.3,
             BenchmarkState.RASTER: "NEON",
-            BenchmarkState.STATUS: "TARGET 60 FPS",
+            BenchmarkState.STATUS: "UNLIMITED",
         }
         self._render_component_case({"page": PAGE, "state": values})
 
-    def _render_network_home_snapshot(self, kind):
+    def _render_setup_snapshot(self, kind):
+        from feather import setup as model
+        from ff5m_ui.setup import SetupCommand
+        from ui import Command
+
+        if kind == "theme":
+            self._render_parameter_options(setup=True)
+            return
+        if kind in ("network-offline", "network-connected"):
+            self._render_network_home_snapshot(kind.split("-", 1)[1], ScreenPage.SETUP_NETWORK)
+            return
+
+        setup = self.host.feature_manager.get("setup")
+        saved_mesh = kind in ("calibration-done", "calibration-incomplete")
+        completed = ([model.SAFE_Z_STEP, "mesh"] if kind == "calibration-done"
+                     else ["mesh"] if saved_mesh else [])
+        draft = {"tune_config": 1} if kind == "hub-pending" else {}
+        progress = SimpleNamespace(complete=False, data=dict(completed=completed, draft=draft, skipped=False))
+        values = {key: setup.params.normalize_value(key, setup.params.params_map[key].default)
+                  for key in model.SETTING_KEYS}
+        values.update(camera=1, timelapse=1, bed_mesh_validation=0, disable_priming=0, use_kamp=0)
+        values.update(draft)
+        zone_levels = {"timezone": ("regions",), "timezone-letters": ("letters", "America"),
+                       "timezone-cities": ("cities", "Europe", "T"), "timezone-fixed": ("fixed",)}
+        if kind in ("welcome", "skip"):
+            page = ScreenPage.SETUP_WELCOME
+        elif kind in ("hub", "hub-pending"):
+            page = ScreenPage.SETUP
+        elif kind.startswith("calibration-"):
+            page = ScreenPage.SETUP_CALIBRATION
+        elif kind in zone_levels:
+            page = ScreenPage.SETUP_TIMEZONE
+        else:
+            page = ScreenPage.SETUP_OPTIONS
+
+        with _temporary_attributes(setup, {
+                "progress": progress,
+                "options_level": ("groups" if kind.startswith("groups-") else kind)
+                if page == ScreenPage.SETUP_OPTIONS else model.ESSENTIALS.id,
+                "options_page": int(kind == "groups-second"),
+                "zone_level": zone_levels.get(kind, ("regions",)), "zone_page": 0,
+                "_last_values": setup._last_values,
+                "_values": lambda: values,
+                "_timezone": lambda: ("Europe/Tallinn", "Europe/Tallinn", "UTC+02:00"),
+                "_mesh_profile": lambda: "auto" if saved_mesh else None,
+                "_shaper_summary": lambda: "",
+                "_camera_status": lambda: "Camera detected and streaming.",
+        }):
+            self._show(page)
+            if kind == "skip":
+                setup.handle_semantic_action(page, Command(SetupCommand.LEAVE))
+            elif kind == "calibration-incomplete":
+                setup.finish()
+            if kind in ("skip", "calibration-incomplete") and self.host._current_dialog() != ScreenDialog.MESSAGE:
+                raise RuntimeError("Unable to show setup confirmation %s" % kind)
+
+    def _render_network_home_snapshot(self, kind, page=ScreenPage.NETWORK_HOME):
         connected = kind != "unavailable"
         status = {
             "mode": "OFFLINE", "state": "DISCONNECTED",
             "ssid": "", "signal": "", "ip": "",
         }
+        if kind == "connected":
+            status.update(mode="ETHERNET", state="CONNECTED", ip="192.0.2.14")
         with _temporary_attributes(self.host, {
                 "network_client": SimpleNamespace(connected=connected),
                 "network_status": status,
                 "network_operation": None,
                 "network_cancel_pending": False,
         }):
-            self._show(ScreenPage.NETWORK_HOME)
+            self._show(page)
 
     def _render_wifi_scan_snapshot(self, empty=False):
         networks = [] if empty else [
@@ -960,7 +1139,7 @@ class ScenarioCatalog:
     def _render_single_action_message(self):
         self._show(ScreenDialog.MESSAGE, content={
             "message": "Moonraker returned an error. Check the printer connection.",
-            "actions": (("message.ok", "OK", "enabled"),), "title": None,
+            "actions": ((dialog_ui.OK, "OK", "enabled"),), "title": None,
         })
 
     def _open_navigation_message(self):
@@ -1030,7 +1209,7 @@ class ScenarioCatalog:
                  "RESTART KLIPPER TO APPLY THEM."),
                 "SAVE SETTINGS AND RESTART"),
         }[kind]
-        self._show(ScreenPage.NETWORK_PROGRESS)
+        self._show(ScreenPage.MAIN_MENU)
         renderer = self.host.renderer
         commands = renderer.begin_page("Dialog layout")
         commands += renderer.dialog(
@@ -1052,31 +1231,31 @@ class ScenarioCatalog:
         }[kind]
         self._show(ScreenDialog.MESSAGE, content={
             "title": title, "message": message,
-            "actions": (("message.ok", "OK", "enabled"),),
+            "actions": ((dialog_ui.OK, "OK", "enabled"),),
         })
 
     def _render_action_prompt_footer(self):
-        button = {"action": "prompt.button.0", "label": "OK", "state": "enabled",
-                  "command": "RESPOND TYPE=command MSG=action:prompt_end"}
+        button = {"action": dialog_ui.prompt_action("RESPOND TYPE=command MSG=action:prompt_end"),
+                  "label": "OK", "state": "enabled"}
         self._show(ScreenDialog.ACTION_PROMPT, content={
             "title": "Printer command", "text": ["Action completed."], "rows": [],
-            "footer": [button], "buttons": {button["action"]: button}, "group": None,
+            "footer": [button], "buttons": [button], "group": None,
             "kind": None,
         })
 
     def _render_two_action_message(self):
         self._show(ScreenDialog.MESSAGE, content={
             "message": "The saved Wi-Fi password was rejected.", "title": None,
-            "actions": (("message.ok", "CANCEL", "enabled"),
-                        ("net.reset.saved", "RESET PASSWORD", "warning")),
+            "actions": ((dialog_ui.OK, "CANCEL", "enabled"),
+                        (dialog_ui.RESET_WIFI_PASSWORD, "RESET PASSWORD", "warning")),
         })
 
     def _render_mesh_save_message(self):
         self._show(ScreenDialog.MESSAGE, content={
             "message": ("THE NEW AUTO BED MESH IS ACTIVE FOR THIS SESSION. "
                         "SAVE IT TO PRINTER.CFG? KLIPPER WILL RESTART."), "title": None,
-            "actions": (("mesh.save", "SAVE & RESTART", "enabled"),
-                        ("message.ok", "LATER", "enabled")),
+            "actions": ((dialog_ui.SAVE_MESH, "SAVE & RESTART", "enabled"),
+                        (dialog_ui.OK, "LATER", "enabled")),
         })
 
     def _render_preparing_print(self):
@@ -1223,7 +1402,7 @@ class ScenarioCatalog:
                 return "/data/OPERATION_CONTEXT_VISUAL_TEST.gcode"
 
             def get_status(self, _eventtime):
-                return {"progress": 0.42, "estimate_print_time": 1800.0}
+                return {"progress": 0.15, "estimate_print_time": 2800.0}
 
             def is_active(self):
                 return True
@@ -1248,6 +1427,12 @@ class ScenarioCatalog:
                     "position": (110.0, 110.0, 2.4, 0.0),
                 }),
                 "motion_report": None,
+                # A print past its start macro, measured from its beginning: 420 s of 2800 s is layer 12 of 80.
+                "start_print_macro": SimpleNamespace(variables={"print_started": True}),
+                "display_status": None,
+                "_m73_active": False,
+                "_progress_start": (0.0, 0.0),
+                "_progress_floor": 0.0,
                 "_operation_context_status":
                     lambda eventtime=None: operation,
         }):
@@ -1256,10 +1441,11 @@ class ScenarioCatalog:
     def _render_operation_calibration(self, operation, kind,
                                       previous_states):
         feature = self.host.feature_manager.get("calibration")
+        context_type = operation["context_types"][0]
         values = {
             "calibration_kind": kind,
-            "calibration_repeat_probe": False,
-            "calibration_clean_nozzle": True,
+            "calibration_repeat_probe": context_type == "bed_screws_repeat",
+            "calibration_clean_nozzle": context_type != "bed_screws_cooldown",
             "calibration_cancel_requested": False,
             "calibration_progress_key": None,
             "calibration_seen_phases": set(),
@@ -1301,12 +1487,16 @@ class ScenarioCatalog:
                 else ScreenPage.FILAMENT_ACTION)
         materials = tuple(self.host.heating_materials)
         material = self.material or (materials[0] if materials else "PLA")
-        with _temporary_attributes(self.host, {
-                "extruder": SnapshotExtruder(),
-                "filament_material": material,
-                "_operation_context_status":
-                    lambda eventtime=None: operation,
-        }):
+        values = {
+            "extruder": SnapshotExtruder(),
+            "filament_material": material,
+            "_operation_context_status":
+                lambda eventtime=None: operation,
+        }
+        if state == "EXECUTING ACTION":
+            # A running load, unload or purge covers the page with the loader (_run_blocking_gcode).
+            values.update({"busy_message": "LOAD FILAMENT...", "busy_phase": 0})
+        with _temporary_attributes(self.host, values):
             self._show(page)
 
     def _render_operation_cold_pull_snapshot(self, operation, state):
@@ -1332,7 +1522,7 @@ class ScenarioCatalog:
         }):
             self._show(ScreenDialog.ACTION_PROMPT, content={
                 "title": "Cold Pull", "text": [], "rows": [], "footer": [],
-                "buttons": {}, "group": None, "kind": "cold_pull",
+                "buttons": [], "group": None, "kind": "cold_pull",
             })
 
     def _render_cancel_snapshot(self, kind):
@@ -1443,16 +1633,12 @@ class ScenarioCatalog:
             self._show(ScreenPage.UPDATE_NOTIFICATION)
 
     def _render_lifecycle_snapshot(self, kind):
-        title, detail, critical = {
-            "startup": (
-                "INITIALIZING KLIPPER", "INITIALIZING PRINTER SERVICES", False),
-            "restart": (
-                "INITIALIZING KLIPPER",
-                "RESTART IN PROGRESS - DISPLAY MAY PAUSE", True),
-            "shutdown": ("FORGE-X", "SHUTTING DOWN", True),
-        }[kind]
-        self.host.renderer.startup_modal(
-            title, detail, phase=2, critical=critical)
+        with _temporary_attributes(self.host, {
+                "startup": {"restart_pending": True, "startup_restarting": False, "startup_phase": 2},
+                "restart": {"restart_pending": True, "startup_restarting": True, "startup_phase": 2},
+                "shutdown": {"system_shutdown_active": True},
+        }[kind]):
+            self.host._render_screen()
 
     def _render_touch_unavailable(self):
         self._show(ScreenDialog.TOUCH_UNAVAILABLE, content={})
@@ -1468,9 +1654,11 @@ class ScenarioCatalog:
         self.host.renderer.toast("SETTINGS UPDATED")
 
     def _steps_motion(self, steps):
-        self._add_call(steps, "motion-open", lambda: self._show(ScreenPage.CONTROL_MOVE))
+        self._add_call(steps, "motion-open", self._open_motion)
         self._add_capture(steps, "motion-before-home")
         self._add_call(steps, "motion-caution", self._dismiss_move_caution)
+        self._add_wait(steps, "motion-ready", self._motion_ready,
+                       MOTION_STEP_TIMEOUT, MOTION_STEP_INTERVAL)
         self._add_semantic_tap(
             steps, move_actions.HOME_ALL, ScreenPage.CONTROL_MOVE)
         self._add_call(steps, "motion-origin", self._save_motion_origin)
@@ -1490,6 +1678,12 @@ class ScenarioCatalog:
                 lambda axis=axis: self._motion_reached(axis),
                 MOTION_STEP_TIMEOUT, MOTION_STEP_INTERVAL)
             self._add_capture(steps, "motion-%s-return" % axis)
+        self._add_call(steps, "motion-disable-before-rehome", lambda: self.host._run_script("M84"))
+        self._add_wait(steps, "motion-motors-released", self._motion_motors_released,
+                       MOTION_STEP_TIMEOUT, MOTION_STEP_INTERVAL)
+        self._add_call(steps, "motion-rehome-origin", self._save_motion_rehome_z)
+        self._add_semantic_tap(steps, move_actions.HOME_XY, ScreenPage.CONTROL_MOVE)
+        self._add_call(steps, "motion-rehome-verify", self._verify_motion_rehome)
         self._add_call(steps, "motion-disable", lambda: self.host._run_script("M84"))
 
     def _steps_render(self, steps):
@@ -1505,6 +1699,19 @@ class ScenarioCatalog:
             lambda: self._renderer_recovered(before, before_error),
             15.0, 0.1)
         self._add_capture(steps, "render-recovered")
+        # A frozen safety screen is drawn again, with its buttons, by a restarted Typer. A capture
+        # needs a presentation barrier, which a frozen output refuses: the input Typer holds,
+        # written with the frame, is the check.
+        self._add_call(steps, "render-frozen-error", self._show_frozen_error)
+        self._add_call(steps, "render-frozen-restart-signal", self._request_frozen_restart)
+        self._add_wait(
+            steps, "render-frozen-recovered",
+            lambda: (self._renderer_recovered(self.frozen_restart_before, before_error)
+                     and self.host.renderer.output_frozen
+                     and "error.firmware_restart" in self.host.renderer.shown_actions()),
+            15.0, 0.1, shows_error=True)
+        self._add_call(steps, "render-frozen-close", self._close_frozen_error)
+        self._add_capture(steps, "render-frozen-closed")
         self._add_call(steps, "render-resume-timer", self._resume_ui_timer)
 
     def _request_renderer_restart(self, before):
@@ -1518,6 +1725,22 @@ class ScenarioCatalog:
                 and status["typer_restarts"] > before
                 and status.get("worker_last_error", "") == before_error)
 
+    def _show_frozen_error(self):
+        """The final error screen of a stopped Klipper, shown without stopping it."""
+        self.frozen_error_shown = True
+        self.host._show_terminal_error(
+            "UI test: frozen safety screen", "shutdown", "firmware_restart")
+
+    def _request_frozen_restart(self):
+        self.frozen_restart_before = self.host.renderer.get_status()["typer_restarts"]
+        self._request_renderer_restart(self.frozen_restart_before)
+
+    def _close_frozen_error(self):
+        self.frozen_error_shown = False
+        self.host.renderer.thaw_output()
+        self.host._close_dialog(self.host._find_dialog(ScreenDialog.ERROR))
+        self.host._show_page(self.host.page)
+
     def _steps_heat(self, steps):
         self._add_call(steps, "heat-open", lambda: self._show(ScreenPage.CONTROL_HEAT))
         self._add_call(steps, "heat-initial", self._save_heat_initial)
@@ -1529,7 +1752,7 @@ class ScenarioCatalog:
         self._add_capture(steps, "heat-rising")
         self._add_wait(steps, "heat-stable", self._heat_is_stable, 900.0, 2.0)
         self._add_capture(steps, "heat-target-reached")
-        self._add_tap_label(steps, "COOLDOWN", ScreenPage.CONTROL_HEAT)
+        self._add_semantic_tap(steps, heat_actions.COOLDOWN, ScreenPage.CONTROL_HEAT)
         self._add_wait(steps, "heat-off", self._heaters_off, 10.0)
         self._add_capture(steps, "heat-cooldown-start")
 
@@ -1660,7 +1883,9 @@ class ScenarioCatalog:
         self._add_call(
             steps, "print_kamp-context-start",
             lambda: self._start_context_scenario(
-                "print_kamp", ("print_kamp",)), delay=0.0)
+                "print_kamp", ("print_kamp", "print_kamp_clean_sealed",
+                               "print_kamp_final_sealed",
+                               "print_kamp_both_sealed")), delay=0.0)
         self._add_call(
             steps, "print_kamp-file-open",
             lambda: self._open_context_file(self.context_fixture.files[0]))
@@ -1684,7 +1909,8 @@ class ScenarioCatalog:
         self._add_call(
             steps, "print_mesh-context-start",
             lambda: self._start_context_scenario(
-                "print_mesh_resume", ("print_mesh_resume",)), delay=0.0)
+                "print_mesh_resume", ("print_mesh_resume",
+                                      "print_mesh_resume_sealed")), delay=0.0)
         self._add_call(
             steps, "print_mesh-file-open",
             lambda: self._open_context_file(self.context_fixture.files[1]))
@@ -1754,10 +1980,7 @@ class ScenarioCatalog:
             lambda: self._start_context_scenario(
                 "recovery", ("recovery",)), delay=0.0)
         self._add_tap(
-            steps, "recovery.restore", ScreenPage.RECOVERY_CONFIRM)
-        self._add_capture(steps, "recovery-confirm-screen")
-        self._add_tap(
-            steps, "recovery.confirm", ScreenPage.CALIBRATION_PROGRESS)
+            steps, "recovery.restore", ScreenPage.CALIBRATION_PROGRESS)
         self._add_capture(steps, "recovery-progress-screen")
         self._add_wait(
             steps, "recovery-printing", self._context_printing,
@@ -1787,9 +2010,41 @@ class ScenarioCatalog:
             "page": page, "label": "prompt-%s" % button_label,
         })
 
+    def shown_regions(self):
+        """The input regions Typer holds of the screen, in order (a later one wins): (action, x, y, width, height,
+        continuous, layer). A page the frame loop draws is only here; the renderer's painters register just what
+        they paint themselves."""
+        owner = self.host.renderer._frame_owner
+        shown = owner.shown_input() if owner is not None else None
+        if shown is None:
+            return tuple(
+                (region.action, region.x, region.y, region.width, region.height, region.continuous, region.layer)
+                for region in self.host.renderer.hitboxes)
+        return tuple((*region[:6], layer) for layer in ("base", "overlay") for region in shown[layer])
+
+    def shown_buttons(self):
+        """The visible screen's buttons by logical action, each with bounds, label and state: the painters' buttons,
+        and the Button nodes of the screen's tree that Typer holds input for (a declarative page's buttons have no
+        other record, and the input regions carry no label)."""
+        renderer = self.host.renderer
+        buttons = {
+            str(action): {"x": spec[0], "y": spec[1], "width": spec[2], "height": spec[3],
+                          "label": str(spec[4]), "state": str(spec[5])}
+            for action, spec in renderer._visible_input("_buttons").items()}
+        bounds = {region[0]: region[1:5] for region in self.shown_regions()}
+        for node in self.host._ensure_screen_root()._screen_tree.walk():
+            if not isinstance(node, Button) or node.action is None:
+                continue
+            action = action_wire_id(node.action)
+            if action in bounds and action not in buttons:
+                x, y, width, height = bounds[action]
+                buttons[action] = {"x": x, "y": y, "width": width, "height": height,
+                                   "label": str(node.label), "state": str(node.state)}
+        return buttons
+
     def _action_for_label(self, label):
-        matches = [action for action, spec in self.host.renderer._buttons.items()
-                   if str(spec[4]).upper() == str(label).upper()]
+        matches = [action for action, button in self.shown_buttons().items()
+                   if button["label"].upper() == str(label).upper()]
         if len(matches) != 1:
             raise RuntimeError(
                 "Expected one button labelled %s, found %d" %
@@ -1800,7 +2055,7 @@ class ScenarioCatalog:
         instance = self.host._find_dialog(ScreenDialog.ACTION_PROMPT)
         prompt = instance.content if instance is not None else {}
         matches = [
-            action for action, button in prompt.get("buttons", {}).items()
+            button["action"].wire_id for button in prompt.get("buttons", ())
             if str(button.get("label", "")).casefold()
             == str(label).casefold()
         ]
@@ -1862,13 +2117,13 @@ class ScenarioCatalog:
 
     def _context_print_controls_ready(self):
         return (self._context_printing()
-                and "print.pause" in self.host.renderer._buttons)
+                and "print.pause" in self.host.renderer.shown_actions())
 
     def _context_paused(self):
         state = str(self.host.print_stats.get_status(
             self.reactor.monotonic()).get("state", "")).lower()
         return (state == "paused" and self.host.page == ScreenPage.PAUSED
-                and "print.resume" in self.host.renderer._buttons)
+                and "print.resume" in self.host.renderer.shown_actions())
 
     def _context_print_complete(self):
         state = str(self.host.print_stats.get_status(
@@ -1880,7 +2135,7 @@ class ScenarioCatalog:
                 and not self.host.virtual_sdcard.is_active()
                 and self.host.print_state == PrintState.IDLE
                 and self.host._current_dialog() == ScreenDialog.MESSAGE
-                and "message.ok" in self.host.renderer._buttons)
+                and "message.ok" in self.host.renderer.shown_actions())
 
     def _context_cancelled(self):
         state = str(self.host.print_stats.get_status(
@@ -1889,7 +2144,7 @@ class ScenarioCatalog:
                 and not self.host.virtual_sdcard.is_active()
                 and self.host.print_state == PrintState.IDLE
                 and self.host._current_dialog() == ScreenDialog.MESSAGE
-                and "message.ok" in self.host.renderer._buttons)
+                and "message.ok" in self.host.renderer.shown_actions())
 
     def _context_idle_timeout(self):
         status = self.host.idle_timeout.get_status(
@@ -1947,9 +2202,11 @@ class ScenarioCatalog:
                 raise RuntimeError("Unable to show page %s" % page.name)
 
     def _render_calibration_variants(self):
-        calibration = self.host.feature_manager.get("calibration")
-        if "cal.next" in self.host.renderer._buttons:
-            calibration._handle_calibration_action("cal.next")
+        # nav.calibration opens the catalog's first page, so a next page is
+        # always there to show.
+        if "cal.next" not in self.host.renderer.shown_actions():
+            raise RuntimeError("Calibration catalog has no next page")
+        self.host.feature_manager.get("calibration")._handle_calibration_action("cal.next")
 
     def _open_calibration_home(self):
         calibration = self.host.feature_manager.get("calibration")
@@ -1961,11 +2218,14 @@ class ScenarioCatalog:
 
     def _open_safe_file_confirm(self):
         entries = list(getattr(self.host, "file_entries", ()))
+        # The frame loop draws the file browser, so its rows are only in the
+        # input Typer holds of the screen.
+        shown = self.host.renderer.shown_actions()
         for index, entry in enumerate(entries[:5]):
             if entry.directory:
                 continue
             action = "file.item%d" % index
-            if action not in self.host.renderer._buttons:
+            if action not in shown:
                 continue
             if not entry.path:
                 raise RuntimeError("Selected UI test file has no path")
@@ -2029,6 +2289,11 @@ class ScenarioCatalog:
             self.host._update, self.reactor.NOW)
 
     def restore_synthetic_state(self):
+        if self._motion_move_mode is not None:
+            self.host.move_mode = self._motion_move_mode
+            self._motion_move_mode = None
+        if self.frozen_error_shown:
+            self._close_frozen_error()
         if self._ui_file_view_original is not None:
             self.host.file_view = self._ui_file_view_original
         self._ui_file_view_original = None
@@ -2084,7 +2349,7 @@ class ScenarioCatalog:
                 # HEATING -> COOLING transitions.  Reopening the current page
                 # would clear the framebuffer and test navigation instead of
                 # state updates.
-                self.host.feature_manager.get("filament").update(
+                self.host.feature_manager.get("filament").update_view(
                     self.reactor.monotonic())
             else:
                 self._show(ScreenPage.FILAMENT_ACTION)
@@ -2103,16 +2368,45 @@ class ScenarioCatalog:
                 "Filament Back changed nozzle target: %.1f -> %.1f" %
                 (self.ui_filament_target, target))
 
+    def _open_motion(self):
+        self._motion_move_mode = self.host.move_mode
+        self.host._stop_joystick()
+        self.host.move_mode = "step"
+        self._show(ScreenPage.CONTROL_MOVE)
+
     def _dismiss_move_caution(self):
-        buttons = self.host.renderer._buttons
+        # The frame loop draws the Move page, caution included.
+        buttons = self.host.renderer.shown_actions()
         for action in (move_actions.CAUTION_AUTO.wire_id,
-                       move_actions.CAUTION_DISMISS.wire_id,
-                       move_actions.CAUTION_UNLOAD.wire_id):
+                       move_actions.CAUTION_UNLOAD.wire_id,
+                       SetValue(MoveState.CAUTION_ACKNOWLEDGED, True).wire_id):
             if action in buttons:
                 # Keep synthetic input on the same feedback and dispatch path
                 # as a real touch. The following Home tap is a separate step.
                 self.run._tap(action)
                 break
+
+    def _motion_ready(self):
+        return (not self.host.move_caution_signature[0]
+                and move_actions.HOME_ALL.wire_id in self.host.renderer.shown_actions())
+
+    def _motion_motors_released(self):
+        status = self.host.toolhead.get_status(self.reactor.monotonic())
+        return (not status.get("homed_axes")
+                and move_actions.HOME_XY.wire_id in self.host.renderer.shown_actions()
+                and move_actions.Z_PLUS.wire_id not in self.host.renderer.shown_actions())
+
+    def _save_motion_rehome_z(self):
+        self.motion_rehome_z = float(self.host.toolhead.get_status(
+            self.reactor.monotonic())["position"][2])
+
+    def _verify_motion_rehome(self):
+        status = self.host.toolhead.get_status(self.reactor.monotonic())
+        if set(status.get("homed_axes", "")) != {"x", "y"}:
+            raise RuntimeError("Home XY after M84 must home only XY")
+        if not math.isclose(float(status["position"][2]), self.motion_rehome_z,
+                            rel_tol=0.0, abs_tol=0.05):
+            raise RuntimeError("Home XY after M84 changed the safe Z position")
 
     def _save_motion_origin(self):
         status = self.host.toolhead.get_status(self.reactor.monotonic())
@@ -2219,8 +2513,7 @@ class ScenarioCatalog:
     def _restore_mesh_snapshot(self):
         if self._mesh_snapshot is None:
             return
-        feature = self.host.feature_manager.get("z")
-        feature._restore_z_mesh(*self._mesh_snapshot)
+        restore_active_mesh(self.host.bed_mesh, *self._mesh_snapshot)
         current = self.host.bed_mesh.get_status(
             self.reactor.monotonic()).get("profile_name", "")
         if str(current or "") != self._mesh_snapshot[1]:
@@ -2262,7 +2555,7 @@ class ScenarioCatalog:
         if not all(math.isfinite(float(value))
                    for row in matrix for value in row):
             raise RuntimeError("Mesh contains a non-finite value")
-        if "cal.mesh.discard" not in self.host.renderer._buttons:
+        if "cal.mesh.discard" not in self.host.renderer.shown_actions():
             raise RuntimeError("Mesh result has no DON'T SAVE action")
         self.test_results["mesh"] = matrix
 

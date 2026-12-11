@@ -15,8 +15,10 @@ from types import SimpleNamespace
 from unittest import mock
 from tests.feather_timelapse_test_helper import make_timelapse_state
 
+from tests.feather_render_test_helper import typer_events
 from tests.test_feather_screen import (
     blank_page,
+    paint_home,
     DeferredReactor,
     FEATHER,
     FailingGCode,
@@ -33,18 +35,36 @@ from tests.test_feather_screen import (
 )
 from ff5m_ui.move import runtime as MOVE_UI
 from ff5m_ui.heat import actions as HEAT_ACTIONS
-from ff5m_ui.printing import runtime as PRINTING_UI
 from ff5m_ui.filament import actions as FILAMENT_ACTIONS
+from ff5m_ui.filament import runtime as FILAMENT_UI
 from ff5m_ui.home import page as HOME_PAGE
 from ff5m_ui.home import state as HOME_STATE
 from ff5m_ui.z_offset import runtime as z_offset_ui
+from ff5m_ui.z_offset import actions as Z_ACTIONS
+from ff5m_ui import dialogs as dialog_ui
+from ff5m_ui.dialogs import DialogRoute
 from ff5m_ui.keys import AppPage
+from ff5m_ui.parameter_controls import parameter_action
 from feather.previews import PreviewCache
 from feather.features.filament import FilamentFeature
 from feather.calibration.z import (
     FeatherZCalibrationMixin, ZCalibrationSession)
 from feather.calibration.extruder import FeatherExtruderCalibrationMixin
-from tests.feather_render_test_helper import Bounds, RenderCapture, RenderFrame
+from tests.feather_render_test_helper import Bounds, RenderCapture, RenderFrame, page_screen, prompt_wire, shown_actions
+from tests.test_feather_workflows import attach_z_motion, base_controller, feature_on_screen
+
+
+def z_page_screen(controller, page):
+    """A screen root showing a Z calibration page as its content, with the page's
+    values written inside each paint, as FeatherScreen shows the Z feature's pages."""
+    from ui import Fill, Rect, ScreenRoot, ThemeColor
+    from ui.renderer import SCREEN_HEIGHT, SCREEN_WIDTH
+    tree, title, back, values = controller._z_page_content(page)
+    root = ScreenRoot(controller.renderer, Fill(ThemeColor.BACKGROUND), Rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT),
+                      AppPage.SCREEN_ROOT, write_content=lambda: tree.state.update(values()))
+    root.replace_content(tree, title=title, back=back)
+    root.paint()
+    return root
 
 
 class ScenarioController(FeatherZCalibrationMixin,
@@ -56,24 +76,69 @@ class ScenarioController(FeatherZCalibrationMixin,
     timelapse_state = make_timelapse_state()
     touch_available = None
     system_shutdown_active = False
+    toast_until = 0.0
+    toast_message = ""
 
 
 class BedMeshState(StatusObject):
     def __init__(self, mesh_object, profile_name):
         super().__init__({"profile_name": profile_name, "profiles": {}})
         self.z_mesh = mesh_object
-        self.profile_name = profile_name
+        self.pmgr = SimpleNamespace(current_profile=profile_name)
         self.restored = []
+
+    def get_mesh(self):
+        return self.z_mesh
 
     def set_mesh(self, mesh_object):
         self.z_mesh = mesh_object
+        self.status["profile_name"] = (
+            self.pmgr.current_profile if mesh_object is not None else "")
         self.restored.append(mesh_object)
 
 
+def drawn_toggle(controller, action):
+    return RenderFrame(controller.draw_batches[-1], controller.renderer).toggle(action)
+
+
+def calibration_confirmation(kind, *, with_materials=True):
+    controller = base_controller()
+    controller.heating_profiles = (
+        {"PLA": (205, 60), "PETG": (245, 75), "ABS": (255, 95),
+         "TPU": (225, 45), "ABS-PC": (260, 100)}
+        if with_materials else {}
+    )
+    controller.heating_materials = tuple(controller.heating_profiles)
+    controller.extruder = SimpleNamespace(heater=SimpleNamespace(max_temp=280))
+    controller.heater_bed = SimpleNamespace(max_temp=120)
+    controller.params = SimpleNamespace(variables={"clear_cooldown_temp": 135})
+    controller._forge_shaper = lambda: None
+    controller.last_action_time = -100
+    controller.page = FEATHER.ScreenPage.CALIBRATION_CONFIRM
+    feature, capture = feature_on_screen(controller, "calibration")
+    feature.calibration_kind = kind
+    controller._render_screen()
+    return controller, feature, capture
+
+
+def tap_calibration(controller, action):
+    controller.reactor.now += 1
+    controller._dispatch_action(action)
+    controller._render_screen()
+
+
 class ControllerSafetyTest(unittest.TestCase):
-    def test_pressure_redraw_keeps_active_joystick_and_current_cursor(self):
+    def test_transport_completion_reaches_loaded_features_with_its_token(self):
+        controller = ScenarioController.__new__(ScenarioController)
+        controller.feature_manager = SimpleNamespace(notify=mock.Mock())
+        controller._renderer_sent("3:17", 12.5)
+        controller.feature_manager.notify.assert_called_once_with(
+            "on_render_sent", "3:17", 12.5)
+
+    def test_restart_redraw_keeps_active_joystick_and_current_cursor(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
+        capture = RenderCapture(controller.renderer)
         controller.reactor = Reactor()
         controller.print_state = FEATHER.PrintState.IDLE
         controller.page = FEATHER.ScreenPage.CONTROL_MOVE
@@ -88,13 +153,15 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.joystick_timer_active = True
         controller._stop_joystick = mock.Mock()
         controller._show_page = mock.Mock()
-        controller._render_move()
-        controller.renderer._batch_queue.get(timeout=0)
+        controller._render_screen()
+        capture.submitted.clear()
+        capture.batches.clear()
 
-        controller._redraw_after_dropped_frame()
+        # As the renderer handles Typer's restart notice.
+        controller._screen_root.restarted()
+        controller._renderer_restarted()
 
-        batch = controller.renderer._batch_queue.get(timeout=0)
-        self.assertIn(controller.renderer.joystick_knob(150, 200)[1], batch.commands)
+        self.assertIn(controller.renderer.joystick_knob(150, 200)[1], capture.batches[-1])
         self.assertEqual(MOVE_UI.JOYSTICK_PAGE.state[MOVE_UI.MoveState.CURSOR],
                          controller.joystick_cursor)
         self.assertTrue(controller.joystick_timer_active)
@@ -114,7 +181,7 @@ class ControllerSafetyTest(unittest.TestCase):
             self.assertIn(wire_id, available)
 
     def test_home_semantic_route_preserves_existing_navigation(self):
-        controller = ScenarioController.__new__(ScenarioController)
+        controller = base_controller()
         controller.page = FEATHER.ScreenPage.IDLE_HOME
         controller._cancel_delayed_tasks = mock.Mock()
         shown = []
@@ -156,6 +223,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
     def test_home_cards_register_navigation_without_icon_font(self):
         controller = ScenarioController.__new__(ScenarioController)
+        controller._last_dashboard = None
         controller.page = FEATHER.ScreenPage.IDLE_HOME
         controller.renderer = FEATHER.FeatherRenderer()
         controller.reactor = Reactor()
@@ -169,18 +237,17 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.last_job_name = "NONE"
         controller._current_material = lambda: "PLA"
         controller._read_text = lambda _path: ""
-        controller._refresh_local_timezone = lambda: None
         batches = RenderCapture(controller.renderer).batches
 
-        controller._render_home()
+        controller._render_screen()
 
         drawing = "\n".join(batches[0])
         self.assertNotIn("Typicons", drawing)
-        self.assertIn("nav.menu", controller.renderer._buttons)
+        shown = shown_actions(controller._screen_root)
         for action in (
-                "nav.heat", "nav.network", "nav.job",
+                "nav.menu", "nav.heat", "nav.network", "nav.job",
                 "home.last_job", "nav.filament", "nav.move"):
-            self.assertIn(action, [region.action for region in controller.renderer.hitboxes])
+            self.assertIn(action, shown)
 
     def test_move_caution_loads_existing_auto_bed_profile(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -226,8 +293,8 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.bed_mesh = StatusObject({
             "profile_name": "", "profiles": {"auto": {"points": []}}})
         controller.move_caution_acknowledged = False
-        low = (0.0, 0.0, 4.99, "HOMED: XYZ", True, True)
-        safe = (0.0, 0.0, 5.0, "HOMED: XYZ", True, True)
+        low = (0.0, 0.0, 4.99, True, True, True)
+        safe = (0.0, 0.0, 5.0, True, True, True)
 
         self.assertEqual(controller._move_caution_state(low, 0),
                          (True, "available"))
@@ -246,15 +313,9 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.renderer = FEATHER.FeatherRenderer()
         called = []
         routes = {
-            FEATHER.ScreenPage.IDLE_HOME: "_render_home",
             FEATHER.ScreenPage.MAIN_MENU: "_render_main_menu",
             FEATHER.ScreenPage.CONTROL_HOME: "_render_control_home",
             FEATHER.ScreenPage.FILE_BROWSER: "_render_file_browser",
-            FEATHER.ScreenPage.FILE_CONFIRM: "_render_file_confirm",
-            FEATHER.ScreenPage.PRINTING: "_render_print_page",
-            FEATHER.ScreenPage.PAUSED: "_render_print_page",
-            FEATHER.ScreenPage.CONTROL_MOVE: "_render_move",
-            FEATHER.ScreenPage.CONTROL_HEAT: "_render_heat",
             FEATHER.ScreenPage.CALIBRATION_HOME: "_render_calibration_home",
             FEATHER.ScreenPage.CALIBRATION_GUIDE: "_render_calibration_guide",
             FEATHER.ScreenPage.EXTRUDER_CALIBRATION:
@@ -266,25 +327,26 @@ class ControllerSafetyTest(unittest.TestCase):
             FEATHER.ScreenPage.SAFE_Z_BRIEFING: "_render_safe_z_briefing",
             FEATHER.ScreenPage.SAFE_Z_CALIBRATION: "_render_safe_z",
             FEATHER.ScreenPage.LIVE_Z_OFFSET: "_render_live_z_offset",
-            FEATHER.ScreenPage.CALIBRATION_CONFIRM: "_render_calibration_confirm",
             FEATHER.ScreenPage.CALIBRATION_PROGRESS: "_render_calibration_progress",
             FEATHER.ScreenPage.CALIBRATION_RESULT: "_render_calibration_result",
             FEATHER.ScreenPage.SETTINGS: "_render_settings",
             FEATHER.ScreenPage.MOD_SETTINGS: "_render_mod_settings",
             FEATHER.ScreenPage.PARAMETER_OPTIONS: "_render_parameter_options",
             FEATHER.ScreenPage.MOD_VALUE: "_render_mod_value",
-            FEATHER.ScreenPage.NETWORK_HOME: "_render_network_home",
-            FEATHER.ScreenPage.WIFI_SCAN: "_render_wifi_scan",
             FEATHER.ScreenPage.WIFI_PASSWORD: "_render_keyboard",
             FEATHER.ScreenPage.NETWORK_PROGRESS: "_render_network_progress",
-            FEATHER.ScreenPage.RECOVERY_PROMPT: "_render_recovery_prompt",
-            FEATHER.ScreenPage.RECOVERY_CONFIRM: "_render_recovery_confirm",
         }
         feature_pages = {
             page for spec in FEATHER.FEATURE_SPECS for page in spec.pages
         }
 
         class Feature:
+            def page_content(self, page):
+                return None
+
+            def write_page_values(self, page):
+                pass
+
             def render(self, page):
                 getattr(controller, routes[page])()
 
@@ -298,7 +360,28 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.feature_manager = FeatureManager()
         for method in set(routes.values()):
             setattr(controller, method,
-                    lambda method=method: called.append(method))
+                    lambda method=method, **kwargs: called.append(method))
+        controller._ensure_file_entries = lambda: None
+        # Declarative pages are the screen content themselves.
+        contents = {
+            FEATHER.ScreenPage.IDLE_HOME: "_home_content",
+            FEATHER.ScreenPage.CONTROL_HEAT: "_heat_content",
+            FEATHER.ScreenPage.PRINTING: "_print_content",
+            FEATHER.ScreenPage.PAUSED: "_print_content",
+            FEATHER.ScreenPage.RECOVERY_PROMPT: "_recovery_content",
+            FEATHER.ScreenPage.RECOVERY_CONFIRM: "_recovery_content",
+            FEATHER.ScreenPage.OPERATION_CANCEL: "_cancel_content",
+        }
+        for method in contents.values():
+            setattr(controller, method, lambda method=method: (
+                called.append(method), (controller._page_surface, None, False))[1])
+        controller._write_dashboard = lambda eventtime: False
+        controller._write_heat_values = lambda eventtime: False
+        controller._write_print_values = lambda eventtime, due: None
+        controller._write_recovery_values = lambda: None
+        controller._write_cancel_values = lambda: None
+        controller.reactor = Reactor()
+        routes.update(contents)
         for page, method in routes.items():
             called[:] = []
             controller._show_page(page)
@@ -317,7 +400,8 @@ class ControllerSafetyTest(unittest.TestCase):
                 "nav.menu", 648, 9, 132, 38, "MENU")
             drawing.extend(commands)
 
-        controller._render_home = render_home
+        paint_home(controller, render_home)
+        controller.reactor = Reactor()
 
         controller._show_page(FEATHER.ScreenPage.IDLE_HOME)
 
@@ -491,6 +575,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller = ScenarioController.__new__(ScenarioController)
         controller.page = FEATHER.ScreenPage.IDLE_HOME
         controller.renderer = FEATHER.FeatherRenderer()
+        controller.reactor = Reactor()
         batches = RenderCapture(controller.renderer).batches
         controller.extruder = StatusObject({"temperature": 20.0, "target": 0.0})
         controller.heater_bed = StatusObject({"temperature": 21.0, "target": 0.0})
@@ -504,7 +589,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
         with mock.patch.object(
                 HOME_STATE.time, "strftime", return_value="20:00"):
-            controller._update_dashboard(100)
+            controller._render_screen()
             initial_state = controller._last_dashboard
             controller.extruder.status["temperature"] = 22.0
             controller._update_dashboard(101)
@@ -565,9 +650,8 @@ class ControllerSafetyTest(unittest.TestCase):
         })
         controller._last_dashboard = None
         controller._read_text = lambda path: ""
-        controller._refresh_local_timezone = lambda: None
 
-        controller._render_home()
+        controller._render_screen()
 
         drawing = "\n".join("\n".join(batch) for batch in batches)
         for value in (
@@ -632,26 +716,25 @@ class ControllerSafetyTest(unittest.TestCase):
         controller._handle_calibration_action("cal.axes")
         self.assertEqual(pages[-1], FEATHER.ScreenPage.CALIBRATION_GUIDE)
 
-    def test_pid_confirm_uses_selected_material_temperature(self):
-        controller = ScenarioController.__new__(ScenarioController)
-        controller.renderer = FEATHER.FeatherRenderer()
-        batches = RenderCapture(controller.renderer).batches
-        controller.calibration_kind = "pid_bed"
-        controller.calibration_material = "PETG"
-        controller._limited_preheat = lambda material: (250, 70)
+    def test_pid_confirmation_updates_the_target_when_material_changes(self):
+        for kind, first, alternative in (("pid_bed", "60 C", "75 C"),
+                                         ("pid_extruder", "205 C", "245 C")):
+            with self.subTest(kind=kind):
+                controller, feature, capture = calibration_confirmation(kind)
+                self.assertTrue(capture.latest.has_text(first))
+                self.assertNotIn("cal.clean.skip", shown_actions(controller._screen_root))
 
-        controller._render_calibration_confirm()
+                tap_calibration(controller, "cal.material.PETG")
 
-        drawing = "\n".join(batches[-1])
-        self.assertIn("cal.material.PETG", drawing)
-        self.assertNotIn("cal.clean.skip", drawing)
+                self.assertEqual(feature.calibration_material, "PETG")
+                self.assertTrue(capture.latest.has_text(alternative))
 
     def test_pid_workflows_use_supported_macros(self):
         cases = (
             ("pid_bed",
-             ["PID_TUNE_BED TEMPERATURE=70", "TURN_OFF_HEATERS"]),
+             ["PID_TUNE_BED TEMPERATURE=70", "M140 S0", "_SCHEDULE_MOTOR_OFF"]),
             ("pid_extruder",
-             ["PID_TUNE_EXTRUDER TEMPERATURE=250", "TURN_OFF_HEATERS"]),
+             ["PID_TUNE_EXTRUDER TEMPERATURE=250", "M104 S0", "_SCHEDULE_MOTOR_OFF"]),
         )
         for kind, expected in cases:
             with self.subTest(kind=kind):
@@ -705,17 +788,12 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.z_calibration.begin(
             0.125, None, "adaptive", -0.25, True)
 
-        controller._render_z_summary()
+        root = z_page_screen(controller, FEATHER.ScreenPage.Z_OFFSET_SUMMARY)
 
-        actions = (
-            "z.zone.front_left", "z.zone.front_right", "z.zone.center",
-            "z.zone.rear_left", "z.zone.rear_right")
-        keys = []
-        for action in actions:
-            keys.append(next(
-                key for key in controller.renderer._buttons
-                if key == action or key.startswith(action + ".")))
-        rectangles = [controller.renderer._buttons[key][:4] for key in keys]
+        zones = ("front_left", "front_right", "center", "rear_left", "rear_right")
+        regions = root.shown_input()["base"]
+        rectangles = [next(region[1:5] for region in regions if region[0] == Z_ACTIONS.ZONE_ACTIONS[zone].wire_id)
+                      for zone in zones]
         for index, rectangle in enumerate(rectangles):
             for other in rectangles[index + 1:]:
                 self.assertFalse(UI.rectangles_overlap(rectangle, other))
@@ -727,19 +805,17 @@ class ControllerSafetyTest(unittest.TestCase):
             "axis_maximum": (125, 125, 230),
         })
         controller.renderer = FEATHER.FeatherRenderer()
-        batches = RenderCapture(controller.renderer).batches
+        RenderCapture(controller.renderer)
         controller.reactor = Reactor()
         controller.z_calibration = ZCalibrationSession()
         controller.z_calibration.begin(0.0, None, "", -0.25, False)
         controller.z_calibration.choose_zone("center")
-        controller._z_weight_gauge_commands = lambda eventtime: []
 
-        controller._render_z_paper()
+        shown = shown_actions(z_page_screen(controller, FEATHER.ScreenPage.Z_OFFSET_PAPER))
 
-        drawing = "\n".join(batches[-1])
-        self.assertIn("z.move_safe_half", drawing)
-        for action in ("z.closer", "z.farther", "z.reset", "z.accept"):
-            self.assertNotIn(action, drawing)
+        self.assertIn(Z_ACTIONS.MOVE_SAFE_HALF.wire_id, shown)
+        for action in (Z_ACTIONS.CLOSER, Z_ACTIONS.FARTHER, Z_ACTIONS.RESET, Z_ACTIONS.ACCEPT):
+            self.assertNotIn(action.wire_id, shown)
 
     def test_safe_z_pages_explain_measurement_and_gate_adjustment_until_probe(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -754,26 +830,25 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.z_calibration.begin(
             0.0, None, "", -0.25, False, safe_z=8.0)
 
-        controller._render_safe_z_briefing()
-        briefing = "\n".join(batches[-1])
+        briefing = shown_actions(z_page_screen(controller, FEATHER.ScreenPage.SAFE_Z_BRIEFING))
         self.assertEqual(
             controller._safe_z_briefing_ui_state()[
                 z_offset_ui.SafeBriefingState.CURRENT], 8.0)
-        self.assertIn("z.safe.skip", briefing)
-        self.assertIn("z.safe.calibrate", briefing)
+        self.assertIn(Z_ACTIONS.SAFE_SKIP.wire_id, briefing)
+        self.assertIn(Z_ACTIONS.SAFE_CALIBRATE.wire_id, briefing)
 
-        controller._render_safe_z()
-        before_probe = "\n".join(batches[-1])
-        self.assertIn("z.safe.probe", before_probe)
-        for action in ("z.safe.lower", "z.safe.higher", "z.safe.save"):
-            self.assertNotIn(action, before_probe)
+        root = z_page_screen(controller, FEATHER.ScreenPage.SAFE_Z_CALIBRATION)
+        before_probe = shown_actions(root)
+        adjust = (Z_ACTIONS.SAFE_LOWER, Z_ACTIONS.SAFE_HIGHER, Z_ACTIONS.SAFE_SAVE)
+        self.assertIn(Z_ACTIONS.SAFE_PROBE.wire_id, before_probe)
+        for action in adjust:
+            self.assertNotIn(action.wire_id, before_probe)
 
         controller.z_calibration.set_safe_z_trigger(-0.4)
-        controller._render_safe_z()
-        after_probe = "\n".join(batches[-1])
-        self.assertIn("4.600 MM", after_probe)
-        for action in ("z.safe.lower", "z.safe.higher", "z.safe.save"):
-            self.assertIn(action, after_probe)
+        root.paint()
+        self.assertIn("4.600 MM", "\n".join(batches[-1]))
+        for action in adjust:
+            self.assertIn(action.wire_id, shown_actions(root))
 
     def test_live_z_offset_page_separates_saved_current_and_unsaved(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -1074,80 +1149,52 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertTrue(
             any("-c %s" % danger_color in line for line in danger))
 
-    def test_screw_calibration_confirm_offers_clean_and_cooldown_paths(self):
-        controller = ScenarioController.__new__(ScenarioController)
-        controller.renderer = FEATHER.FeatherRenderer()
-        capture = RenderCapture(controller.renderer)
-        controller.calibration_kind = "screws"
-        controller.calibration_material = "PETG"
-        controller.params = SimpleNamespace(variables={"clear_cooldown_temp": 135})
-        controller._limited_preheat = lambda material: (245, 75)
+    def test_optional_cleaning_switches_to_cooldown_and_keeps_the_material(self):
+        for kind in ("screws", "z"):
+            with self.subTest(kind=kind):
+                controller, feature, capture = calibration_confirmation(kind)
+                tap_calibration(controller, "cal.material.PETG")
+                self.assertTrue(capture.latest.has_text("245 C"))
+                self.assertTrue(capture.latest.has_text("75 C"))
 
-        controller.calibration_clean_nozzle = True
-        controller._render_calibration_confirm()
-        self.assertEqual(
-            controller.renderer._buttons["cal.material.PETG"][5],
-            "selected")
-        self.assertEqual(
-            controller.renderer._buttons["cal.clean.skip"][5], "enabled")
-        self.assertIn("cal.material.ABS-PC", controller.renderer._buttons)
-        self.assertIn("cal.confirm", controller.renderer._buttons)
-        self.assertTrue(capture.latest.has_text("CLEANING FOR PETG (245 C / 75 C)"))
+                tap_calibration(controller, "cal.clean.skip")
 
-        controller.calibration_clean_nozzle = False
-        controller._render_calibration_confirm()
-        self.assertTrue(capture.latest.has_text("SKIP CLEANING, HEAT UP TO 135 C"))
-        self.assertEqual(
-            controller.renderer._buttons["cal.clean.skip"][5], "selected")
-        self.assertTrue(all(
-            spec[5] != "selected"
-            for action, spec in controller.renderer._buttons.items()
-            if action.startswith("cal.material.")))
-        controller.params.variables["clear_cooldown_temp"] = 165
-        controller._render_calibration_confirm()
-        self.assertTrue(capture.latest.has_text("SKIP CLEANING, HEAT UP TO 165 C"))
+                self.assertFalse(feature.calibration_clean_nozzle)
+                self.assertEqual(feature.calibration_material, "PETG")
+                self.assertTrue(capture.latest.has_text("135 C"))
+                self.assertFalse(capture.latest.has_text("75 C"))
 
-    def test_mesh_cleaning_uses_complete_shared_material_selector(self):
-        controller = ScenarioController.__new__(ScenarioController)
-        controller.renderer = FEATHER.FeatherRenderer()
-        RenderCapture(controller.renderer)
-        controller.calibration_kind = "mesh"
-        controller.calibration_material = "ABS-PC"
+                controller.params.variables["clear_cooldown_temp"] = 165
+                controller._render_screen()
+                self.assertTrue(capture.latest.has_text("165 C"))
 
-        controller._render_calibration_confirm()
+                tap_calibration(controller, "cal.material.PETG")
+                self.assertTrue(feature.calibration_clean_nozzle)
+                self.assertTrue(capture.latest.has_text("245 C"))
 
-        for material in controller.heating_materials:
-            self.assertIn(
-                "cal.material.%s" % material, controller.renderer._buttons)
-        self.assertEqual(
-            controller.renderer._buttons["cal.material.ABS-PC"][5],
-            "selected")
+    def test_mesh_confirmation_exposes_every_configured_material(self):
+        controller, feature, capture = calibration_confirmation("mesh")
+        actions = shown_actions(controller._screen_root)
+        self.assertTrue({f"cal.material.{material}" for material in controller.heating_materials} <= actions)
+        self.assertNotIn("cal.clean.skip", actions)
+        tap_calibration(controller, "cal.material.ABS-PC")
+        self.assertEqual(feature.calibration_material, "ABS-PC")
+        self.assertTrue(capture.latest.has_text("260 C"))
 
-    def test_empty_heating_disables_mesh_but_preserves_no_clean_screws(self):
-        controller = ScenarioController.__new__(ScenarioController)
-        controller.params = SimpleNamespace(variables={"clear_cooldown_temp": 135})
-        controller.heating_materials = ()
-        controller.heating_profiles = {}
-        controller.renderer = FEATHER.FeatherRenderer()
-        batches = RenderCapture(controller.renderer).batches
-        controller.calibration_material = "n/a"
-        controller.calibration_clean_nozzle = True
-
-        controller.calibration_kind = "mesh"
-        controller._render_calibration_confirm()
-        mesh = "\n".join(batches[-1])
-        self.assertNotIn("cal.material.", mesh)
-        self.assertNotIn(":cal.confirm", mesh)
-
-        controller.calibration_kind = "screws"
-        controller._render_calibration_confirm()
-        screws = "\n".join(batches[-1])
-        self.assertIn("cal.clean.skip", screws)
-        self.assertNotIn(":cal.confirm", screws)
-        controller.calibration_clean_nozzle = False
-        controller._render_calibration_confirm()
-        screws = "\n".join(batches[-1])
-        self.assertIn(":cal.confirm", screws)
+    def test_empty_heating_only_allows_starting_after_an_available_skip(self):
+        for kind in ("mesh", "pid_bed", "pid_extruder", "screws", "z"):
+            with self.subTest(kind=kind):
+                controller, feature, _ = calibration_confirmation(kind, with_materials=False)
+                actions = shown_actions(controller._screen_root)
+                self.assertNotIn("cal.confirm", actions)
+                self.assertFalse(any(action.startswith("cal.material.") for action in actions))
+                if kind in ("screws", "z"):
+                    self.assertIn("cal.clean.skip", actions)
+                    tap_calibration(controller, "cal.clean.skip")
+                    self.assertFalse(feature.calibration_clean_nozzle)
+                    self.assertIn("cal.confirm", shown_actions(controller._screen_root))
+                else:
+                    self.assertNotIn("cal.clean.skip", actions)
 
     def test_screw_calibration_marks_only_current_phase_with_accent(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -1289,49 +1336,53 @@ class ControllerSafetyTest(unittest.TestCase):
                     "danger")
                 self.assertIn("global.abort", controller.renderer._buttons)
 
-    def test_z_preparation_has_clean_and_no_clean_command_paths(self):
-        controller = ScenarioController.__new__(ScenarioController)
-        controller.reactor = Reactor()
-        controller.toolhead = StatusObject({
-            "axis_minimum": (-125, -125, -10),
-            "axis_maximum": (125, 125, 230),
-        })
-        controller.calibration_material = "ABS-PC"
-        controller._limited_preheat = lambda material: (270, 105)
-        controller.params = type("Params", (), {
-            "variables": {"clear_cooldown_temp": 120, "safe_z": 12.5}})()
+    def test_z_preparation_leaves_safe_height_and_tared_load_cell(self):
+        for clean in (True, False):
+            with self.subTest(clean=clean):
+                controller = ScenarioController.__new__(ScenarioController)
+                controller.reactor = Reactor()
+                controller.gcode = GCodeRecorder()
+                controller.toolhead = StatusObject({
+                    "homed_axes": "xyz", "position": (0., 0., 2., 0.),
+                    "axis_minimum": (-125, -125, -10),
+                    "axis_maximum": (125, 125, 230),
+                })
+                controller.calibration_material = "ABS-PC"
+                controller._limited_preheat = lambda material: (270, 105)
+                controller.params = SimpleNamespace(variables={
+                    "clear_cooldown_temp": 120, "safe_z": 12.5})
+                controller.calibration_clean_nozzle = clean
+                motion = attach_z_motion(controller)
+                motion.run("SET_GCODE_OFFSET Z=3\nG92 Z30\nG91")
+                nozzle = SimpleNamespace(target=0., temperature=25.)
+                tare_state = []
 
-        controller.calibration_clean_nozzle = True
-        clean = controller._z_preparation_command()
-        self.assertIn(
-            "CLEAR_NOZZLE EXTRUDER_TEMP=270 BED_TEMP=105", clean)
-        self.assertIn("_CONTEXT_BEGIN TYPE=z_offset", clean)
-        self.assertIn("_CONTEXT_STATE NAME=TARING", clean)
-        self.assertIn("_CONTEXT_END", clean)
-        self.assertIn("MOVE_SAFE Z=12.5 ABSOLUTE=1 F=600", clean)
-        self.assertIn("LOAD_CELL_TARE", clean)
+                def set_target(gcmd):
+                    nozzle.target = gcmd.get_float("S")
 
-        controller.calibration_clean_nozzle = False
-        no_clean = controller._z_preparation_command()
-        self.assertIn("M104 S120", no_clean)
-        self.assertIn("_HOME_IF_NEEDED", no_clean)
-        self.assertIn(
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=120", no_clean)
-        self.assertIn("_CONTEXT_STATE NAME=HEATING", no_clean)
-        self.assertNotIn("_CONTEXT_STATE NAME=HOMING", no_clean)
-        self.assertNotIn("\nG28\n", no_clean)
-        self.assertNotIn("M140", no_clean)
-        self.assertNotIn("CLEAR_NOZZLE", no_clean)
-        self.assertIn("MOVE_SAFE Z=12.5 ABSOLUTE=1 F=600", no_clean)
-        self.assertIn("LOAD_CELL_TARE", no_clean)
-        commands = no_clean.splitlines()
-        ordered = (
-            "M104 S120", "_HOME_IF_NEEDED", "MOVE_SAFE Z=12.5 ABSOLUTE=1 F=600", "M400",
-            "_WAIT_TEMPERATURE CMD=M104 VALUE=120 BELOW=2 ABOVE=3",
-            "LOAD_CELL_TARE",
-        )
-        positions = [commands.index(command) for command in ordered]
-        self.assertEqual(positions, sorted(positions))
+                def wait_temperature(gcmd):
+                    nozzle.target = nozzle.temperature = gcmd.get_float("VALUE")
+
+                def tare(gcmd):
+                    tare_state.append((motion.toolhead.position[2], nozzle.temperature))
+
+                motion.gcode.register_command("M104", set_target)
+                motion.gcode.register_command("_WAIT_TEMPERATURE", wait_temperature)
+                motion.gcode.register_command("LOAD_CELL_TARE", None)
+                motion.gcode.register_command("LOAD_CELL_TARE", tare)
+
+                controller.gcode.run_script_from_command(controller._z_preparation_command())
+
+                self.assertEqual(motion.toolhead.position[:3], [0., 0., 12.5])
+                self.assertEqual(len(tare_state), 1)
+                self.assertEqual(tare_state[0][0], 12.5)
+                self.assertFalse(motion.toolhead.homes)
+                if clean:
+                    self.assertEqual(motion.cleaning_temperatures, (270., 105.))
+                else:
+                    self.assertIsNone(motion.cleaning_temperatures)
+                    self.assertEqual(nozzle.target, 120.)
+                    self.assertEqual(tare_state[0][1], 120.)
 
     def test_z_progress_stages_match_cleaning_choice(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -1412,7 +1463,7 @@ class ControllerSafetyTest(unittest.TestCase):
             "_SET_GCODE_OFFSET Z=-0.187000 MOVE=0",
         ])
         self.assertIs(controller.bed_mesh.z_mesh, mesh_object)
-        self.assertEqual(controller.bed_mesh.profile_name, "temporary")
+        self.assertEqual(controller.bed_mesh.get_status(0)["profile_name"], "temporary")
         self.assertFalse(controller.z_calibration.active)
 
     def test_z_normal_exit_restores_absent_named_and_temporary_mesh(self):
@@ -1426,21 +1477,28 @@ class ControllerSafetyTest(unittest.TestCase):
                 controller.toolhead = StatusObject({
                     "homed_axes": "xyz",
                     "position": (0.0, 0.0, 0.2, 0.0)})
-                controller.bed_mesh = BedMeshState(None, "")
+                controller.bed_mesh = BedMeshState(object(), "runner-kamp")
                 controller.z_calibration = ZCalibrationSession()
                 controller.z_calibration.begin(
                     0.321, original, profile, -0.25, False)
 
+                motion = attach_z_motion(controller)
+                motion.run("G92 Z25\nG91")
+                nozzle = SimpleNamespace(target=200.)
+                motion.gcode.register_command("TURN_OFF_HEATERS",
+                    lambda gcmd: setattr(nozzle, "target", 0.))
+                motion.gcode.register_command("M104",
+                    lambda gcmd: setattr(nozzle, "target", gcmd.get_float("S")))
+
                 controller._finish_z_calibration(None)
 
-                command = "\n".join(controller.gcode.commands)
-                self.assertIn(
-                    "MOVE_SAFE Z=10 ABSOLUTE=1 F=600", command)
-                self.assertIn("TURN_OFF_HEATERS", command)
-                self.assertIn(
-                    "_SET_GCODE_OFFSET Z=+0.321000 MOVE=0", command)
+                self.assertEqual(motion.toolhead.position[:3], [0., 0., 10.])
+                self.assertTrue(motion.motor_off_scheduled)
+                self.assertEqual(nozzle.target, 200.)
+                self.assertAlmostEqual(motion.move.get_status()["homing_origin"].z, 0.321)
                 self.assertIs(controller.bed_mesh.z_mesh, original)
-                self.assertEqual(controller.bed_mesh.profile_name, profile)
+                self.assertEqual(controller.bed_mesh.get_status(0)["profile_name"], profile)
+                self.assertEqual(controller.bed_mesh.pmgr.current_profile, profile)
                 self.assertFalse(controller.z_calibration.active)
 
     def test_z_save_applies_runtime_persists_offset_and_auto_load(self):
@@ -1460,7 +1518,8 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertIn("_SET_GCODE_OFFSET Z=+0.123000 MOVE=0", command)
         self.assertIn("SET_MOD PARAM=z_offset VALUE=0.123", command)
         self.assertIn("SET_MOD PARAM=load_zoffset VALUE=1", command)
-        self.assertIn("TURN_OFF_HEATERS", command)
+        self.assertIn("_SCHEDULE_MOTOR_OFF", command)
+        self.assertNotIn("TURN_OFF_HEATERS", command)
 
     def test_z_pressure_dialog_is_suppressed_during_probe_then_rearms(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -1494,7 +1553,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.weight_sensor.status["temperature"] = 850.0
         self.assertTrue(controller._check_z_pressure(103.0))
 
-    def test_z_cancelled_preparation_turns_off_heaters_and_restores_state(self):
+    def test_z_cancelled_cooldown_turns_off_nozzle_and_restores_state(self):
         class AbortPreparation:
             def __init__(self):
                 self.commands = []
@@ -1529,12 +1588,14 @@ class ControllerSafetyTest(unittest.TestCase):
 
         controller._run_z_calibration_preparation(100.0)
 
-        self.assertEqual(len(controller.gcode.commands), 4)
         cleanup = "\n".join(controller.gcode.commands[1:])
-        self.assertIn("TURN_OFF_HEATERS", cleanup)
+        self.assertIn("M104 S0", cleanup)
+        self.assertNotIn("TURN_OFF_HEATERS", cleanup)
+        self.assertNotIn("M140 S0", cleanup)
+        self.assertIn("_SCHEDULE_MOTOR_OFF", cleanup)
         self.assertIn("_SET_GCODE_OFFSET Z=+0.111000 MOVE=0", cleanup)
         self.assertIs(controller.bed_mesh.z_mesh, original_mesh)
-        self.assertEqual(controller.bed_mesh.profile_name, "adaptive")
+        self.assertEqual(controller.bed_mesh.get_status(0)["profile_name"], "adaptive")
         self.assertEqual(len(messages), 1)
         self.assertEqual(messages[0][1], FEATHER.ScreenPage.CALIBRATION_HOME)
 
@@ -1637,10 +1698,12 @@ class ControllerSafetyTest(unittest.TestCase):
             "restore_button": lambda self, action: events.append(("up", action)),
         })()
         controller._dispatch_action = lambda action: self.fail("feedback dispatched an action")
-        controller._handle_button_feedback("button 1:nav.control down")
+        controller._handle_button_feedback(
+            *typer_events(controller.renderer.decode_action, "button 1:nav.control down"))
         self.assertEqual(events, [("down", "nav.control")])
         self.assertEqual(controller.last_touch_time, 10.0)
-        controller._handle_button_feedback("button 1:nav.control up")
+        controller._handle_button_feedback(
+            *typer_events(controller.renderer.decode_action, "button 1:nav.control up"))
         self.assertEqual(events, [("down", "nav.control"), ("up", "nav.control")])
 
     def test_frozen_error_button_shows_pressed_feedback(self):
@@ -1648,36 +1711,40 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.reactor = Reactor()
         controller.dimmed = False
         controller.renderer = FEATHER.FeatherRenderer()
+        capture = RenderCapture(controller.renderer)
         controller.renderer.send(controller.renderer.dialog(
             "MCU restart required", (),
             (("error.firmware_restart", "FIRMWARE RESTART", "danger"),)))
-        controller.renderer._batch_queue.get(timeout=0)
+        capture.get()
         controller.renderer.freeze_output()
 
-        controller._handle_button_feedback(
-            "button 0:error.firmware_restart down")
+        controller._handle_button_feedback(*typer_events(
+            controller.renderer.decode_action, "button 0:error.firmware_restart down"))
 
         self.assertTrue(controller.renderer.output_frozen)
-        pressed = controller.renderer._batch_queue.get(timeout=0)
+        pressed = capture.get()
         self.assertIsNotNone(pressed)
         self.assertIn(
             "--background " + controller.renderer.color(
                 UI.ThemeColor.PRESSED_BACKGROUND), pressed.commands[0])
         self.assertFalse(any("--id " in command for command in pressed.commands))
 
-        controller._handle_button_feedback(
-            "button 0:error.firmware_restart up")
+        controller._handle_button_feedback(*typer_events(
+            controller.renderer.decode_action, "button 0:error.firmware_restart up"))
 
         self.assertTrue(controller.renderer.output_frozen)
-        restored = controller.renderer._batch_queue.get(timeout=0)
+        restored = capture.get()
         self.assertIsNotNone(restored)
         self.assertNotEqual(pressed.commands, restored.commands)
 
-    def test_stale_or_malformed_button_feedback_is_ignored(self):
+    def test_stale_button_feedback_is_ignored(self):
         controller = ScenarioController.__new__(ScenarioController)
-        controller.renderer = type("Renderer", (), {"decode_action": lambda self, action: None})()
-        for line in ("button stale down", "button stale up", "button", "button x invalid"):
-            controller._handle_button_feedback(line)
+        controller.renderer = type("Renderer", (), {
+            "flash_button": lambda renderer, action: self.fail("stale feedback drawn"),
+            "restore_button": lambda renderer, action: self.fail("stale feedback drawn"),
+        })()
+        for event in typer_events(lambda wire: None, "button stale down", "button stale up"):
+            controller._handle_button_feedback(event)
 
     def test_homing_progress_keeps_global_abort_registered(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -1761,8 +1828,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
         drawing = "\n".join(batches[0])
         self.assertIn('-t "40%"', drawing)
-        self.assertIn("settings.sound", controller.renderer._toggles)
-        self.assertTrue(controller.renderer._toggles["settings.sound"][4])
+        self.assertTrue(RenderFrame(batches[0], controller.renderer).toggle("settings.sound").active)
         for action in (
                 "settings.brightness.minus", "settings.brightness.plus",
                 "settings.led.minus", "settings.led.plus",
@@ -1783,8 +1849,8 @@ class ControllerSafetyTest(unittest.TestCase):
         first = "\n".join(controller.draw_batches[-1])
         self.assertIn("01-05 / 07", first)
         self.assertEqual(
-            set(controller.renderer._toggles),
-            {"mod.item.%d" % index for index in range(5)})
+            set(RenderFrame(controller.draw_batches[-1], controller.renderer).toggles),
+            {parameter_action(params[index].key) for index in range(5)})
         self.assertIn("mod.next", controller.renderer._buttons)
         self.assertNotIn("mod.prev", controller.renderer._buttons)
         self.assertNotIn('-t "^"', first)
@@ -1794,8 +1860,8 @@ class ControllerSafetyTest(unittest.TestCase):
         second = "\n".join(controller.draw_batches[-1])
         self.assertIn("06-07 / 07", second)
         self.assertEqual(
-            set(controller.renderer._toggles),
-            {"mod.item.5", "mod.item.6"})
+            set(RenderFrame(controller.draw_batches[-1], controller.renderer).toggles),
+            {parameter_action(params[5].key), parameter_action(params[6].key)})
         self.assertIn("mod.prev", controller.renderer._buttons)
         self.assertNotIn("mod.next", controller.renderer._buttons)
 
@@ -1815,8 +1881,8 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertIn('-t "01-05 / 06"', first)
         self.assertNotIn("SECOND", first)
         self.assertEqual(
-            set(controller.renderer._toggles),
-            {"mod.item.%d" % index for index in range(5)})
+            set(RenderFrame(controller.draw_batches[-1], controller.renderer).toggles),
+            {parameter_action(params[index].key) for index in range(5)})
 
         # The last row of FIRST keeps a heading of its own instead of leaving
         # the reader without context, and SECOND opens its own section below.
@@ -1826,8 +1892,8 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertIn('-t "06-06 / 06"', second)
         self.assertIn('-t "SECOND"', second)
         self.assertIn('-t "01-01 / 01"', second)
-        self.assertEqual(set(controller.renderer._toggles),
-                         {"mod.item.5", "mod.item.6"})
+        self.assertEqual(set(RenderFrame(controller.draw_batches[-1], controller.renderer).toggles),
+                         {parameter_action(params[5].key), parameter_action(params[6].key)})
 
         controller._handle_mod_action("mod.prev")
         back = "\n".join(controller.draw_batches[-1])
@@ -1854,8 +1920,8 @@ class ControllerSafetyTest(unittest.TestCase):
         second = "\n".join(controller.draw_batches[-1])
         self.assertIn('-t "NEXT: SECOND >"', second)
         self.assertEqual(
-            set(controller.renderer._toggles),
-            {"mod.item.%d" % index for index in range(5, 9)})
+            set(RenderFrame(controller.draw_batches[-1], controller.renderer).toggles),
+            {parameter_action(params[index].key) for index in range(5, 9)})
 
         # The card is an ordinary list block that happens to be touchable, not
         # a button, so it fills one row slot inside the list without button
@@ -1904,8 +1970,8 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertIn('-t "06-06 / 06"', expanded_second)
         self.assertIn('-t "SECOND"', expanded_second)
         self.assertEqual(
-            set(controller.renderer._buttons) & {"mod.item.5", "mod.item.6"},
-            {"mod.item.5"})
+            set(controller.renderer._buttons) & {parameter_action(params[5].key), parameter_action(params[6].key)},
+            {parameter_action(params[5].key)})
 
         controller._handle_mod_action("mod.prev")
         controller._handle_mod_action("mod.item.4")
@@ -1935,7 +2001,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller._render_mod_settings()
         self.assertIn("01-05 / 05", "\n".join(controller.draw_batches[-1]))
         controller._handle_mod_action("mod.item.4")
-        controller._handle_mod_action("mod.option.1")
+        controller._choose_parameter_option(1)
         controller._handle_mod_action("mod.apply")
 
         self.assertEqual(controller.page, FEATHER.ScreenPage.MOD_SETTINGS)
@@ -1946,7 +2012,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
         controller._handle_mod_action("mod.prev")
         controller._handle_mod_action("mod.item.4")
-        controller._handle_mod_action("mod.option.0")
+        controller._choose_parameter_option(0)
         controller._handle_mod_action("mod.apply")
 
         self.assertEqual(controller.mod_page, 0)
@@ -2014,7 +2080,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller._render_mod_settings()
 
         states = [
-            controller.renderer._toggles["mod.item.%d" % index][4]
+            drawn_toggle(controller, parameter_action(params[index].key)).active
             for index in range(4)
         ]
         self.assertEqual(states, [False, True, True, False])
@@ -2027,8 +2093,41 @@ class ControllerSafetyTest(unittest.TestCase):
 
         self.assertEqual(controller.params.updated, [("camera", True)])
         self.assertIsNone(controller.mod_parameter)
-        self.assertIn("mod.item.0", controller.renderer._toggles)
-        self.assertTrue(controller.renderer._toggles["mod.item.0"][4])
+        self.assertTrue(drawn_toggle(controller, parameter_action(flag.key)).active)
+
+    def test_mod_toggle_frames_reuse_the_pages_until_its_value_changes(self):
+        params = [mod_param("flag%d" % index, bool, False, "Flag %d" % index) for index in range(12)]
+        controller = mod_controller(params, dict((param.key, False) for param in params))
+        controller._render_mod_settings()
+        shown = dict(controller.mod_action_keys)
+
+        # Visibility walks every parameter; the animation frames before the save change no input of it.
+        with mock.patch.object(MOD_UI, "visible_parameters", wraps=MOD_UI.visible_parameters) as visible:
+            controller._handle_mod_action("mod.item.0")
+
+        self.assertEqual(controller.params.updated, [("flag0", True)])
+        self.assertEqual(visible.call_count, 1)
+        self.assertTrue(drawn_toggle(controller, parameter_action("flag0")).active)
+        self.assertEqual(controller.mod_action_keys, shown)
+
+    def test_mod_pages_follow_the_list_bounds_and_a_reloaded_declaration(self):
+        params = [mod_param("flag%d" % index, bool, False, "Flag %d" % index) for index in range(12)]
+        controller = mod_controller(params, dict((param.key, False) for param in params))
+        controller._render_mod_settings()
+        tall = controller.mod_action_keys
+
+        from ff5m_ui import parameter_controls
+        controller.renderer.screen_height = parameter_controls.SCREEN_HEIGHT - 120
+        controller._render_mod_settings()
+        short = controller.mod_action_keys
+        self.assertLess(len(short), len(tall))
+        self.assertEqual(list(short.values()), list(tall.values())[:len(short)])
+
+        added = mod_param("added", bool, False, "Added")
+        controller.params.params = [added] + params
+        controller.params.params_map["added"] = added
+        controller._render_mod_settings()
+        self.assertEqual(controller.mod_action_keys[0], "added")
 
     def test_inverted_mod_toggle_animates_display_but_saves_raw_value(self):
         flag = mod_param(
@@ -2036,13 +2135,13 @@ class ControllerSafetyTest(unittest.TestCase):
             ui_inverted=True)
         controller = mod_controller([flag], {"disable_priming": False})
         controller._render_mod_settings()
-        self.assertTrue(controller.renderer._toggles["mod.item.0"][4])
+        self.assertTrue(drawn_toggle(controller, parameter_action(flag.key)).active)
 
         controller._handle_mod_action("mod.item.0")
 
         self.assertEqual(controller.params.updated,
                          [("disable_priming", True)])
-        self.assertFalse(controller.renderer._toggles["mod.item.0"][4])
+        self.assertFalse(drawn_toggle(controller, parameter_action(flag.key)).active)
 
         controller._handle_mod_action("mod.item.0")
 
@@ -2050,7 +2149,7 @@ class ControllerSafetyTest(unittest.TestCase):
             ("disable_priming", True),
             ("disable_priming", False),
         ])
-        self.assertTrue(controller.renderer._toggles["mod.item.0"][4])
+        self.assertTrue(drawn_toggle(controller, parameter_action(flag.key)).active)
 
     def test_theme_parameter_refreshes_users_once_and_uses_stable_snapshot(self):
         theme = mod_param("feather_theme", str, "DEFAULT",
@@ -2076,7 +2175,7 @@ class ControllerSafetyTest(unittest.TestCase):
             synth_index = options.index("SYNTH")
             for _ in range(synth_index // 6):
                 controller._handle_mod_action("mod.options.next")
-            controller._handle_mod_action("mod.option.%d" % synth_index)
+            controller._choose_parameter_option(synth_index)
             self.assertEqual(refresh.call_count, 1)
             self.assertEqual(tuple(controller.parameter_options), options)
             self.assertEqual(controller.params.updated, [])
@@ -2114,7 +2213,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
             self.assertIn("RUNTIME_ADDED", controller.parameter_options)
             index = controller.parameter_options.index("RUNTIME_ADDED")
-            controller._handle_mod_action("mod.option.%d" % index)
+            controller._choose_parameter_option(index)
             controller._handle_mod_action("mod.apply")
             self.assertEqual(
                 controller.params.updated,
@@ -2157,7 +2256,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
             selected = controller.selected_parameter_option
             batch_count = len(controller.draw_batches)
-            controller._handle_mod_action("mod.option.%d" % issue_index)
+            controller._choose_parameter_option(issue_index)
             self.assertEqual(controller.selected_parameter_option, selected)
             self.assertEqual(len(controller.draw_batches), batch_count)
 
@@ -2173,7 +2272,7 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertEqual(controller.mod_return_page, FEATHER.ScreenPage.SETTINGS)
         options = tuple(controller.parameter_options)
         dark_index = options.index("DARK")
-        controller._handle_mod_action("mod.option.%d" % dark_index)
+        controller._choose_parameter_option(dark_index)
         controller._handle_mod_action("mod.apply")
         self.assertEqual(controller.page, FEATHER.ScreenPage.SETTINGS)
 
@@ -2188,7 +2287,7 @@ class ControllerSafetyTest(unittest.TestCase):
         dark_index = options.index("DARK")
         for _ in range(dark_index // 6):
             controller._handle_mod_action("mod.options.next")
-        controller._handle_mod_action("mod.option.%d" % dark_index)
+        controller._choose_parameter_option(dark_index)
         self.assertEqual(controller.renderer.theme_name, "DARK")
 
         controller._handle_mod_action("mod.cancel")
@@ -2198,7 +2297,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller._handle_settings_action("settings.theme")
         for _ in range(dark_index // 6):
             controller._handle_mod_action("mod.options.next")
-        controller._handle_mod_action("mod.option.%d" % dark_index)
+        controller._choose_parameter_option(dark_index)
         controller.back(FEATHER.ScreenPage.PARAMETER_OPTIONS)
 
         self.assertEqual(controller.renderer.theme_name, "DEFAULT")
@@ -2215,6 +2314,7 @@ class ControllerSafetyTest(unittest.TestCase):
         host.network_status = dict(ip='192.168.2.124')
         capture = RenderCapture(host.renderer)
         host.draw_batches = capture.batches
+        page_screen(host.renderer, lambda: host._render_screen(), deltas=True).paint()
         host._refresh_status_bar()
         feature._handle_mod_action('mod.item.0')
         return feature, capture
@@ -2222,7 +2322,7 @@ class ControllerSafetyTest(unittest.TestCase):
     def test_status_bar_selection_previews_immediately_and_survives_status_refresh(self):
         feature, capture = self._status_bar_picker()
         self.assertEqual(feature.parameter_options, ('METRICS', 'COLORFUL', 'VANILLA'))
-        feature._handle_mod_action('mod.option.1')
+        feature._choose_parameter_option(1)
         self.assertTrue(capture.latest.has_text('NOZZLE 42/0C'))
         self.assertFalse(capture.latest.has_text('CPU --%'))
         self.assertEqual(feature.params.updated, [])
@@ -2231,14 +2331,14 @@ class ControllerSafetyTest(unittest.TestCase):
         feature._host._refresh_status_bar()
         self.assertTrue(capture.latest.has_text('NOZZLE 43/0C'))
         self.assertFalse(capture.latest.has_text('CPU --%'))
-        feature._handle_mod_action('mod.option.2')
+        feature._choose_parameter_option(2)
         self.assertTrue(capture.latest.has_text('NOZZLE 43/0C | BED 30/0C'))
 
     def test_status_bar_preview_cancel_back_and_deactivation_restore_saved_mode(self):
         for action in ('cancel', 'back', 'deactivate'):
             with self.subTest(action=action):
                 feature, capture = self._status_bar_picker()
-                feature._handle_mod_action('mod.option.1')
+                feature._choose_parameter_option(1)
                 before = len(capture.frames)
                 if action == 'cancel':
                     feature._handle_mod_action('mod.cancel')
@@ -2252,7 +2352,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
     def test_status_bar_preview_save_persists_selection_and_failed_save_remains_cancelable(self):
         feature, capture = self._status_bar_picker()
-        feature._handle_mod_action('mod.option.1')
+        feature._choose_parameter_option(1)
         feature._handle_mod_action('mod.apply')
         self.assertEqual(feature.params.updated, [('feather_status_bar', 'COLORFUL')])
         self.assertIsNone(feature.status_bar_preview)
@@ -2261,7 +2361,7 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertTrue(capture.latest.has_text('NOZZLE 43/0C'))
 
         feature, capture = self._status_bar_picker()
-        feature._handle_mod_action('mod.option.1')
+        feature._choose_parameter_option(1)
         with mock.patch.object(feature.params, 'set_value', side_effect=OSError('disk full')):
             with self.assertRaises(OSError):
                 feature._handle_mod_action('mod.apply')
@@ -2272,7 +2372,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
     def test_status_bar_preview_survives_external_change_and_cancel_uses_latest_saved_mode(self):
         feature, capture = self._status_bar_picker()
-        feature._handle_mod_action('mod.option.1')
+        feature._choose_parameter_option(1)
         feature.params.variables['feather_status_bar'] = 'VANILLA'
         feature._host._refresh_status_bar()
         feature._host.extruder.status['temperature'] = 43
@@ -2285,7 +2385,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
     def test_status_bar_preview_deactivation_does_not_read_a_stopped_printer(self):
         feature, capture = self._status_bar_picker()
-        feature._handle_mod_action('mod.option.1')
+        feature._choose_parameter_option(1)
         feature._host.print_state = FEATHER.PrintState.DESTROYED
         feature._host.print_stats.get_status = mock.Mock(side_effect=AssertionError('Stopped printer read'))
         before = len(capture.frames)
@@ -2297,9 +2397,8 @@ class ControllerSafetyTest(unittest.TestCase):
         renderer = FEATHER.FeatherRenderer()
         callbacks = []
         batches = RenderCapture(renderer).batches
-        initial = "\n".join(renderer.toggle(
-            "flag", 100, 50, 76, 38, False))
-        self.assertIn("--batch fill -p 105 55 -s 28 28", initial)
+        renderer.send(renderer.toggle("flag", 100, 50, 76, 38, False))
+        self.assertIn("--batch fill -p 105 55 -s 28 28", "\n".join(batches[-1]))
 
         renderer.animate_toggle(
             "flag", True,
@@ -2416,7 +2515,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller._handle_mod_action("mod.item.0")
         self.assertEqual(controller.page, FEATHER.ScreenPage.PARAMETER_OPTIONS)
         self.assertEqual(controller.params.updated, [])
-        controller._handle_mod_action("mod.option.3")
+        controller._choose_parameter_option(3)
         controller._handle_mod_action("mod.apply")
 
         self.assertEqual(controller.params.updated, [("display", 3)])
@@ -2426,7 +2525,8 @@ class ControllerSafetyTest(unittest.TestCase):
         param = mod_param("park_dz", int, 50, "Park offset")
         controller = mod_controller([param], {"park_dz": 50})
         controller._handle_mod_action("mod.item.0")
-        self.assertEqual(controller.page, FEATHER.ScreenPage.MOD_VALUE)
+        self.assertEqual(controller.page, FEATHER.ScreenPage.MOD_SETTINGS)
+        self.assertEqual(controller._current_dialog(), FEATHER.ScreenDialog.NUMERIC_INPUT)
         controller.mod_edit_value = ""
         controller._handle_mod_action("mod.key.7")
         controller._handle_mod_action("mod.dot")
@@ -2443,11 +2543,9 @@ class ControllerSafetyTest(unittest.TestCase):
         controller = mod_controller([param], {"speed": 5.0})
 
         controller._handle_mod_action("mod.item.0")
-        drawing = "\n".join(controller.draw_batches[-1])
-        self.assertIn("--id 1:mod.dot", drawing)
-        self.assertNotIn("--id 1:mod.sign", drawing)
-        self.assertNotIn("keyboard.left", controller.renderer._buttons)
-        self.assertNotIn("keyboard.right", controller.renderer._buttons)
+        actions = controller.renderer.shown_actions()
+        self.assertIn("mod.dot", actions)
+        self.assertTrue({"mod.sign", "keyboard.left", "keyboard.right"}.isdisjoint(actions))
         controller.mod_edit_value = ""
         for action in ("mod.key.9", "mod.dot", "mod.key.5", "mod.key.9"):
             controller._handle_mod_action(action)
@@ -2598,7 +2696,7 @@ class ControllerSafetyTest(unittest.TestCase):
     def test_print_page_always_registers_cancel_action(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
-        RenderCapture(controller.renderer)
+        capture = RenderCapture(controller.renderer)
         controller.reactor = Reactor()
         controller.print_state = FEATHER.PrintState.PRINTING
         controller.pending_action = None
@@ -2610,24 +2708,26 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.file_worker = None
         controller._live_z_adjust_allowed = lambda eventtime: False
         controller._current_print_progress_values = (
-            lambda eventtime: (0, ("--:--:--", "--:--:--", "? / ?", 0.0)))
+            lambda eventtime, stats=None: (0, ("--:--:--", "--:--:--", "? / ?", 0.0)))
         controller.renderer.set_header_action("global.abort", "ABORT")
+        controller.page = FEATHER.ScreenPage.PRINTING
 
-        controller._render_print_page()
+        controller._render_screen()
 
-        self.assertIn("global.abort", controller.renderer._buttons)
-        self.assertIn("print.cancel", controller.renderer._buttons)
-        self.assertEqual(
-            controller.renderer._buttons["print.cancel"][5], "danger")
-        self.assertNotIn("print.live_z", controller.renderer._buttons)
+        buttons = capture.latest.buttons
+        self.assertIn("global.abort", buttons)
+        self.assertIn("print.cancel", buttons)
+        self.assertEqual(buttons["print.cancel"].state, "danger")
+        self.assertNotIn("print.live_z", buttons)
+        abort, cancel = buttons["global.abort"].bounds, buttons["print.cancel"].bounds
         self.assertFalse(UI.rectangles_overlap(
-            controller.renderer._buttons["global.abort"][:4],
-            controller.renderer._buttons["print.cancel"][:4]))
+            (abort.x, abort.y, abort.width, abort.height),
+            (cancel.x, cancel.y, cancel.width, cancel.height)))
 
     def test_print_preparation_disables_pause_and_filament(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
-        RenderCapture(controller.renderer)
+        capture = RenderCapture(controller.renderer)
         controller.reactor = Reactor()
         controller.print_state = FEATHER.PrintState.PREPARING
         controller.pending_action = None
@@ -2643,15 +2743,17 @@ class ControllerSafetyTest(unittest.TestCase):
             "print_started": False}})()
         controller._live_z_adjust_allowed = lambda eventtime: False
         controller._current_print_progress_values = (
-            lambda eventtime: (0, ("--:--:--", "--:--:--", "? / ?", 0.0)))
+            lambda eventtime, stats=None: (0, ("--:--:--", "--:--:--", "? / ?", 0.0)))
         controller.renderer.set_header_action("global.abort", "ABORT")
+        controller.page = FEATHER.ScreenPage.PRINTING
 
-        controller._render_print_page()
+        controller._render_screen()
 
-        self.assertNotIn("print.pause", controller.renderer._buttons)
-        self.assertNotIn("print.filament", controller.renderer._buttons)
-        self.assertIn("print.cancel", controller.renderer._buttons)
-        self.assertIn("global.abort", controller.renderer._buttons)
+        buttons = capture.latest.buttons
+        self.assertNotIn("print.pause", buttons)
+        self.assertNotIn("print.filament", buttons)
+        self.assertIn("print.cancel", buttons)
+        self.assertIn("global.abort", buttons)
 
     def test_print_progress_prefers_live_height_and_falls_back(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -2661,24 +2763,25 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.page = FEATHER.ScreenPage.PRINTING
         controller.pending_action = None
         controller._live_z_adjust_allowed = lambda eventtime: False
-        controller._last_progress = None
         controller._progress_floor = 0.0
-        controller._last_time = None
+        controller.print_state = FEATHER.PrintState.PRINTING
+        controller.operation_context = None
+        controller.selected_file = None
+        controller.preview_cache = PreviewCache(256 * 1024)
+        controller.file_worker = None
         controller.print_stats = StatusObject({
             "state": "printing", "print_duration": 100,
             "info": {"current_layer": None, "total_layer": None},
         })
         controller.virtual_sdcard = StatusObject({"progress": 0.25})
         controller.virtual_sdcard.estimate_print_time = 400.0
+        controller.virtual_sdcard.file_path = lambda: "/data/test.gcode"
         controller.toolhead = StatusObject({
             "position": (10.0, 20.0, 9.75, 0.0), "homed_axes": "xyz"})
         controller.motion_report = StatusObject({
             "live_position": (10.0, 20.0, 3.25, 0.0)})
 
-        PRINTING_UI.render(controller.renderer, {
-            PRINTING_UI.PrintingState.LAYER: "1 / 10",
-        })
-        controller._update_print_progress(100)
+        controller._render_screen()
 
         drawing = "\n".join(batches[0])
         self.assertIn("00:01:40", drawing)
@@ -2851,10 +2954,10 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.print_state = FEATHER.PrintState.IDLE
         controller.page = FEATHER.ScreenPage.PRINTING
         controller.reactor = DeferredReactor(now=1.0)
-        controller.renderer = type("Renderer", (), {
-            "set_theme": lambda self, name: False,
-            "footer": lambda self, temperatures, status, paint=True: None,
-        })()
+        controller.renderer = FEATHER.FeatherRenderer()
+        RenderCapture(controller.renderer)
+        # The product's root exists from the screen's start; the tick groups its paints.
+        controller._screen_root = page_screen(controller.renderer)
         controller._setting = lambda name, default=None: default
         controller._service_network = mock.Mock()
         controller._update_eco_backlight = mock.Mock()
@@ -2919,28 +3022,31 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.print_state = FEATHER.PrintState.PRINTING
         controller.renderer = FEATHER.FeatherRenderer()
         capture = RenderCapture(controller.renderer)
+        controller._screen_root = page_screen(controller.renderer)
+        controller._screen_root.paint()
+        drawn = len(capture.submitted)
         worker = SimpleNamespace(add_service=lambda service: True)
-        reader = mock.Mock(side_effect=((100, 50), (200, 75)))
-        controller.cpu_usage = FEATHER.CpuUsageSampler(worker, reader)
-        controller.cpu_usage.poll(0.0)
-        controller.cpu_usage.poll(1.0)
-        controller.system_stats = StatusObject({"memavail": 512, "mem_free_cache": 1536})
+        cpu = mock.Mock(side_effect=((100, 50), (200, 75), (300, 100)))
+        memory = mock.Mock(side_effect=(1536, 1536, 1638))
+        controller.system_usage = FEATHER.SystemUsageSampler(worker, cpu, memory)
+        controller.system_usage.poll(0.0)
+        controller.system_usage.poll(1.0)
 
         with mock.patch("builtins.open", side_effect=AssertionError("Reactor performed file I/O")):
             controller._update_cycle(1.0)
             controller._update_cycle(1.1)
-            self.assertEqual(len(capture.submitted), 1)
+            self.assertEqual(len(capture.submitted), drawn + 1)
             self.assertTrue(capture.latest.has_text("CPU 75%"))
             self.assertTrue(capture.latest.has_text("FREE 1MB"))
             self.assertTrue(capture.latest.has_text("PRINTING"))
-            controller.system_stats.status["mem_free_cache"] = 1638
+            controller.system_usage.poll(2.0)
             controller._update_cycle(2.0)
             self.assertTrue(capture.latest.has_text("FREE 2MB"))
-            controller._update_cycle(4.1)
+            controller._update_cycle(5.1)
             self.assertTrue(capture.latest.has_text("CPU --%"))
-        self.assertEqual(reader.call_count, 2)
-        self.assertTrue(all((batch.kind, batch.key) == ("state", "footer")
-                            for batch in capture.submitted))
+            self.assertTrue(capture.latest.has_text("FREE --MB"))
+        self.assertEqual(cpu.call_count, 3)
+        self.assertEqual(memory.call_count, 3)
 
     def test_first_observed_pause_starts_clean_progress(self):
         for restored, expected_start in (
@@ -3003,61 +3109,57 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.virtual_sdcard.status["progress"] = 0.60
         self.assertEqual(controller._print_progress(4.0), 0.60)
 
-    def test_filament_continue_is_next_to_action_buttons(self):
+    def show_filament_action(self, temperature, target, from_pause=False):
+        """The filament action page shown by the screen, as its feature gives it."""
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
-        batches = RenderCapture(controller.renderer).batches
+        rendering = RenderCapture(controller.renderer)
         controller.reactor = Reactor()
+        controller.page = FEATHER.ScreenPage.FILAMENT_ACTION
         controller.filament_material = "PLA"
-        controller.filament_from_pause = True
         controller.extruder = StatusObject({
-            "temperature": 220.0, "target": 220.0})
+            "temperature": temperature, "target": target})
         controller.extruder.min_extrude_temp = 170.0
+        controller.feature_manager = FEATHER.LazyFeatureManager(
+            controller, FEATHER.FEATURE_SPECS)
+        controller.feature_manager.get("filament").from_pause = from_pause
+        controller._render_screen()
+        return controller, rendering
 
-        FilamentFeature(controller).render(FEATHER.ScreenPage.FILAMENT_ACTION)
+    def test_filament_continue_is_next_to_action_buttons(self):
+        controller, rendering = self.show_filament_action(
+            220.0, 220.0, from_pause=True)
 
-        drawing = "\n".join(batches[0])
-        for action, y in ((FILAMENT_ACTIONS.LOAD, 72),
-                          (FILAMENT_ACTIONS.UNLOAD, 164),
-                          (FILAMENT_ACTIONS.PURGE, 256)):
+        drawing = "\n".join(rendering.batches[-1])
+        self.assertIn("FILAMENT - PLA", drawing)
+        for y in (72, 164, 256):
             self.assertIn("-p 320 %d -s 460 76" % y, drawing)
-            self.assertIn("--id 1:%s" % action.wire_id, drawing)
-        self.assertIn("--id 1:%s" % FILAMENT_ACTIONS.RESUME.wire_id, drawing)
+        self.assertEqual(
+            {FILAMENT_ACTIONS.LOAD.wire_id, FILAMENT_ACTIONS.UNLOAD.wire_id,
+             FILAMENT_ACTIONS.PURGE.wire_id, FILAMENT_ACTIONS.RESUME.wire_id}
+            - shown_actions(controller._screen_root), set())
 
     def test_filament_actions_enable_only_at_selected_target_temperature(self):
-        controller = ScenarioController.__new__(ScenarioController)
-        controller.renderer = FEATHER.FeatherRenderer()
-        batches = RenderCapture(controller.renderer).batches
-        controller.reactor = Reactor()
+        controller, _rendering = self.show_filament_action(200.0, 250.0)
         controller.filament_material = "PETG"
-        controller.filament_from_pause = False
-        controller.extruder = StatusObject({
-            "temperature": 200.0, "target": 250.0})
-        controller.extruder.min_extrude_temp = 170.0
+        page = FILAMENT_UI.get_action_page(False)
+        state = FILAMENT_UI.FilamentState
+        actions = {FILAMENT_ACTIONS.LOAD.wire_id, FILAMENT_ACTIONS.UNLOAD.wire_id,
+                   FILAMENT_ACTIONS.PURGE.wire_id}
 
-        feature = FilamentFeature(controller)
-        feature.render(FEATHER.ScreenPage.FILAMENT_ACTION)
-
-        drawing = "\n".join(batches[0])
-        for action in (FILAMENT_ACTIONS.LOAD, FILAMENT_ACTIONS.UNLOAD,
-                       FILAMENT_ACTIONS.PURGE):
-            self.assertNotIn("--id 1:%s" % action.wire_id, drawing)
-
-        controller.extruder.status["temperature"] = 248.0
-        batches.clear()
-        feature.render(FEATHER.ScreenPage.FILAMENT_ACTION)
-        drawing = "\n".join(batches[0])
-        for action in (FILAMENT_ACTIONS.LOAD, FILAMENT_ACTIONS.UNLOAD,
-                       FILAMENT_ACTIONS.PURGE):
-            self.assertIn("--id 2:%s" % action.wire_id, drawing)
-
-        controller.extruder.status["temperature"] = 260.0
-        batches.clear()
-        feature.render(FEATHER.ScreenPage.FILAMENT_ACTION)
-        drawing = "\n".join(batches[0])
-        for action in (FILAMENT_ACTIONS.LOAD, FILAMENT_ACTIONS.UNLOAD,
-                       FILAMENT_ACTIONS.PURGE):
-            self.assertNotIn("--id 3:%s" % action.wire_id, drawing)
+        for temperature, ready, cooling in ((200.0, False, False),
+                                            (248.0, True, False),
+                                            (260.0, False, True)):
+            with self.subTest(temperature=temperature):
+                controller.extruder.status["temperature"] = temperature
+                now = controller.reactor.monotonic()
+                controller.feature_manager.update(now)
+                controller.feature_manager.update_view(now)
+                self.assertEqual(page.state[state.TEMPERATURE], temperature)
+                self.assertEqual(page.state[state.READY], ready)
+                self.assertEqual(page.state[state.COOLING], cooling)
+                self.assertEqual(actions & shown_actions(controller._screen_root),
+                                 actions if ready else set())
 
     def test_terminal_cancel_reports_current_reason_or_generic_result(self):
         for reason, expected in (
@@ -3094,35 +3196,44 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertEqual(controller._limited_preheat("ABS"), (250, 85))
 
     def test_first_manual_heat_tap_snaps_to_nearest_actual_temperature(self):
-        heaters = (
-            (HEAT_ACTIONS.NOZZLE_PLUS, HEAT_ACTIONS.NOZZLE_MINUS, "M104"),
-            (HEAT_ACTIONS.BED_PLUS, HEAT_ACTIONS.BED_MINUS, "M140"),
-        )
-        for plus, minus, command in heaters:
-            for temperature, expected in ((25.5, 25), (28.0, 30),
-                                          (68.0, 70), (22.5, 25)):
-                for action in (plus, minus):
-                    with self.subTest(action=action.key, temperature=temperature):
-                        controller = ScenarioController.__new__(ScenarioController)
-                        controller.reactor = DeferredReactor()
-                        controller.extruder = StatusObject({
-                            "temperature": 180.0, "target": 185.0})
-                        controller.extruder.heater = type(
-                            "Heater", (), {"min_temp": 0, "max_temp": 300})()
-                        controller.heater_bed = StatusObject({
-                            "temperature": 90.0, "target": 100.0})
-                        controller.heater_bed.min_temp = 0
-                        controller.heater_bed.max_temp = 130
-                        selected = (controller.extruder if command == "M104"
-                                    else controller.heater_bed)
-                        selected.status.update(
-                            temperature=temperature, target=0.0)
-                        commands = []
-                        controller._run_script = commands.append
+        for action, command in (
+            (HEAT_ACTIONS.NOZZLE_MINUS, "M104"),
+            (HEAT_ACTIONS.BED_PLUS, "M140"),
+            (HEAT_ACTIONS.BED_MINUS, "M140"),
+        ):
+            for temperature, expected in ((25.5, 25), (28.0, 30), (68.0, 70), (22.5, 25)):
+                with self.subTest(action=action.key, temperature=temperature):
+                    controller = ScenarioController.__new__(ScenarioController)
+                    controller.reactor = DeferredReactor()
+                    heater = StatusObject({"temperature": temperature, "target": 0})
+                    heater.min_temp, heater.max_temp = 0, 130
+                    heater.heater = heater
+                    controller.extruder = controller.heater_bed = heater
+                    commands = []
+                    controller._run_script = commands.append
 
-                        controller._handle_heat_command(action)
+                    controller._handle_heat_command(action)
 
-                        self.assertEqual(commands, ["%s S%d" % (command, expected)])
+                    self.assertEqual(commands, ["%s S%d" % (command, expected)])
+
+    def test_first_nozzle_increase_uses_cooldown_within_heater_limits(self):
+        for settings, max_temp, expected in (
+            ({}, 300, "M104 S150"),
+            ({"clear_cooldown_temp": 163}, 300, "M104 S163"),
+            ({"clear_cooldown_temp": 163}, 151, "M104 S150"),
+        ):
+            with self.subTest(settings=settings, max_temp=max_temp):
+                controller = ScenarioController.__new__(ScenarioController)
+                controller.reactor = DeferredReactor()
+                controller.params = SimpleNamespace(variables=settings)
+                controller.extruder = StatusObject({"temperature": 25.5, "target": 0})
+                controller.extruder.heater = SimpleNamespace(min_temp=0, max_temp=max_temp)
+                commands = []
+                controller._run_script = commands.append
+
+                controller._handle_heat_command(HEAT_ACTIONS.NOZZLE_PLUS)
+
+                self.assertEqual(commands, [expected])
 
     def test_manual_heat_taps_continue_from_target_and_obey_limits(self):
         for plus, minus, off, command in (
@@ -3154,7 +3265,8 @@ class ControllerSafetyTest(unittest.TestCase):
     def test_filament_extrusion_is_blocked_when_cold(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.reactor = Reactor()
-        controller.filament_from_pause = True
+        feature = FilamentFeature(controller)
+        feature.from_pause = True
         controller.print_stats = StatusObject({"state": "paused"})
         controller.extruder = StatusObject({
             "temperature": 160, "target": 220})
@@ -3162,23 +3274,23 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.gcode = GCodeRecorder()
         controller._require_idle = lambda: None
         with self.assertRaisesRegex(RuntimeError, "has not reached the target"):
-            controller._handle_filament_action("filament.load")
+            feature.handle_semantic_action(FEATHER.ScreenPage.FILAMENT_ACTION, FILAMENT_ACTIONS.LOAD)
         controller.extruder.status["temperature"] = 180
         with self.assertRaisesRegex(RuntimeError, "has not reached the target"):
-            controller._handle_filament_action("filament.purge")
+            feature.handle_semantic_action(FEATHER.ScreenPage.FILAMENT_ACTION, FILAMENT_ACTIONS.PURGE)
         controller.extruder.status["temperature"] = 218
         controller._toast = lambda message: None
-        controller._handle_filament_action("filament.purge")
+        feature.handle_semantic_action(FEATHER.ScreenPage.FILAMENT_ACTION, FILAMENT_ACTIONS.PURGE)
         self.assertEqual(controller.gcode.commands, ["PURGE_FILAMENT"])
 
     def test_idle_filament_flow_restores_original_target(self):
         controller = ScenarioController.__new__(ScenarioController)
-        controller.filament_from_pause = False
-        controller.filament_original_target = 185
+        feature = FilamentFeature(controller)
+        feature.original_target = 185
         controller.gcode = GCodeRecorder()
         pages = []
         controller._show_page = pages.append
-        controller._finish_filament(False)
+        feature._finish(False)
         self.assertEqual(controller.gcode.commands, ["M104 S185"])
         self.assertEqual(pages, [FEATHER.ScreenPage.IDLE_HOME])
 
@@ -3212,7 +3324,8 @@ class ControllerSafetyTest(unittest.TestCase):
         controller._show_page = pages.append
         controller._run_calibration(0)
         self.assertEqual(controller.gcode.commands,
-                         ["AUTO_FULL_BED_LEVEL EXTRUDER_TEMP=245 BED_TEMP=68 PROFILE=auto"])
+                         ["AUTO_FULL_BED_LEVEL EXTRUDER_TEMP=245 BED_TEMP=68 PROFILE=auto",
+                          "_SCHEDULE_MOTOR_OFF"])
         self.assertEqual(pages, [FEATHER.ScreenPage.CALIBRATION_RESULT])
 
     def test_screw_calibration_passes_selected_cleaning_path(self):
@@ -3257,23 +3370,34 @@ class ControllerSafetyTest(unittest.TestCase):
                 with self.subTest(prefix=prefix, response=response):
                     self.assertEqual(ScenarioController.parse_screw_result(prefix + response), expected)
 
+    @staticmethod
+    def _screw_result_frame(controller):
+        """The result page as the screen shows it: the tree and values the feature gives."""
+        controller.feature_manager = FEATHER.LazyFeatureManager(controller, FEATHER.FEATURE_SPECS)
+        feature = controller.feature_manager.get("calibration")
+        feature.calibration_kind, feature.calibration_results = "screws", controller.calibration_results
+        feature.calibration_error, feature.calibration_cancelled = None, False
+        page, title, back = feature.page_content(FEATHER.ScreenPage.CALIBRATION_RESULT)
+        feature.write_page_values(FEATHER.ScreenPage.CALIBRATION_RESULT)
+        capture = RenderCapture(controller.renderer)
+        renderer = controller.renderer
+        commands = renderer.begin_page(title, back=back)
+        commands += page.draw(renderer, page.state)
+        renderer.send(commands)
+        return capture.latest
+
     def test_screw_result_maps_adjustments_to_bed_corners_and_explains_turns(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
-        controller.calibration_kind = "screws"
         controller.calibration_results = [controller.parse_screw_result(message) for message in (
             "// rear right screw : x=20, y=20, z=0.2 : adjust CCW 00:04",
             "// front left screw : x=20, y=20, z=0.2 : adjust CW 00:05",
             "// rear left screw (base) : x=20, y=20, z=0.1",
             "// front right screw : x=20, y=20, z=0.1 : adjust CCW 00:00",
         )]
-        controller.calibration_error = None
-        controller.calibration_cancelled = False
-        capture = RenderCapture(controller.renderer)
 
-        controller._render_calibration_result()
+        frame = self._screw_result_frame(controller)
 
-        frame = capture.latest
         self.assertTrue(frame.has_text("ADJUST FROM BELOW"))
         self.assertTrue(frame.has_text("BASE (REFERENCE)"))
         self.assertFalse(frame.has_text("DO NOT TURN"))
@@ -3303,22 +3427,18 @@ class ControllerSafetyTest(unittest.TestCase):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
         controller.printer = Printer()
-        controller.calibration_kind = "screws"
         controller.calibration_results = [
             {"name": "front left screw", "direction": "BASE", "turns": "-"},
             {"name": "front right screw", "direction": "CW", "turns": "00:02"},
             {"name": "rear right screw", "direction": "CCW", "turns": "00:04"},
             {"name": "rear left screw", "direction": "CW", "turns": "00:05"},
         ]
-        controller.calibration_error = None
-        controller.calibration_cancelled = False
-        capture = RenderCapture(controller.renderer)
 
-        controller._render_calibration_result()
+        frame = self._screw_result_frame(controller)
 
-        reference = capture.latest.text("BASE (REFERENCE)")
-        self.assertGreater(reference.y, capture.latest.text("REAR LEFT").y)
-        self.assertLess(reference.y, capture.latest.text("FRONT LEFT").y)
+        reference = frame.text("BASE (REFERENCE)")
+        self.assertGreater(reference.y, frame.text("REAR LEFT").y)
+        self.assertLess(reference.y, frame.text("FRONT LEFT").y)
 
     def test_mesh_result_offers_repeat_discard_and_save(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -3424,7 +3544,7 @@ class ControllerSafetyTest(unittest.TestCase):
 
                 self.assertEqual(
                     controller.gcode.commands,
-                    [start_command, cleanup_command])
+                    [start_command, cleanup_command, "_SCHEDULE_MOTOR_OFF"])
                 self.assertTrue(controller.calibration_cancelled)
                 self.assertIsNone(controller.calibration_error)
                 self.assertEqual(
@@ -3572,7 +3692,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller = ScenarioController.__new__(ScenarioController)
         controller.shutdown_active = False
         controller.renderer = FEATHER.FeatherRenderer()
-        controller.renderer._worker = mock.Mock(active=True)  # Typer is running.
+        controller.renderer._loop = mock.Mock(running=True)  # Typer is running.
         rendering = RenderCapture(controller.renderer)
         blank_page(controller, FEATHER.ScreenPage.CALIBRATION_PROGRESS)
         controller.printer = type("Printer", (), {
@@ -3593,11 +3713,41 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertTrue(error.content["terminal"])
         self.assertTrue(rendering.latest.has_action("error.firmware_restart"))
 
+    def test_disconnect_writes_the_final_screen_then_stops_the_frame_loop(self):
+        # A Klipper restart builds the next screen in this process; this
+        # screen's frame loop must not keep owning Typer.
+        for restart_pending in (False, True):
+            with self.subTest(restart_pending=restart_pending):
+                controller = ScenarioController.__new__(ScenarioController)
+                controller.shutdown_active = False
+                controller.restart_pending = restart_pending
+                controller.renderer = FEATHER.FeatherRenderer()
+                controller.renderer.configure_worker(lambda old, new: None)
+                controller.renderer._loop = mock.Mock(running=True)
+                rendering = RenderCapture(controller.renderer)
+                written_before_stop = []
+                controller.renderer._loop.stop.side_effect = (
+                    lambda: written_before_stop.append(len(rendering.submitted)))
+                blank_page(controller)
+                controller._deactivate_components = lambda: None
+                painted = len(rendering.submitted)
+
+                controller._disconnect()
+
+                self.assertEqual(written_before_stop, [len(rendering.submitted)])
+                error = controller._find_dialog(FEATHER.ScreenDialog.ERROR)
+                if restart_pending:
+                    self.assertIsNone(error)
+                    self.assertEqual(len(rendering.submitted), painted)
+                else:
+                    self.assertEqual(error.content["category"], "disconnect")
+                    self.assertGreater(len(rendering.submitted), painted)
+
     def test_shutdown_screen_replaces_a_prompt_even_if_deactivation_fails(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.shutdown_active = False
         controller.renderer = FEATHER.FeatherRenderer()
-        controller.renderer._worker = mock.Mock(active=True)
+        controller.renderer._loop = mock.Mock(running=True)
         rendering = RenderCapture(controller.renderer)
         blank_page(controller)
         controller._handle_gcode_output("\n".join((
@@ -3627,17 +3777,15 @@ class ControllerSafetyTest(unittest.TestCase):
     def test_error_page_offers_firmware_restart_recovery(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
-        batches = RenderCapture(controller.renderer).batches
+        rendering = RenderCapture(controller.renderer)
+        batches = rendering.batches
         blank_page(controller)
 
         controller._show_error("MCU 'mcu' shutdown: Timer too close", '', 'firmware_restart')
 
         drawing = "\n".join(batches[-1])
         self.assertIn(controller._find_dialog(FEATHER.ScreenDialog.ERROR).content['message'], drawing)
-        self.assertIn("error.firmware_restart", controller.renderer._buttons)
-        self.assertEqual(
-            controller.renderer._buttons["error.firmware_restart"][5],
-            "danger")
+        self.assertEqual(rendering.latest.button("error.firmware_restart").state, "danger")
         self.assertIn("MCU RESTART REQUIRED", drawing)
 
     def test_weight_limit_shutdown_explains_value_and_recovery(self):
@@ -3668,7 +3816,7 @@ class ControllerSafetyTest(unittest.TestCase):
             for line in body))
         self.assertRegex(drawing, r"--batch fill -p 50 \d+ -s 700 \d+")
         self.assertNotIn("MCU RESTART REQUIRED", rendered)
-        self.assertIn("error.firmware_restart", controller.renderer._buttons)
+        self.assertIn("error.firmware_restart", controller.renderer.shown_actions())
 
     def test_m112_shutdown_explains_emergency_stop_and_recovery(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -3684,7 +3832,7 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertIn("M112 emergency stop was requested", rendered)
         self.assertIn("Check the printer before restarting firmware", rendered)
         self.assertNotIn("MCU RESTART REQUIRED", rendered)
-        self.assertIn("error.firmware_restart", controller.renderer._buttons)
+        self.assertIn("error.firmware_restart", controller.renderer.shown_actions())
 
     def test_webhooks_shutdown_explains_remote_request_and_recovery(self):
         for separator in (". ", "\n"):
@@ -3703,7 +3851,7 @@ class ControllerSafetyTest(unittest.TestCase):
                 self.assertIn("Check why the request was sent", rendered)
                 self.assertNotIn("MCU RESTART REQUIRED", rendered)
                 self.assertNotIn("M112 emergency stop", rendered)
-                self.assertIn("error.firmware_restart", controller.renderer._buttons)
+                self.assertIn("error.firmware_restart", controller.renderer.shown_actions())
 
     def test_touch_warning_covers_and_restores_frozen_restart_dialog(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -3715,6 +3863,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.touch_available = True
         controller.renderer.footer(
             "NOZZLE 21/220C | BED 24/60C", "192.168.2.4 | IDLE")
+        controller._ensure_screen_root().paint()
         controller._show_terminal_error('MCU shutdown', '', 'firmware_restart')
         controller._show_page = lambda page: controller._render_dialog()
 
@@ -3734,13 +3883,13 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertTrue(any("192.168.2.4 | IDLE" in "\n".join(batch)
                             for batch in batches))
         self.assertIn(
-            "error.firmware_restart", controller.renderer._buttons)
+            "error.firmware_restart", controller.renderer.shown_actions())
 
     def test_error_arriving_under_touch_warning_survives_reconnection(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
         batches = RenderCapture(controller.renderer).batches
-        controller.page = FEATHER.ScreenPage.IDLE_HOME
+        controller.page = FEATHER.ScreenPage.MAIN_MENU
         controller._paint_page = lambda: controller.renderer.send(
             controller.renderer.begin_page("Ready") + controller.renderer.button(
                 "ready.confirm", 220, 300, 360, 100, "CONTINUE"))
@@ -3762,13 +3911,13 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertTrue(controller.renderer.output_frozen)
         self.assertEqual(controller._current_dialog(), FEATHER.ScreenDialog.ERROR)
         self.assertIn("MCU shutdown", "\n".join(batches[-1]))
-        self.assertIn("error.firmware_restart", controller.renderer._buttons)
+        self.assertIn("error.firmware_restart", controller.renderer.shown_actions())
 
     def test_runtime_error_under_touch_warning_is_revealed_unfrozen(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
         rendering = RenderCapture(controller.renderer)
-        controller.page = FEATHER.ScreenPage.IDLE_HOME
+        controller.page = FEATHER.ScreenPage.MAIN_MENU
         controller._paint_page = lambda: controller.renderer.send(
             controller.renderer.begin_page("Ready") + controller.renderer.button(
                 "ready.confirm", 220, 300, 360, 100, "CONTINUE"))
@@ -3798,15 +3947,15 @@ class ControllerSafetyTest(unittest.TestCase):
                 "ready.confirm", 220, 300, 360, 100, "CONTINUE"))
         batches = RenderCapture(controller.renderer).batches
         controller.touch_available = True
-        controller.renderer.startup_modal(
-            "INITIALIZING KLIPPER", "INITIALIZING PRINTER SERVICES")
+        controller.restart_pending = True
 
         controller._handle_touch_device_status(False)
 
         self.assertFalse(controller.touch_available)
         self.assertIsNone(controller._find_dialog(FEATHER.ScreenDialog.TOUCH_UNAVAILABLE))
-        self.assertEqual(len(batches), 1)
+        self.assertEqual(batches, [])
 
+        controller.restart_pending = False
         commands = controller.renderer.begin_page("Ready")
         commands += controller.renderer.button(
             "ready.confirm", 220, 300, 360, 100, "CONTINUE")
@@ -3837,24 +3986,25 @@ class ControllerSafetyTest(unittest.TestCase):
 
         controller._handle_touch_device_status(False)
         controller._shutdown()
-        controller._disconnect()
+        controller._handle_gcode_output("// action:forge_x_redraw")
 
         self.assertFalse(controller.touch_available)
         self.assertIsNone(controller._find_dialog(FEATHER.ScreenDialog.TOUCH_UNAVAILABLE))
         self.assertEqual(len(batches), batch_count)
         self.assertTrue(controller.renderer.output_frozen)
 
-        controller._handle_gcode_output("// action:forge_x_redraw")
+        controller._disconnect()
 
         self.assertEqual(len(batches), batch_count)
 
-    def test_system_shutdown_replaces_queued_touch_warning(self):
+    def test_system_shutdown_screen_follows_touch_warning(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
+        capture = RenderCapture(controller.renderer)
         controller.page = FEATHER.ScreenPage.IDLE_HOME
-        controller._render_home = lambda: controller.renderer.send(
+        paint_home(controller, lambda: controller.renderer.send(
             controller.renderer.begin_page("Ready") + controller.renderer.button(
-                "ready.confirm", 220, 300, 360, 100, "CONTINUE"))
+                "ready.confirm", 220, 300, 360, 100, "CONTINUE")))
         controller.shutdown_active = False
         controller.system_shutdown_active = False
         controller.boot_screen_held = False
@@ -3870,11 +4020,10 @@ class ControllerSafetyTest(unittest.TestCase):
         controller._handle_gcode_output(
             "// action:forge_x_shutting_down")
 
-        self.assertEqual(
-            controller.renderer.get_status()["queue_depth"], 1)
-        shutdown = controller.renderer._batch_queue.get()
+        self.assertTrue(any("TOUCH INPUT UNAVAILABLE" in "\n".join(batch)
+                            for batch in capture.batches))
+        shutdown = capture.submitted[-1]
         drawing = "\n".join(shutdown.commands)
-        self.assertEqual(shutdown.key, "startup")
         self.assertIn("FORGE-X", drawing)
         self.assertIn("SHUTTING DOWN", drawing)
         self.assertNotIn("TOUCH INPUT UNAVAILABLE", drawing)
@@ -3884,15 +4033,17 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.page = FEATHER.ScreenPage.CONTROL_HEAT
         controller.renderer = FEATHER.FeatherRenderer()
         batches = RenderCapture(controller.renderer).batches
+        controller._paint_page = lambda feature=None: controller.renderer.send(
+            controller.renderer.begin_page("Control heat"))
+        root = controller._ensure_screen_root()
         controller.renderer.footer(
             "NOZZLE 21/220C | BED 24/60C", "192.168.2.4 | IDLE")
-        controller.renderer.begin_page("Control heat")
+        root.paint()
         batches.clear()
 
         def show_page(page):
             self.assertEqual(page, FEATHER.ScreenPage.CONTROL_HEAT)
-            controller.renderer.send(
-                controller.renderer.begin_page("Control heat"))
+            root.paint()
 
         controller._show_page = show_page
 
@@ -3912,12 +4063,6 @@ class ControllerSafetyTest(unittest.TestCase):
         class Renderer:
             output_frozen = False
 
-            def release_output(self):
-                events.append("release")
-
-            def clear_display(self, key):
-                events.append(("clear-display", key))
-
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = Renderer()
         controller.boot_screen_held = True
@@ -3932,27 +4077,71 @@ class ControllerSafetyTest(unittest.TestCase):
             controller._handle_gcode_output("// action:forge_x_redraw")
 
         self.assertFalse(controller.boot_screen_held)
+        # Starting the renderer clears the panel for the hand-off.
         self.assertEqual(events, [
-            "release", "ensure-renderer", ("clear-display", "boot-handoff"),
-            ("show", FEATHER.ScreenPage.CONTROL_HEAT),
+            "ensure-renderer", ("show", FEATHER.ScreenPage.CONTROL_HEAT),
         ])
+
+    def test_the_renderer_starts_when_the_boot_screen_is_released(self):
+        controller = ScenarioController.__new__(ScenarioController)
+        controller.renderer = mock.Mock(active=False, output_frozen=False)
+        controller.boot_screen_held = True
+        controller.print_state = FEATHER.PrintState.IDLE
+        controller.page = FEATHER.ScreenPage.IDLE_HOME
+        controller._show_page = mock.Mock()
+
+        # Typer is not launched while Forge-X's boot screen owns the panel.
+        self.assertFalse(controller._ensure_renderer_started())
+        controller.renderer.start.assert_not_called()
+
+        with mock.patch.object(FEATHER.os.path, "exists", return_value=False):
+            self.assertTrue(controller._release_boot_screen())
+
+        controller.renderer.start.assert_called_once_with()
+        controller._show_page.assert_called_once_with(FEATHER.ScreenPage.IDLE_HOME)
+
+    def test_a_screen_frozen_during_the_boot_hold_is_drawn_and_stays_frozen(self):
+        drawn = []
+
+        class Renderer:
+            active = False
+            output_frozen = True
+
+            def start(self):
+                # As the renderer's start: it thaws the output.
+                self.output_frozen = False
+
+            def freeze_output(self):
+                self.output_frozen = True
+
+        controller = ScenarioController.__new__(ScenarioController)
+        controller.renderer = Renderer()
+        controller.boot_screen_held = True
+        controller.print_state = FEATHER.PrintState.IDLE
+        controller.page = FEATHER.ScreenPage.IDLE_HOME
+        controller._show_page = lambda page: drawn.append(
+            (page, controller.renderer.output_frozen))
+
+        with mock.patch.object(FEATHER.os.path, "exists", return_value=False):
+            self.assertTrue(controller._release_boot_screen())
+
+        self.assertEqual(drawn, [(FEATHER.ScreenPage.IDLE_HOME, False)])
+        self.assertTrue(controller.renderer.output_frozen)
 
     def test_touch_warning_waits_for_boot_screen_release(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
+        capture = RenderCapture(controller.renderer)
         controller.page = FEATHER.ScreenPage.IDLE_HOME
         controller._paint_page = lambda: controller.renderer.send(
             controller.renderer.begin_page("Ready") + controller.renderer.button(
                 "ready.confirm", 220, 300, 360, 100, "CONTINUE"))
-        controller.renderer.hold_output()
         controller.boot_screen_held = True
         controller.print_state = FEATHER.PrintState.IDLE
         controller.page = FEATHER.ScreenPage.IDLE_HOME
         controller.touch_available = False
         controller.system_shutdown_active = False
         controller._ensure_renderer_started = lambda: False
-        controller.renderer.touch_unavailable_modal = mock.Mock(
-            wraps=controller.renderer.touch_unavailable_modal)
 
         commands = controller.renderer.begin_page("Ready")
         commands += controller.renderer.button(
@@ -3962,10 +4151,6 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertFalse(controller._show_touch_unavailable())
         self.assertIsNone(controller._find_dialog(FEATHER.ScreenDialog.TOUCH_UNAVAILABLE))
         self.assertFalse(controller.renderer.output_frozen)
-        self.assertEqual(
-            controller.renderer.get_status()["submitted_batches"], 0)
-        self.assertEqual(
-            controller.renderer.touch_unavailable_modal.call_count, 0)
 
         def show_page(page):
             self.assertEqual(page, FEATHER.ScreenPage.IDLE_HOME)
@@ -3983,10 +4168,7 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertFalse(controller.boot_screen_held)
         self.assertIsNotNone(controller._find_dialog(FEATHER.ScreenDialog.TOUCH_UNAVAILABLE))
         self.assertTrue(controller.renderer.output_frozen)
-        self.assertGreater(
-            controller.renderer.get_status()["submitted_batches"], 0)
-        self.assertEqual(
-            controller.renderer.touch_unavailable_modal.call_count, 1)
+        self.assertTrue(capture.latest.has_text("TOUCH INPUT UNAVAILABLE"))
 
     def test_boot_screen_release_waits_while_marker_exists(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -3999,7 +4181,6 @@ class ControllerSafetyTest(unittest.TestCase):
 
         self.assertFalse(released)
         self.assertTrue(controller.boot_screen_held)
-        controller.renderer.release_output.assert_not_called()
         controller._ensure_renderer_started.assert_not_called()
 
     def test_startup_timer_rechecks_busy_screen_without_drawing(self):
@@ -4026,16 +4207,12 @@ class ControllerSafetyTest(unittest.TestCase):
 
     def test_touch_device_protocol_dispatches_availability_transitions(self):
         controller = ScenarioController.__new__(ScenarioController)
-        controller.renderer = type("Renderer", (), {"event_fd": 7})()
-        controller.event_partial = ""
+        controller.renderer = SimpleNamespace(process_events=lambda eventtime: typer_events(
+            lambda wire: wire, "touch-device unavailable", "touch-device connected"))
         transitions = []
         controller._handle_touch_device_status = transitions.append
 
-        with mock.patch.object(
-                FEATHER.os, "read",
-                return_value=(b"touch-device unavailable\n"
-                              b"touch-device connected\n")):
-            controller._process_touch_events(100.0)
+        controller._process_touch_events(100.0)
 
         self.assertEqual(transitions, [False, True])
 
@@ -4058,20 +4235,21 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertGreater(len(fragments), 1)
         self.assertEqual(' '.join(fragments), controller._find_dialog(FEATHER.ScreenDialog.ERROR).content['message'] +
                          " Check the printer, then restart the MCU.")
-        self.assertNotIn("error.next", controller.renderer._buttons)
+        self.assertNotIn(dialog_ui.NEXT_PAGE.wire_id, controller.renderer.shown_actions())
 
     def test_timer_too_close_error_remains_reachable_across_pages(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()
-        batches = RenderCapture(controller.renderer).batches
+        rendering = RenderCapture(controller.renderer)
+        batches = rendering.batches
         blank_page(controller)
         controller._show_error("MCU 'mcu' shutdown: Timer too close. This often indicates that the host computer is overloaded. Check the Klipper log and the host load. Once the underlying issue is corrected, use the FIRMWARE_RESTART command to reset the firmware, reload the config, and restart the host software. Printer is shutdown.", '', 'firmware_restart')
 
 
         fragments = []
         for page in range(2):
-            controller._find_dialog(FEATHER.ScreenDialog.ERROR).page = page
-            controller._render_dialog()
+            if page:
+                controller._turn_dialog_page(dialog_ui.NEXT_PAGE)
             body = [command for command in batches[-1]
                     if ('--batch text ' in command
                         and '-f "JetBrainsMono 8pt"' in command
@@ -4079,13 +4257,13 @@ class ControllerSafetyTest(unittest.TestCase):
             fragments.extend(re.search(r'-t "([^"]+)"', command).group(1)
                              for command in body)
             self.assertGreaterEqual(
-                controller.renderer._buttons["error.firmware_restart"].y
+                rendering.latest.button("error.firmware_restart").bounds.y
                 - int(re.search(r'-p \d+ (\d+)', body[-1]).group(1)) - 11,
                 30)
         self.assertEqual(
             " ".join(fragments), controller._find_dialog(FEATHER.ScreenDialog.ERROR).content['message'] +
             " Check the printer, then restart the MCU.")
-        self.assertNotIn("error.next", controller.renderer._buttons)
+        self.assertNotIn(dialog_ui.NEXT_PAGE.wire_id, controller.renderer.shown_actions())
 
     def test_print_outcome_dialog_uses_status_heading_and_standard_action(self):
         for title, message in (("Print finished", ""),
@@ -4094,6 +4272,8 @@ class ControllerSafetyTest(unittest.TestCase):
             with self.subTest(title=title):
                 controller = ScenarioController.__new__(ScenarioController)
                 controller.renderer = FEATHER.FeatherRenderer()
+                rendering = RenderCapture(controller.renderer)
+                batches = rendering.batches
                 controller.page = FEATHER.ScreenPage.IDLE_HOME
                 controller._paint_page = lambda: controller.renderer.send(
                     controller.renderer.begin_page("Ready") + controller.renderer.button(
@@ -4103,16 +4283,15 @@ class ControllerSafetyTest(unittest.TestCase):
                 controller._show_message(
                     message, FEATHER.ScreenPage.IDLE_HOME, title=title)
 
-                drawing = "\n".join(
-                    controller.renderer._batch_queue.get(timeout=0).commands)
+                drawing = "\n".join(batches[-1])
                 self.assertIn(title.upper(), drawing)
                 self.assertNotIn('-t "MESSAGE"', drawing)
                 if message:
                     self.assertIn(message, drawing)
                     self.assertIn('-f "JetBrainsMono 8pt"', drawing)
-                button = controller.renderer._buttons["message.ok"]
+                button = rendering.latest.button("message.ok")
                 self.assertEqual(button.font, "JetBrainsMono Bold 12pt")
-                self.assertLessEqual(button.y + button.height, 422)
+                self.assertLessEqual(button.bounds.y + button.bounds.height, 422)
 
     def test_long_shutdown_message_reflows_and_pages_inside_content(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -4124,8 +4303,8 @@ class ControllerSafetyTest(unittest.TestCase):
         normalized = " ".join(controller._find_dialog(FEATHER.ScreenDialog.ERROR).content['message'].split())
         fragments = []
         for page in range(20):
-            controller._find_dialog(FEATHER.ScreenDialog.ERROR).page = page
-            controller._render_dialog()
+            if page:
+                controller._turn_dialog_page(dialog_ui.NEXT_PAGE)
             drawing = "\n".join(batches[-1])
             panels = re.findall(
                 r"--batch fill -p (\d+) (\d+) -s (\d+) (\d+) -c 050c0f",
@@ -4137,16 +4316,16 @@ class ControllerSafetyTest(unittest.TestCase):
             self.assertGreaterEqual(width, 480)
             self.assertGreaterEqual(y, 74)
             self.assertLessEqual(y + height, 422)
-            self.assertIn("error.firmware_restart", controller.renderer._buttons)
+            self.assertIn("error.firmware_restart", controller.renderer.shown_actions())
             if page:
-                self.assertIn("error.prev", controller.renderer._buttons)
+                self.assertIn(dialog_ui.PREVIOUS_PAGE.wire_id, controller.renderer.shown_actions())
             fragments.extend(
                 re.search(r'-t "([^"]+)"', command).group(1)
                 for command in batches[-1]
                 if ('--batch text ' in command
                     and '-f "JetBrainsMono 8pt"' in command
                     and re.search(r'--max-width ([2-9]\d{2})', command)))
-            if "error.next" not in controller.renderer._buttons:
+            if dialog_ui.NEXT_PAGE.wire_id not in controller.renderer.shown_actions():
                 break
         else:
             self.fail("error pagination did not terminate")
@@ -4155,21 +4334,6 @@ class ControllerSafetyTest(unittest.TestCase):
 
         self.assertEqual(" ".join(fragments), normalized +
                          " Check the printer, then restart the MCU.")
-
-    def test_recovery_confirmation_is_wrapped_by_typer(self):
-        controller = ScenarioController.__new__(ScenarioController)
-        controller.renderer = FEATHER.FeatherRenderer()
-        batches = RenderCapture(controller.renderer).batches
-        controller.recovery_action = "cleanup"
-
-        controller._render_recovery_confirm()
-
-        command = next(
-            line for line in batches[0] if "Cleanup will heat" in line)
-        self.assertIn("--wrap", command)
-        self.assertIn("--truncate", command)
-        self.assertRegex(command, r"--max-width [1-9][0-9]*")
-        self.assertRegex(command, r"--max-height [1-9][0-9]*")
 
     def test_action_prompt_renders_groups_footer_and_pagination(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -4195,10 +4359,9 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertIn(controller.renderer.modal_scrim(), batches[-1])
         self.assertIn("MATERIAL MENU", drawing)
         self.assertIn("Select a profile", drawing)
-        self.assertIn('prompt.button.0', drawing)
-        self.assertIn('prompt.button.5', drawing)
-        self.assertIn('prompt.next', drawing)
-        self.assertNotIn('prompt.button.4', drawing)
+        for index, shown in ((0, True), (5, True), (4, False)):
+            self.assertEqual(prompt_wire(controller, index) in drawing, shown)
+        self.assertIn(dialog_ui.NEXT_PAGE.wire_id, drawing)
 
     def test_firmware_restart_action_switches_to_animated_startup(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -4218,7 +4381,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.reactor = Reactor()
         controller.command_depth = 0
 
-        controller._handle_error_action("error.firmware_restart")
+        controller._handle_dialog_action(DialogRoute.FIRMWARE_RESTART)
 
         self.assertEqual(started, [True])
         self.assertEqual(controller.gcode.commands, ["FIRMWARE_RESTART"])
@@ -4327,6 +4490,8 @@ class ControllerSafetyTest(unittest.TestCase):
             controller.printer = Printer()
             controller.reactor = TimerReactor()
             controller._enable_backlight = lambda: None
+            controller.page = FEATHER.ScreenPage.IDLE_HOME
+            controller.print_state = FEATHER.PrintState.INACTIVE
             controller.startup_phase = 0
             controller.startup_restarting = False
             controller.startup_timer = None
@@ -4352,9 +4517,6 @@ class ControllerSafetyTest(unittest.TestCase):
                 events.append(("theme", name))
                 return True
 
-            def startup_modal(self, title, detail, phase, critical=False):
-                events.append(("modal", title, detail, phase, critical))
-
         class TimerReactor:
             NOW = 0.0
 
@@ -4373,22 +4535,18 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.startup_restarting = False
         controller.startup_timer = None
 
+        controller._render_screen = lambda: events.append(("screen", controller.startup_restarting))
+
         controller._start_pre_ready_ui(restarting=True)
 
-        self.assertEqual(events, [
-            ("theme", "USER_THEME"),
-            ("modal", "INITIALIZING KLIPPER",
-             "RESTART IN PROGRESS - DISPLAY MAY PAUSE", 2, True),
-        ])
+        self.assertEqual(events, [("theme", "USER_THEME"), ("screen", True)])
 
     def test_startup_tick_advances_pulse_until_klipper_is_ready(self):
         controller = ScenarioController.__new__(ScenarioController)
         pulses = []
-        controller.renderer = type("Renderer", (), {
-            "active": True,
-            "startup_pulse": lambda self, phase: ["pulse %d" % phase],
-            "send": lambda self, commands: pulses.append(commands),
-        })()
+        controller.renderer = type("Renderer", (), {"active": True})()
+        controller._ensure_screen_root = lambda: type("Root", (), {
+            "paint": lambda self: pulses.append(controller.startup_phase)})()
         controller.printer = type("Printer", (), {
             "get_state_message": lambda self: ("Printer is not ready", "startup"),
         })()
@@ -4399,7 +4557,7 @@ class ControllerSafetyTest(unittest.TestCase):
         controller.startup_restarting = False
 
         wake = controller._startup_tick(10.0)
-        self.assertEqual(pulses, [["pulse 1"]])
+        self.assertEqual(pulses, [1])
         self.assertAlmostEqual(wake, 10.0 + FEATHER.STARTUP_ANIMATION_PERIOD)
 
         controller.print_state = FEATHER.PrintState.IDLE
@@ -4446,13 +4604,22 @@ class ResurrectionStatusTest(unittest.TestCase):
         resurrector._change_state(RESURRECTION.ResurrectorState.PAUSED)
         self.assertTrue(resurrector.get_status(1)["restored"])
 
-        resurrector._change_state(RESURRECTION.ResurrectorState.ERROR)
-        self.assertTrue(resurrector.get_status(2)["restored"])
+        stats["state"] = "error"
+        self.assertFalse(resurrector.get_status(2)["restored"])
+        resurrector.dump_time = 3.
+        resurrector._dump = mock.Mock()
+        resurrector._dump_timer_handler(2.)
+        self.assertEqual(resurrector.state, RESURRECTION.ResurrectorState.IDLE)
+        self.assertFalse(resurrector._recovery_active)
+        resurrector._dump.assert_not_called()
 
+        resurrector._change_state(RESURRECTION.ResurrectorState.PRINTING)
+        resurrector._recovery_active = True
         stats["state"] = "complete"
         self.assertFalse(resurrector.get_status(3)["restored"])
 
         stats["state"] = "paused"
+        self.assertTrue(resurrector.get_status(4)["restored"])
         resurrector._handle_virtual_sd_reset()
         self.assertFalse(resurrector.get_status(4)["restored"])
 

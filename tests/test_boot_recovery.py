@@ -2743,45 +2743,153 @@ commit_boot_guard
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("Usage:", result.stdout)
 
-    def test_service_restart_preserves_the_installed_guard(self):
-        stock_root = self.root / "stock-root"
-        init_dir = stock_root / "etc" / "init.d"
-        init_dir.mkdir(parents=True)
-        installed = init_dir / "S00init"
-        installed.write_text("last-known-good\n", encoding="utf-8")
-        obsolete = init_dir / "S00fix"
+    def _ota_restart_fixture(self, name):
+        root = self.root / name
+        stock = root / "stock-root"
+        installed = stock / "etc/init.d/S00init"
+        installed.parent.mkdir(parents=True)
+        obsolete = installed.with_name("S00fix")
         obsolete.touch()
-
-        logs = self.root / "logs"
-        logs.mkdir()
-        skip_reboot = self.root / "skip-reboot"
-        skip_reboot.touch()
+        guard = root / "mod/.shell/S00init"
+        guard.parent.mkdir(parents=True)
+        # Independent ABI fixtures. The service must copy, never execute, this file.
+        guard.write_bytes(b"#!/bin/sh\n# FORGE_X_BOOT_GUARD_ABI=7\nexit 99\n")
+        guard.chmod(0o755)
+        (root / "logs").mkdir()
+        (root / "mounts").touch()
         service = self._patched_script(
-            FORGE_X_SERVICE, "forge-x-service", {
-                "/tmp/mod_skip_reboot": str(skip_reboot),
-                "/_root": str(stock_root),
-                "/data/logFiles": str(logs),
-                "/dev/mmcblk0p6": str(self.root / "root-device"),
+            FORGE_X_SERVICE, "ota-service-" + name, {
+                "/tmp/mod_skip_reboot": str(root / "skip-reboot"),
+                "/_root": str(stock),
+                "/data/logFiles": str(root / "logs"),
+                "/dev/mmcblk0p6": str(root / "root-device"),
+                "/opt/config/mod/": str(root / "mod") + "/",
+                "/tmp/printer": str(root / "printer"),
+                "/proc/mounts": str(root / "mounts"),
             })
+        # Override external commands as shell functions: standalone BusyBox
+        # applets can bypass executable mocks on PATH.
+        harness = """
+mount() { [ "$OTA_MOUNT_FAIL" = 0 ]; }
+umount() { [ "$OTA_UNMOUNT_FAIL" = 0 ]; }
+sync() { :; }
+cp() {
+    if [ "$OTA_COPY_FAIL" = 1 ]; then
+        for destination do :; done
+        printf partial > "$destination"
+        return 1
+    fi
+    "$OTA_REAL_CP" "$@"
+}
+mv() {
+    for destination do :; done
+    if [ "$OTA_MOVE_FAIL" = 1 ] && [ "$destination" = "$OTA_INSTALLED" ]; then
+        return 1
+    fi
+    "$OTA_REAL_MV" "$@"
+}
+script=$1
+shift
+. "$script"
+"""
 
-        fake_bin = self.root / "service-bin"
-        fake_bin.mkdir()
-        for name in ("mount", "umount"):
-            command = fake_bin / name
-            command.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            command.chmod(0o755)
-        environment = dict(os.environ)
-        environment["PATH"] = str(fake_bin) + os.pathsep + environment["PATH"]
+        def run(shell, *, mount_fail=False, unmount_fail=False,
+                copy_fail=False, move_fail=False):
+            env = dict(os.environ, OTA_MOUNT_FAIL=str(int(mount_fail)),
+                       OTA_UNMOUNT_FAIL=str(int(unmount_fail)),
+                       OTA_COPY_FAIL=str(int(copy_fail)),
+                       OTA_MOVE_FAIL=str(int(move_fail)),
+                       OTA_INSTALLED=str(installed),
+                       OTA_REAL_CP=shutil.which("cp"),
+                       OTA_REAL_MV=shutil.which("mv"))
+            return subprocess.run(
+                [*shell, "-c", harness, "ota-test", str(service), "restart"],
+                env=env, text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, check=False)
 
-        result = subprocess.run(
-            ["bash", str(service), "restart"], env=environment, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+        return root, installed, guard, obsolete, run
 
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertFalse(installed.is_symlink())
-        self.assertEqual(installed.read_text(encoding="utf-8"),
-                         "last-known-good\n")
-        self.assertFalse(obsolete.exists())
+    def _ota_shells(self):
+        yield ("bash",)
+        if shutil.which("busybox"):
+            yield ("busybox", "ash")
+
+    def test_service_restart_migrates_legacy_boot_guard(self):
+        for shell in self._ota_shells():
+            for kind in ("legacy", "symlink", "missing", "different-abi"):
+                with self.subTest(shell=shell, kind=kind):
+                    root, installed, guard, obsolete, run = self._ota_restart_fixture(
+                        shell[0] + "-" + kind)
+                    if kind == "legacy":
+                        installed.write_bytes(b"#!/bin/sh\nexit 0\n")
+                    elif kind == "symlink":
+                        installed.symlink_to(guard)
+                    elif kind == "different-abi":
+                        installed.write_bytes(
+                            b"#!/bin/sh\n# FORGE_X_BOOT_GUARD_ABI=6\nexit 0\n")
+                    result = run(shell)
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                    self.assertFalse(installed.is_symlink())
+                    self.assertEqual(installed.read_bytes(), guard.read_bytes())
+                    self.assertTrue(os.access(installed, os.X_OK))
+                    self.assertFalse(obsolete.exists())
+                    self.assertEqual((root / "printer").read_text(), "REBOOT\n")
+
+    def test_service_restart_preserves_compatible_boot_guard(self):
+        for shell in self._ota_shells():
+            with self.subTest(shell=shell):
+                root, installed, guard, obsolete, run = self._ota_restart_fixture(
+                    shell[0] + "-preserve")
+                original = b"#!/bin/sh\n# FORGE_X_BOOT_GUARD_ABI=7\nexit 0\n"
+                installed.write_bytes(original)
+                installed.chmod(0o755)
+                (root / "skip-reboot").touch()
+                result = run(shell)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(installed.read_bytes(), original)
+                self.assertFalse(obsolete.exists())
+                self.assertFalse((root / "printer").exists())
+
+    def test_service_restart_reuses_mounted_stock_root(self):
+        for shell in self._ota_shells():
+            with self.subTest(shell=shell):
+                root, installed, guard, obsolete, run = self._ota_restart_fixture(
+                    shell[0] + "-mounted")
+                (root / "mounts").write_text(
+                    "{} {} ext4 rw 0 0\n".format(
+                        root / "root-device", root / "stock-root"))
+                result = run(shell, mount_fail=True, unmount_fail=True)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(installed.read_bytes(), guard.read_bytes())
+                self.assertFalse(obsolete.exists())
+                self.assertEqual((root / "printer").read_text(), "REBOOT\n")
+
+    def test_service_restart_keeps_old_guard_on_failure(self):
+        for shell in self._ota_shells():
+            for failure in ("mount", "copy", "rename", "missing-abi"):
+                with self.subTest(shell=shell, failure=failure):
+                    root, installed, guard, obsolete, run = self._ota_restart_fixture(
+                        shell[0] + "-" + failure)
+                    original = b"#!/bin/sh\nexit 0\n"
+                    installed.write_bytes(original)
+                    installed.chmod(0o755)
+                    if failure == "missing-abi":
+                        guard.write_bytes(b"#!/bin/sh\nexit 99\n")
+                    result = run(shell, mount_fail=failure == "mount",
+                                 copy_fail=failure == "copy",
+                                 move_fail=failure == "rename")
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertEqual(installed.read_bytes(), original)
+                    self.assertTrue(obsolete.exists())
+                    self.assertFalse((root / "printer").exists())
+                    # No partial candidate may match the stock rcS glob.
+                    self.assertEqual(set(installed.parent.glob("S??*")),
+                                     {installed, obsolete})
+                    if failure in ("copy", "rename"):
+                        result = run(shell)
+                        self.assertEqual(result.returncode, 0, result.stdout)
+                        self.assertEqual(installed.read_bytes(), guard.read_bytes())
+                        self.assertEqual((root / "printer").read_text(), "REBOOT\n")
 
     def test_late_services_fail_closed_without_init_ready(self):
         for name in ("S55boot", "S60dropbear", "S98camera", "S98zssh", "S99root"):
@@ -2804,7 +2912,6 @@ commit_boot_guard
         commands.mkdir()
         calls = run_root / "calls"
         skip_log = run_root / "skip.log"
-        screen_log = run_root / "screen.log"
         restore_pid = run_root / "restore.pid"
         restore_ready = run_root / "restore.ready"
         config_tmp = run_root / "printer.cfg.tmp"
@@ -2818,9 +2925,8 @@ commit_boot_guard
             "mount_data_partition() {{ echo mount-data >> {calls}; }}\n"
             "init_chroot() {{ echo init-chroot >> {calls}; }}\n"
             "dispose_chroot() {{ echo dispose-chroot >> {calls}; }}\n"
-            "logged() {{ echo logged >> {screen}; cat >/dev/null; return 7; }}\n".format(
-                mod=mod, commands=commands, root=run_root, calls=calls,
-                screen=screen_log),
+            "logged() {{ return 7; }}\n".format(
+                mod=mod, commands=commands, root=run_root, calls=calls),
             encoding="utf-8")
 
         zdisplay = commands / "zdisplay.sh"
@@ -2955,7 +3061,7 @@ commit_boot_guard
         special.chmod(0o755)
         init_main = self._patched_script(INIT_MAIN, "interrupted-init-main.sh", {
             DEPLOYED_BOOT_MODE_SH: str(self.boot_mode_sh),
-            "/opt/config/mod/.shell/common.sh": "/dev/null",
+            "/opt/config/mod/.shell/common.sh": str(ROOT / ".shell/common.sh"),
             "/opt/config/mod/.shell/klipper_overlay.sh": "/dev/null",
         })
         result = subprocess.run([

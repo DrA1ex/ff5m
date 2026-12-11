@@ -5,9 +5,10 @@
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 from collections import OrderedDict
-from decimal import Decimal, ROUND_HALF_UP
 import logging
 
+from bed_mesh_state import restore_active_mesh
+from feather.calibration.rounding import round_thousandths, written_fraction
 from ff5m_ui.screen import ScreenPage
 from ff5m_ui.print_state import PrintState
 from ff5m_ui.z_offset import runtime as z_offset_ui
@@ -53,8 +54,7 @@ def rounded_average(values):
 
 
 def round_mm(value):
-    return float(Decimal(str(float(value))).quantize(
-        Decimal("0.001"), rounding=ROUND_HALF_UP))
+    return round_thousandths(*written_fraction(value))
 
 
 class PressureHysteresis:
@@ -78,6 +78,7 @@ class ZCalibrationSession:
     def __init__(self):
         self.active = False
         self.prepared = False
+        self.preparation_heater_off = None
         self.original_runtime_offset = 0.0
         self.original_mesh = None
         self.original_mesh_profile = ""
@@ -90,9 +91,7 @@ class ZCalibrationSession:
         self.results = OrderedDict()
         self.selected = None
         self.zone = None
-        self.trigger_z = None
         self.reference_z = None
-        self.reference_base_z = 0.0
         self.local_z = None
         self.step = PAPER_DEFAULT_STEP
         self.start_mode = None
@@ -145,15 +144,11 @@ class ZCalibrationSession:
         if key not in ZONE_BY_KEY:
             raise ValueError("Unknown Z calibration zone")
         self.zone = key
-        self.trigger_z = None
         self.reference_z = None
-        self.reference_base_z = 0.0
         self.local_z = None
 
     def set_trigger(self, trigger_z, retract=0.5):
-        self.trigger_z = float(trigger_z)
-        self.reference_z = self.trigger_z
-        self.reference_base_z = 0.0
+        self.reference_z = float(trigger_z)
         self.local_z = float(retract)
         self.start_mode = "probe"
 
@@ -164,11 +159,18 @@ class ZCalibrationSession:
         base is retained separately so paper moves still calculate a value in
         the normal global Z-offset coordinate system.
         """
-        self.trigger_z = None
         self.reference_z = float(height)
-        self.reference_base_z = self.reference_z
         self.local_z = 0.0
         self.start_mode = "manual"
+
+    @property
+    def trigger_z(self):
+        return self.reference_z if self.start_mode == "probe" else None
+
+    @property
+    def reference_base_z(self):
+        return self.reference_z if (self.start_mode == "manual"
+                                    and self.reference_z is not None) else 0.0
 
     @property
     def ready_for_paper_test(self):
@@ -266,7 +268,7 @@ class FeatherZCalibrationMixin:
         return max(20.0, self._safe_z() * 2.0)
 
     def _safe_z_move_command(self, speed=600):
-        return "MOVE_SAFE Z=%g ABSOLUTE=1 F=%d" % (
+        return "MOVE_PHYSICAL Z=%g F=%d" % (
             self._safe_z(), int(speed))
 
     @staticmethod
@@ -290,11 +292,30 @@ class FeatherZCalibrationMixin:
             z_offset_ui.SummaryState.DIALOG: session.dialog,
         }
 
+    def _z_page_content(self, page):
+        """The declarative Z page the screen shows for page, as (tree, title,
+        back, values), or None for Live Z, which render paints."""
+        if page in (ScreenPage.CALIBRATION_Z, ScreenPage.Z_OFFSET_SUMMARY):
+            return (z_offset_ui.SUMMARY_PAGE, "Z offset zones", True,
+                    self._z_summary_ui_state)
+        if page == ScreenPage.SAFE_Z_BRIEFING:
+            return (z_offset_ui.SAFE_BRIEFING_PAGE, "Safe Z calibration", True,
+                    self._safe_z_briefing_ui_state)
+        if page == ScreenPage.SAFE_Z_CALIBRATION:
+            return (z_offset_ui.SAFE_PAGE, "Calibrate Safe Z", True,
+                    self._safe_z_ui_state)
+        if page == ScreenPage.Z_OFFSET_PAPER_BRIEFING:
+            return (z_offset_ui.PAPER_BRIEFING_PAGE, "Paper test", True,
+                    self._z_paper_briefing_ui_state)
+        if page == ScreenPage.Z_OFFSET_PAPER:
+            point = ZONE_BY_KEY[self.z_calibration.zone]
+            return (z_offset_ui.PAPER_PAGE, "Paper test - %s" % point[1], True,
+                    self._z_paper_ui_state)
+        return None
+
     def _render_z_summary(self):
-        commands = self.renderer.begin_page("Z offset zones", back=True)
-        commands += z_offset_ui.render_summary(
-            self.renderer, self._z_summary_ui_state())
-        self.renderer.send(commands)
+        """The Z page's values changed: the next paint writes them."""
+        self._paint_page_values()
 
     def _safe_z_briefing_ui_state(self):
         return {
@@ -302,10 +323,7 @@ class FeatherZCalibrationMixin:
         }
 
     def _render_safe_z_briefing(self):
-        commands = self.renderer.begin_page("Safe Z calibration", back=True)
-        commands += z_offset_ui.render_safe_briefing(
-            self.renderer, self._safe_z_briefing_ui_state())
-        self.renderer.send(commands)
+        self._paint_page_values()
 
     def _safe_z_ui_state(self):
         session = self.z_calibration
@@ -322,22 +340,17 @@ class FeatherZCalibrationMixin:
         }
 
     def _render_safe_z(self):
-        commands = self.renderer.begin_page("Calibrate Safe Z", back=True)
-        commands += z_offset_ui.render_safe(
-            self.renderer, self._safe_z_ui_state())
-        self.renderer.send(commands)
+        self._paint_page_values()
+
+    def _z_paper_briefing_ui_state(self):
+        point = ZONE_BY_KEY[self.z_calibration.zone]
+        return {
+            z_offset_ui.PaperBriefingState.ZONE_LABEL: str(point[1]),
+            z_offset_ui.PaperBriefingState.MANUAL_START: self._safe_z() / 2.0,
+        }
 
     def _render_z_paper_briefing(self):
-        point = ZONE_BY_KEY[self.z_calibration.zone]
-        commands = self.renderer.begin_page(
-            "Paper test", back=True)
-        commands += z_offset_ui.render_paper_briefing(
-            self.renderer, {
-                z_offset_ui.PaperBriefingState.ZONE_LABEL: str(point[1]),
-                z_offset_ui.PaperBriefingState.MANUAL_START:
-                    self._safe_z() / 2.0,
-            })
-        self.renderer.send(commands)
+        self._paint_page_values()
 
     def _z_paper_ui_state(self, eventtime=None):
         session = self.z_calibration
@@ -371,12 +384,7 @@ class FeatherZCalibrationMixin:
         }
 
     def _render_z_paper(self):
-        point = ZONE_BY_KEY[self.z_calibration.zone]
-        commands = self.renderer.begin_page(
-            "Paper test - %s" % point[1], back=True)
-        commands += z_offset_ui.render_paper(
-            self.renderer, self._z_paper_ui_state())
-        self.renderer.send(commands)
+        self._paint_page_values()
 
     def _z_offset_head_state(self):
         status = self.toolhead.get_status(self.reactor.monotonic())
@@ -387,7 +395,7 @@ class FeatherZCalibrationMixin:
     def _z_offset_move_commands(self, x, y):
         return "\n".join([
             self._safe_z_move_command(),
-            "MOVE_SAFE X=%.1f Y=%.1f ABSOLUTE=1 F=6000" % (x, y),
+            "MOVE_PHYSICAL X=%.1f Y=%.1f F=6000" % (x, y),
         ])
 
     def _capture_z_mesh(self):
@@ -395,17 +403,7 @@ class FeatherZCalibrationMixin:
         if mesh is None:
             return None, ""
         status = mesh.get_status(self.reactor.monotonic())
-        return getattr(mesh, "z_mesh", None), status.get("profile_name", "")
-
-    def _restore_z_mesh(self, mesh_object, profile_name):
-        mesh = getattr(self, "bed_mesh", None)
-        if mesh is None:
-            return
-        mesh.set_mesh(mesh_object)
-        for owner in (mesh, getattr(mesh, "bmc", None),
-                      getattr(mesh, "bed_mesh_calibrate", None)):
-            if owner is not None and hasattr(owner, "profile_name"):
-                owner.profile_name = str(profile_name or "")
+        return mesh.get_mesh(), status.get("profile_name", "")
 
     def _start_z_calibration(self):
         self._require_idle()
@@ -430,7 +428,8 @@ class FeatherZCalibrationMixin:
                 self._run_script(
                     "_SET_GCODE_OFFSET Z=%+.6f MOVE=0" % runtime)
             finally:
-                self._restore_z_mesh(mesh_object, mesh_profile)
+                restore_active_mesh(getattr(self, "bed_mesh", None),
+                                    mesh_object, mesh_profile)
                 self.z_calibration.clear()
             raise
         self._show_page(ScreenPage.SAFE_Z_BRIEFING)
@@ -472,7 +471,10 @@ class FeatherZCalibrationMixin:
     def _run_z_calibration_preparation(self, eventtime):
         try:
             self._require_idle()
-            self._run_script(self._z_preparation_command())
+            command = self._z_preparation_command()
+            self.z_calibration.preparation_heater_off = (
+                "TURN_OFF_HEATERS" if self.calibration_clean_nozzle else "M104 S0")
+            self._run_script(command)
             self.z_calibration.prepared = True
             self._begin_z_weight_gauge()
             self._show_page(ScreenPage.Z_OFFSET_SUMMARY)
@@ -518,14 +520,14 @@ class FeatherZCalibrationMixin:
         session.safe_z_probing = False
         commands = [
             "_HOME_IF_NEEDED",
-            "MOVE_SAFE Z=%g ABSOLUTE=1 F=600" %
+            "MOVE_PHYSICAL Z=%g F=600" %
             self._safe_z_preparation_height(),
-            "MOVE_SAFE X=0 Y=0 ABSOLUTE=1 F=6000",
+            "MOVE_PHYSICAL X=0 Y=0 F=6000",
             "LOAD_CELL_TARE",
         ]
         if preserve_result and session.safe_z_candidate is not None:
             commands.append(
-                "MOVE_SAFE Z=%.6f ABSOLUTE=1 F=300" %
+                "MOVE_PHYSICAL Z=%.6f F=300" %
                 session.safe_z_candidate)
         # LOAD_CELL_TARE keeps the head still for a few seconds after the
         # move, so the loader names both steps.
@@ -533,7 +535,7 @@ class FeatherZCalibrationMixin:
             "\n".join(commands), "POSITIONING HEAD AND TARING...",
             next_page=ScreenPage.SAFE_Z_CALIBRATION)
 
-    def _continue_after_safe_z(self):
+    def _continue_after_safe_z(self, saved=False):
         self._show_page(ScreenPage.CALIBRATION_CONFIRM)
 
     def _skip_safe_z_calibration(self):
@@ -551,7 +553,7 @@ class FeatherZCalibrationMixin:
             trigger = float(status["last_z_result"])
             target = session.set_safe_z_trigger(trigger)
             self._run_script(
-                "MOVE_SAFE Z=%.6f ABSOLUTE=1 F=300" % target,
+                "MOVE_PHYSICAL Z=%.6f F=300" % target,
                 show_notice=False)
         finally:
             session.safe_z_probing = False
@@ -563,7 +565,7 @@ class FeatherZCalibrationMixin:
         target = session.adjust_safe_z(delta)
         try:
             self._run_script(
-                "MOVE_SAFE Z=%.6f ABSOLUTE=1 F=300" % target,
+                "MOVE_PHYSICAL Z=%.6f F=300" % target,
                 show_notice=False)
         except Exception:
             session.safe_z_candidate = old
@@ -573,8 +575,8 @@ class FeatherZCalibrationMixin:
     def _save_safe_z(self):
         value = self.z_calibration.accept_safe_z()
         self._run_script("SET_MOD PARAM=safe_z VALUE=%.3f" % value)
+        self._continue_after_safe_z(saved=True)
         self._toast("Safe Z saved %.3f mm" % value)
-        self._continue_after_safe_z()
 
     def _enter_z_zone(self):
         point = ZONE_BY_KEY[self.z_calibration.zone]
@@ -583,20 +585,12 @@ class FeatherZCalibrationMixin:
             "POSITIONING HEAD...", next_page=ScreenPage.Z_OFFSET_PAPER)
 
     def _run_z_paper_move(self, target, message=None):
-        # Paper calibration must cross Z=0; MOVE_SAFE clamps it silently.
-        state_name = "_feather_z_paper"
-        self._run_script(
-            "SAVE_GCODE_STATE NAME=%s" % state_name, show_notice=False)
-        command = "G90\nG1 Z%.6f F300" % target
-        try:
-            if message is None:
-                self._run_script(command, show_notice=False)
-            else:
-                self._run_blocking_gcode(command, message)
-        finally:
-            self._run_script(
-                "RESTORE_GCODE_STATE NAME=%s MOVE=0" % state_name,
-                show_notice=False)
+        # The paper reference and probe result are machine coordinates.
+        command = "MOVE_PHYSICAL Z=%.6f F=300" % target
+        if message is None:
+            self._run_script(command, show_notice=False)
+        else:
+            self._run_blocking_gcode(command, message)
 
     def _probe_z_zone(self):
         session = self.z_calibration
@@ -670,7 +664,9 @@ class FeatherZCalibrationMixin:
         homed, _position = self._z_offset_head_state()
         if homed:
             commands.append(self._safe_z_move_command())
-        commands.append("TURN_OFF_HEATERS")
+        if session.preparation_heater_off:
+            commands.append(session.preparation_heater_off)
+        commands.append("_SCHEDULE_MOTOR_OFF")
         state_commands = [
             "_SET_GCODE_OFFSET Z=%+.6f MOVE=0" % runtime]
         if saved_offset is not None:
@@ -695,7 +691,8 @@ class FeatherZCalibrationMixin:
                         command.splitlines()[0])
         finally:
             try:
-                self._restore_z_mesh(mesh_object, mesh_profile)
+                restore_active_mesh(getattr(self, "bed_mesh", None),
+                                    mesh_object, mesh_profile)
             finally:
                 session.clear()
         if first_error is not None:
@@ -711,4 +708,4 @@ class FeatherZCalibrationMixin:
 
     def _cancel_z_calibration(self):
         self._finish_z_calibration(None)
-        self._show_page(ScreenPage.CALIBRATION_HOME)
+        self._return_from_calibration()

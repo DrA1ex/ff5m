@@ -13,7 +13,9 @@ Typer draws to the printer screen at a fixed resolution of **800×480**. It is i
 source /opt/config/mod/.shell/common.sh
 ```
 
-All coordinates and sizes are pixels. Colours are hexadecimal values; for example, `ff0000` is red and `00ff00` is green. Use `typer --help` on the printer for the exact command-line help installed with that version.
+All coordinates and sizes are pixels. Colours are hexadecimal values; for example, `ff0000` is red and `00ff00` is green. With alpha blending enabled, eight-digit ARGB colours can also be used (e.g. `80000000` for semi-transparent black).
+
+Use `typer --help` and `typer <command> --help` on the printer for the exact command-line help installed with that version.
 
 ## Global Options
 
@@ -24,7 +26,14 @@ All coordinates and sizes are pixels. Colours are hexadecimal values; for exampl
 | `--list-fonts` | List available fonts and exit. | Off |
 | `--font-manifest` | Print the JSON font-metrics manifest and exit. | Off |
 | `--touch-device <path>` | Read normalized touch input from a Linux input device. | Disabled |
-| `--event-pipe <path>` | Write touch events to a named pipe. Requires `--touch-device`. | Disabled |
+| `--event-pipe <path>` | Write touch events and requested render receipts to a named pipe. | Disabled |
+| `--blending` | Enable alpha blending for drawing operations. | — |
+| `--deferred-page-publish auto` | Use VSync-driven frame publication when supported, with synchronous fallback. | — |
+| `--present-guard-us <us>` | Presentation timing margin in microseconds. | — |
+| `--raster-acceleration <scalar\|neon>` | Select the raster acceleration backend. | `scalar` |
+| `--ram-composition` | Compose in RAM rather than directly in framebuffer memory. | Off |
+
+Feather enables blending and automatic deferred publication with a 3000 µs guard. RAM composition is optional and requires approximately 1.5 MiB of additional RAM; NEON requires hardware support. See [Feather runtime](../openwiki/workflows/feather-runtime.md#klippy-and-typer-lifecycle) for implementation details.
 
 ## Commands
 
@@ -112,11 +121,7 @@ The optional `--color`, `-c <hex>` argument defaults to black.
 
 ### `flush` - Flush pending changes
 
-When using `--double-buffered`, call `flush` after drawing to show the pending changes:
-
-```sh
-typer --double-buffered flush
-```
+When using `--double-buffered`, include `flush` after the drawing commands in the same process, either in a command-line batch or a FIFO batch. With deferred publication enabled, presentation may be scheduled for VSync. A separate Typer invocation cannot flush another process's buffer.
 
 ## Batches and named pipes
 
@@ -138,55 +143,66 @@ For a custom display process, Typer can read batches from a named pipe:
 typer --double-buffered batch --pipe /tmp/typer_pipe
 ```
 
-Then write complete batches to that pipe. Quote text containing spaces and end the stream with `--end`:
+From another terminal, write a complete batch to the FIFO:
 
 ```sh
-printf '%s\n' '--batch clear -c 202020' > /tmp/typer_pipe
-printf '%s\n' '--batch text -p 400 200 -t "Hello, World!" -ha center' > /tmp/typer_pipe
-printf '%s\n' '--batch flush' > /tmp/typer_pipe
-printf '%s\n' '--end' > /tmp/typer_pipe
+cat > /tmp/typer_pipe <<'EOF'
+--batch clear -c 202020
+--batch text -p 400 200 -t "Hello, World!" -ha center
+--batch flush
+--end
+EOF
 ```
+
+Each FIFO batch must end with `--end` on its own line. This terminates the batch, not the Typer process, which remains running and accepts subsequent batches. Stop the resident process with `Ctrl+C` in its terminal when finished.
+
+Commands use Typer's argument protocol, not shell syntax. Quote text containing spaces. Use only one writer for a draw FIFO and handle partial writes if writing from an application. A complete batch does not imply a single atomic Linux FIFO write.
 
 ## Touch controls
 
-Touch input is optional. Start pipe mode with both a normalized input device and an event pipe:
+Touch input is optional. Start a custom pipe-mode session with a normalized input device and an event pipe (instead of the non-interactive session above):
 
 ```sh
 typer --double-buffered \
-  --touch-device /dev/input/guppy \
+  --touch-device /dev/input/fgx_touch \
   --event-pipe /tmp/typer-events \
   batch --pipe /tmp/typer_pipe
 ```
 
-Register a rectangular touch region with `hitbox`:
+`/dev/input/fgx_touch` is the primary calibrated touch device; `/dev/input/guppy` is retained as a compatibility alias. The normalized input device must be provided by the touch support service. Read events from `/tmp/typer-events` in another terminal or in your application, for example:
 
 ```sh
-typer hitbox --pos 40 380 --size 220 60 --id start_print
+cat /tmp/typer-events
 ```
 
-For a normal tap, the event pipe receives:
-
-```text
-tap start_print
-```
-
-Use `--continuous` for a held control such as a joystick. It emits begin, move, periodic stationary heartbeats, and end events with coordinates:
+Register touch regions in the existing session, not in a separate Typer process:
 
 ```sh
-typer hitbox --pos 300 300 --size 160 160 --id move_xy --continuous
+cat > /tmp/typer_pipe <<'EOF'
+--batch clear-hitboxes
+--batch hitbox --pos 40 380 --size 220 60 --id start_print
+--batch hitbox --pos 300 300 --size 160 160 --id move_xy --continuous
+--batch flush
+--end
+EOF
 ```
 
-```text
-touch move_xy begin 380 380
-touch move_xy move 410 380
-touch move_xy end 410 380
-```
+`hitbox` registers a rectangular region without drawing it. Use `--continuous` for a held control such as a joystick. Clear old regions with `clear-hitboxes` when changing pages.
 
-Clear all touch regions before drawing a new page:
+### Touch events
 
-```sh
-typer clear-hitboxes
-```
+| Event | Meaning |
+| --- | --- |
+| `button start_print down` | Button pressed. |
+| `button start_print up` | Button released or canceled. |
+| `tap start_print` | Valid tap. |
+| `touch move_xy begin 380 380` | Continuous touch started. |
+| `touch move_xy move 410 380` | Position update or heartbeat. |
+| `touch move_xy end 410 380` | Continuous touch ended. |
+| `touch-device unavailable` | Touch device missing or disconnected. |
+| `touch-device connected` | Touch device opened. |
+
+For a regular hitbox, a valid release emits a tap; cancellation does not. Continuous hitboxes emit a stationary `move` heartbeat every 100 ms and end the touch if the device disconnects. Typer retries the device path without closing the event FIFO. The application must validate incoming actions and own all printer motion and safety logic.
 
 ### `button` — draw a button and optionally make it touchable
 
@@ -208,9 +224,44 @@ typer clear-hitboxes
 | `--continuous` | Emit held-touch events instead of a tap. Requires `--id`. | Off |
 
 ```sh
-typer button --pos 40 380 --size 220 60 \
-  --background 1769aa --border ffffff --text "Start" --id start_print
+cat > /tmp/typer_pipe <<'EOF'
+--batch clear-hitboxes
+--batch button -p 40 380 -s 220 60 --background 1769aa --border ffffff -t "START" --id start_print
+--batch flush
+--end
+EOF
 ```
+
+## Render Receipts
+
+In pipe mode with an event pipe, a flush can request a receipt using a unique token:
+
+```text
+--batch flush --receipt frame-42
+--end
+```
+
+Typer reports the result through the event pipe, for example:
+
+```text
+render frame-42 ok 1200 900 100
+```
+
+The fields are the token, result, total processing time, CPU time, and flush time (in microseconds). Tokens use 1–64 ASCII characters from letters, digits, `_`, `.`, `:`, and `-`.
+
+Receipts allow applications to track render completion without fixed delays. A completed render is not necessarily proof that the pixels have already been physically displayed.
+
+## Binary Image Commands
+
+Typer supports binary image commands, including FXI1 images used by Feather for model previews and UI graphics. A binary command in the draw FIFO is framed as follows:
+
+```text
+--binary <payload_size> <command>
+```
+
+The newline after the header is followed immediately by exactly `payload_size` raw bytes (the size is in bytes), not a quoted string or hexadecimal text. The next protocol record follows the payload. Finish the batch with `--batch flush` and `--end` as usual.
+
+This is an advanced application interface; see [FIFO protocol and concurrency](../openwiki/workflows/feather-runtime.md#fifo-protocol-and-concurrency) and the [Feather renderer](../.py/klipper/plugins/ui/renderer.py) for the integration. Use the installed Typer's command help for image-specific arguments.
 
 ## Fonts
 
@@ -229,6 +280,7 @@ Fonts include Roboto and JetBrains Mono variants at several sizes. Use the exact
 - Use double buffering and a final `flush` for a complete custom page.
 - Clear old hitboxes before changing pages so old actions cannot remain active.
 - A hitbox ID is a short ASCII action name; Typer reports it but never executes printer commands itself.
+- Keep drawing and touch-region changes in the same batch so the visible page and its controls stay consistent.
 - Typer needs access to `/dev/fb0`. Test a custom screen while the printer is idle and before relying on it for a print.
 
 ## Copyright

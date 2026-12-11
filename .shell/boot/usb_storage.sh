@@ -232,6 +232,20 @@ usb_storage_mount_is_writable() {
 }
 
 
+usb_storage_remount_writable() {
+    local partition="$1"
+    local mount_point="$2"
+
+    [ -n "$partition" ] && [ -n "$mount_point" ] \
+        && [ "$(usb_storage_mounted_path "$partition")" = "$mount_point" ] || return 1
+    usb_storage_mount_is_writable "$partition" && return 0
+
+    mount -o remount,rw,noatime "$partition" "$mount_point" || return 1
+    [ "$(usb_storage_mounted_path "$partition")" = "$mount_point" ] \
+        && usb_storage_mount_is_writable "$partition"
+}
+
+
 usb_storage_try_mount() {
     local partition="$1"
     local mount_point="$2"

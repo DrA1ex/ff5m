@@ -150,6 +150,7 @@ elif [ "$1" == "verify-plain" ]; then
     exit $?
 elif [ "$1" == "tar" ]; then
     tar_archive | logged --no-log --send-to-screen --screen-level 0 --screen-no-followup
+    exit "${PIPESTATUS[0]}"
 else
     echo "Unsupported mode: \"$1\""
     echo "Usage: $0 (verify|verify-plain|tar)"

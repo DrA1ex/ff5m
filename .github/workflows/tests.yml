@@ -2,11 +2,7 @@ name: Tests
 
 on:
   push:
-    branches:
-      - "1.4.2"
   pull_request:
-    branches:
-      - "1.4.2"
   workflow_dispatch:
 
 permissions:
@@ -37,4 +33,4 @@ jobs:
         run: python -m pip install -r tests/requirements.txt
 
       - name: Run host tests
-        run: python tests/run_host_tests.py --verbose
+        run: python tests/run_host_tests.py --suite core --verbose

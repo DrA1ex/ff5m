@@ -38,6 +38,30 @@ SPLASH_CONTROL_FIFO="/tmp/forge_x_splash_control"
 
 PATH="$BINS:$PATH"
 
+# Call required directly, never in an if/!/|| condition: Bash disables
+# errexit in those contexts, including inside the called functions.
+# Required stages run in an isolated shell and must not publish shell variables.
+required() {
+    local status
+
+    (
+        set -Ee
+        trap 'printf "@@ Command failed (%s): %s\n" "$?" "$BASH_COMMAND" >&2' ERR
+        "$@"
+    )
+    status=$?
+
+    if [ "$status" -ne 0 ]; then
+        printf "@@ Required operation failed (%s): %s\n" "$status" "$*" >&2
+        exit 1
+    fi
+}
+
+optional() {
+    "$@" || printf "?? Optional operation failed (%s): %s\n" "$?" "$*" >&2
+    return 0
+}
+
 screen_theme_name() {
     if [ -f "$VAR_PATH" ]; then
         "$CFG_SCRIPT" "$VAR_PATH" --get "feather_theme" "DEFAULT"
@@ -61,8 +85,38 @@ screen_theme_args() {
 # All shell callers get the same theme lookup and override semantics without
 # repeating screen theme paths at every logging callsite.
 logged() {
-    screen_theme_args
-    "$BINS/logged" "${SCREEN_THEME_ARGS[@]}" "$@"
+    local status=0 arg silent=0 warning
+    screen_theme_args || status=$?
+    if [ "$status" -eq 0 ]; then
+        "$BINS/logged" "${SCREEN_THEME_ARGS[@]}" "$@" || status=$?
+    fi
+
+    if [ "$status" -ne 0 ]; then
+        warning="?? Logger failed ($status); continuing without screen logging."
+        printf '%s\n' "$warning" >&2
+
+        for arg in "$@"; do
+            if [ "$arg" = --no-print ]; then
+                silent=1
+            fi
+        done
+
+        if [ -n "${1:-}" ] && [[ "$1" != -* ]]; then
+            printf '%s\n' "$warning" >> "$1" || true
+            if [ "$silent" -eq 1 ]; then
+                tee -a "$1" >/dev/null || true
+            else
+                tee -a "$1" || true
+            fi
+        elif [ "$silent" -eq 0 ]; then
+            cat || true
+        fi
+    fi
+
+    # Keep the pipe open until its producer finishes, even if logging fails
+    # or the logger returns success without consuming all of its input.
+    cat >/dev/null || true
+    return 0
 }
 
 firmware_download_prompt() {
@@ -133,11 +187,11 @@ mount_data_partition() {
 }
 
 init_chroot() {
-    mount -t proc /proc "$MOD"/proc
-    mount --rbind /sys "$MOD"/sys
-    mount --rbind /dev "$MOD"/dev
-    mount --bind /run "$MOD"/run
-    mount --bind /tmp "$MOD"/tmp
+    mount -t proc /proc "$MOD"/proc || { echo "@@ Cannot mount /proc in chroot."; return 1; }
+    mount --rbind /sys "$MOD"/sys || { echo "@@ Cannot mount /sys in chroot."; return 1; }
+    mount --rbind /dev "$MOD"/dev || { echo "@@ Cannot mount /dev in chroot."; return 1; }
+    mount --bind /run "$MOD"/run || { echo "@@ Cannot mount /run in chroot."; return 1; }
+    mount --bind /tmp "$MOD"/tmp || { echo "@@ Cannot mount /tmp in chroot."; return 1; }
 }
 
 dispose_chroot() {

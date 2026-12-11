@@ -143,6 +143,44 @@ class CfgBackupTest(unittest.TestCase):
         self.assertEqual(
             dict(cfg.deferred_includes)["late.cfg"], CFG.Action.ADD)
 
+    def test_hyphenated_sections_support_backup_restore_and_remove(self):
+        config = self._write(
+            "moonraker.conf",
+            "[update_manager forge-x]\n"
+            "primary_branch: main\n"
+            "channel: dev\n"
+            "\n"
+            "[webcam my-camera]\n"
+            "stream_url: /camera\n",
+        )
+        saved = self.root / "backup.cfg"
+        cfg = self._rules("[update_manager forge-x] primary_branch\n")
+        CFG.backup(str(config), str(saved), cfg)
+        self.assertEqual(CFG.load_backup(str(saved), cfg),
+                         {"[update_manager forge-x]": {"primary_branch": "main"}})
+
+        config.write_text(config.read_text().replace("primary_branch: main",
+                                                     "primary_branch: test"))
+        data = CFG.load_backup(str(saved), cfg)
+        self.assertTrue(CFG.has_changes(str(config), data, cfg))
+        CFG.restore(str(config), data, cfg)
+        self.assertFalse(CFG.has_changes(str(config), data, cfg))
+        self.assertIn("primary_branch: main", config.read_text())
+        self.assertIn("channel: dev", config.read_text())
+        self.assertIn("[webcam my-camera]\nstream_url: /camera", config.read_text())
+
+        cfg = self._rules("-[update_manager forge-x] channel\n"
+                          "-[webcam my-camera]\n")
+        CFG.restore(str(config), {}, cfg)
+        self.assertIn("[update_manager forge-x]\nprimary_branch: main",
+                      config.read_text())
+        self.assertNotIn("channel:", config.read_text())
+        self.assertNotIn("[webcam my-camera]", config.read_text())
+        self.assertNotIn("stream_url:", config.read_text())
+
+        cfg = self._rules("[update_manager forge-x]\n")
+        self.assertTrue(cfg.is_saving("[update_manager forge-x]"))
+
     def test_duplicate_parameter_rule_is_rejected(self):
         rules = self._write(
             "rules.cfg",

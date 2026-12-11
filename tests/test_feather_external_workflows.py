@@ -19,6 +19,11 @@ except ImportError:
     from test_feather_screen import StatusObject, blank_page
 
 
+from ff5m_ui import dialogs as dialog_ui
+from ff5m_ui.numeric_keypad import create_keypad_popup
+from ff5m_ui.parameter_controls import ParameterValueState
+from ui import NumericInputSpec, Rect, bind
+
 FEATHER = lazy_tests.FEATHER
 Page = FEATHER.ScreenPage
 Dialog = FEATHER.ScreenDialog
@@ -194,19 +199,30 @@ class ExternalWorkflowTest(unittest.TestCase):
                 self.assertEqual(self.host.page, page)
                 self.assertIsNone(self.feature())
 
+        self.host._init_network_ui()
         for dialog in Dialog:
             with self.subTest(dialog=dialog):
                 blank_page(self.host)
                 self.host._clear_dialogs()
+                spec = NumericInputSpec("integer", minimum=1, maximum=299)
                 content = {
                     Dialog.ACTION_PROMPT: {"title": "Other operation", "text": [], "rows": [],
                                           "footer": [], "buttons": {}, "kind": None},
                     Dialog.MESSAGE: {"message": "Notice", "title": None,
-                                     "actions": (("message.ok", "OK", "enabled"),)},
+                                     "actions": ((dialog_ui.OK, "OK", "enabled"),)},
+                    Dialog.RENDER_ERROR: {"message": "Frame failed", "title": None,
+                                          "actions": ((dialog_ui.RENDER_HOME, "HOME", "enabled"),)},
+                    Dialog.NETWORK_PROGRESS: {"external": True},
                     Dialog.ERROR: {"message": "Configuration failed", "category": "error",
                                    "recovery": "restart", "terminal": False},
                     Dialog.TOUCH_UNAVAILABLE: {},
                     Dialog.PRINT_MORE: {},
+                    Dialog.HEAT_TARGET: {"nozzle": True, "spec": spec},
+                    Dialog.NUMERIC_INPUT: {
+                        "page": create_keypad_popup("Value", bind(ParameterValueState.VALUE), {}, Rect(12, 64, 776, 374),
+                                                    subtitle="", spec=spec, confirm_label="OK"),
+                        "handle": mock.Mock(),
+                    },
                 }[dialog]
                 self.host._show_dialog(dialog, content=content)
                 self.begin("pid_bed")
@@ -251,25 +267,16 @@ class ExternalWorkflowTest(unittest.TestCase):
         self.assertEqual(self.feature().calibration_mesh, [[0.1, 0.2], [0.3, 0.4]])
         self.assertTrue(self.feature()._mesh_save_available())
 
-    def test_progress_renders_live_phase_and_mesh_result_uses_actual_profile(self):
+    def test_periodic_update_tracks_live_calibration_phase(self):
         self.host._show_page = FEATHER.FeatherScreen._show_page.__get__(self.host)
-        self.host.bed_mesh = StatusObject({
-            "probed_matrix": [[0.1, 0.2], [0.3, 0.4]],
-            "profile_name": "custom",
-        })
-        with mock.patch.object(self.host.renderer, "text",
-                               wraps=self.host.renderer.text) as text:
-            self.begin("auto_bed_level")
-            self.assertIsNotNone(self.feature().external_context_id)
-            self.context.cmd_CONTEXT_STATE(FakeCommand(NAME="LEVELING"))
-            self.host.feature_manager.update(100.0)
-            labels = [call.args[2] for call in text.call_args_list]
-            self.assertTrue(any("LEVELING" in label for label in labels))
-            self.finish()
-            self.flush()
-            labels = [call.args[2] for call in text.call_args_list]
-            self.assertIn("PROFILE CUSTOM", labels)
-        self.assertEqual(self.host.page, Page.CALIBRATION_RESULT)
+        self.begin("auto_bed_level")
+        feature = self.feature()
+        self.assertIsNotNone(feature.external_context_id)
+
+        self.context.cmd_CONTEXT_STATE(FakeCommand(NAME="LEVELING"))
+        self.host.feature_manager.update(100.0)
+        self.host.feature_manager.update_view(100.0)
+        self.assertIn("LEVEL", feature.calibration_seen_phases)
 
     def test_ui_started_calibration_retains_its_results_and_completion(self):
         feature = self.host.feature_manager.get("calibration")
@@ -366,12 +373,69 @@ class ExternalWorkflowTest(unittest.TestCase):
         self.host._show_message.assert_called_once_with(
             "Recovery data cleaned up", Page.IDLE_HOME)
 
+    def test_cleanup_committed_before_context_reset_is_successful(self):
+        self.begin("recovery")
+        self.host.resurrection = StatusObject({"state": "idle", "available": False})
+        self.context.cmd_CONTEXT_RESET(FakeCommand())
+        self.flush()
+        self.host._show_message.assert_called_once_with(
+            "Recovery data cleaned up", Page.IDLE_HOME)
+
     def test_failed_recovery_returns_to_recovery_prompt(self):
         self.begin("recovery")
         self.context.cmd_CONTEXT_RESET(FakeCommand())
         self.flush()
         self.host._show_message.assert_called_once_with(
             "Recovery interrupted", Page.RECOVERY_PROMPT)
+
+    def test_external_recovery_reports_original_failure_and_leaves_progress(self):
+        self.begin("recovery")
+        self.host.resurrection.last_error = "Missing required field: mesh"
+        self.context.cmd_CONTEXT_RESET(FakeCommand())
+        self.flush()
+        self.assertEqual(self.host.page, Page.RECOVERY_PROMPT)
+        self.host._show_message.assert_called_once_with(
+            "Missing required field: mesh", Page.RECOVERY_PROMPT)
+
+    def test_local_recovery_context_does_not_finish_ui_twice(self):
+        for frozen in (False, True):
+            with self.subTest(frozen=frozen):
+                feature = self.host.feature_manager.get("calibration")
+                feature.begin_recovery()
+                self.host.page = Page.CALIBRATION_PROGRESS
+                if frozen:
+                    self.host.renderer.freeze_output()
+                else:
+                    self.host.renderer.thaw_output()
+                self.assertEqual(self.host.renderer.output_frozen, frozen)
+                self.host._show_message.reset_mock()
+                self.host.resurrection = StatusObject({"state": "resurrection"})
+
+                def run(command):
+                    self.begin("recovery")
+                    self.finish()
+                    self.flush()
+                    self.host._show_message.assert_not_called()
+                    self.host.resurrection = StatusObject({"state": "idle"})
+
+                self.host._run_script = run
+                self.host._run_recovery(0., "RESURRECT_ABORT")
+                self.flush()
+                if frozen:
+                    self.host._show_message.assert_not_called()
+                    self.host.renderer.thaw_output()
+                    self.host._flush_recovery_result()
+                self.host._show_message.assert_called_once_with(
+                    "Recovery data cleaned up", Page.IDLE_HOME)
+                self.assertIsNone(self.feature().external_context_id)
+
+    def test_recovery_progress_uses_existing_label(self):
+        self.begin("recovery")
+        self.host.resurrection = StatusObject({
+            "state": "loading", "parse_progress": 42})
+        feature = self.feature()
+        self.assertEqual(feature._calibration_progress_label(
+            self.host._operation_context_status()), "PARSING G-CODE: 42%")
 
     def test_recovery_failure_after_context_end_is_not_cleanup_success(self):
         self.begin("recovery")

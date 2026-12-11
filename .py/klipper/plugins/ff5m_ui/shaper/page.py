@@ -5,16 +5,17 @@ from copy import deepcopy
 from enum import Enum
 from functools import partial
 
-from ui import FLEX, Button, Column, Equal, Flex, Grid, PageTree, Rect, Spacer, Text, ThemeColor
+from ui import FLEX, Button, Column, Equal, Flex, Grid, PageTree, Spacer, Text, ThemeColor
 from ui.bindings import bind, derived
 
+from ..page_layout import CONTENT, SIDE_INSET, VERTICAL_INSET
 from ..keys import AppPage
 from .actions import ShaperAction
 from .components import SpectrumPlot
 from .state import ShaperState
 
-CONTENT = Rect(0, 56, 800, 386)
 FONT = "JetBrainsMono 8pt"
+EXPAND = ShaperAction("view", "fullscreen")
 
 
 class ShaperRef(Enum):
@@ -34,6 +35,11 @@ class ShaperRef(Enum):
 
 def _axis_state(current, enabled, axis):
     return ("selected" if current == axis else "enabled") if enabled else "disabled"
+
+
+def _frequency_tick(maximum, quarter, unit=""):
+    # The axis end is a multiple of 40 Hz, so each quarter is a whole number.
+    return "%d%s" % (maximum * quarter // 4, unit)
 
 
 def axes():
@@ -60,6 +66,11 @@ def save_button():
                                 bind(ShaperState.CAN_SAVE))).ref(ShaperRef.SAVE)
 
 
+def scale_button():
+    return Button(ShaperAction("scale"), derived(lambda scale: "LOG" if scale == "log" else "LINEAR",
+                                               bind(ShaperState.SCALE)), font=FONT)
+
+
 toolbar = Grid(matrix=((
     axes(),
     Grid(matrix=((
@@ -67,8 +78,7 @@ toolbar = Grid(matrix=((
         Text(bind(ShaperState.METHOD_LABEL), color=ThemeColor.SECONDARY, font=FONT, truncate=True),
         Button(ShaperAction("step", "next"), ">", font=FONT),
     ),), columns=(48, FLEX, 48), rows=(FLEX,), gap=8),
-    Button(ShaperAction("scale"), derived(lambda scale: "LOG" if scale == "log" else "LINEAR",
-                                          bind(ShaperState.SCALE)), font=FONT),
+    scale_button(),
     Button(ShaperAction("view", "table"), "LIST", font=FONT),
 ),), columns=(Flex(6), Flex(15), Flex(5), Flex(5)), rows=(FLEX,), gap=12).height(48).ref(ShaperRef.TOOLBAR)
 
@@ -93,16 +103,17 @@ chart = Grid(matrix=((
     y_ticks,
     SpectrumPlot(bind(ShaperState.RESULT), bind(ShaperState.METHOD), bind(ShaperState.SCALE),
                  before_color=ThemeColor.PRIMARY, after_color=ThemeColor.SECONDARY, line_width=2,
-                 reference=bind(ShaperState.REFERENCE))
+                 reference=bind(ShaperState.REFERENCE), max_freq=bind(ShaperState.FREQ_MAX))
         .margin(top=12, bottom=12).ref(ShaperRef.PLOT),
 ),), columns=(48, FLEX), rows=(FLEX,))
 
 x_ticks = Grid(matrix=((
     Text("0", font=FONT, color=ThemeColor.DIM, horizontal="left"),
-    Text("50", font=FONT, color=ThemeColor.DIM),
-    Text("100", font=FONT, color=ThemeColor.DIM),
-    Text("150", font=FONT, color=ThemeColor.DIM),
-    Text("200 Hz", font=FONT, color=ThemeColor.DIM, horizontal="right"),
+    Text(derived(partial(_frequency_tick, quarter=1), bind(ShaperState.FREQ_MAX)), font=FONT, color=ThemeColor.DIM),
+    Text(derived(partial(_frequency_tick, quarter=2), bind(ShaperState.FREQ_MAX)), font=FONT, color=ThemeColor.DIM),
+    Text(derived(partial(_frequency_tick, quarter=3), bind(ShaperState.FREQ_MAX)), font=FONT, color=ThemeColor.DIM),
+    Text(derived(partial(_frequency_tick, quarter=4, unit=" Hz"), bind(ShaperState.FREQ_MAX)),
+         font=FONT, color=ThemeColor.DIM, horizontal="right"),
 ),), columns=(Flex(1), Flex(2), Flex(2), Flex(2), Flex(1)), rows=(FLEX,)) \
     .height(22).padding(left=48).ref(ShaperRef.X_TICKS)
 
@@ -117,14 +128,17 @@ root = Grid(matrix=((toolbar,), (Column(legend, chart, x_ticks),),
                     (Grid(matrix=((metrics, apply_button(), save_button()),),
                           columns=(Flex(12), Flex(5), Flex(5)), rows=(FLEX,), gap=12),)),
             columns=(FLEX,), rows=(48, FLEX, 48), gap=12) \
-    .padding(left=24, right=24, top=18, bottom=18).ref(ShaperRef.ROOT)
-
-PAGE = PageTree(root, CONTENT, page_id=AppPage.SHAPER_RESULT, state_schema=tuple(ShaperState))
-PAGE.title = "Input shaper"
-PAGE.show_back = True
+    .padding(left=SIDE_INSET, right=SIDE_INSET, top=VERTICAL_INSET, bottom=VERTICAL_INSET).ref(ShaperRef.ROOT)
 
 
 def create_page(bounds=CONTENT):
-    page = PageTree(deepcopy(PAGE.root), bounds, page_id=AppPage.SHAPER_RESULT, state_schema=tuple(ShaperState))
-    page.title, page.show_back = PAGE.title, PAGE.show_back
+    page = PageTree(deepcopy(root), bounds, page_id=AppPage.SHAPER_RESULT,
+                    state_schema=tuple(ShaperState), actions=(EXPAND,))
+    page.title = "Input shaper"
+    page.show_back = True
+    page.header_button = Button(EXPAND, "FULL SCREEN", font=FONT).size(160, 46)
     return page
+
+
+# Designer discovers the module's page; every result view creates its own tree.
+PAGE = create_page()

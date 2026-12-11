@@ -10,7 +10,7 @@ from ui.actions import SetValue, Toggle
 from ui.bindings import bind, derived
 from ui.components import Button, Dialog, Text
 from ui.layout import (
-    FLEX, Column, Equal, Grid, Overlay, PageTree as Page, Spacer, When,
+    FLEX, Column, Equal, Flex, Grid, Overlay, PageTree as Page, Row, Spacer, When,
 )
 from ...keys import AppPage
 from ...styles import UI_STYLES, UiStyle
@@ -110,18 +110,12 @@ def _zone_button(key):
 
 
 def _content():
-    rear = Grid(
-        matrix=((
-            _zone_button("rear_left"),
-            _zone_button("center"),
-            _zone_button("rear_right"),
-        ),),
-        columns=Equal(3), rows=Equal(1), gap=(10, 0),
-    ).padding(left=35, right=35).ref(SummaryRef.REAR)
+    rear = Row(_zone_button("rear_left"), _zone_button("center"), _zone_button("rear_right"), gap=10) \
+        .ref(SummaryRef.REAR)
     front = Grid(
-        matrix=((_zone_button("front_left"), _zone_button("front_right")),),
-        columns=Equal(2), rows=Equal(1), gap=(20, 0),
-    ).padding(left=130, right=130).ref(SummaryRef.FRONT)
+        matrix=((Spacer(), Row(_zone_button("front_left"), _zone_button("front_right"), gap=20), Spacer()),),
+        columns=(Flex(2), Flex(11), Flex(2)), rows=(FLEX,),
+    ).ref(SummaryRef.FRONT)
     status = Text(
         derived(
             _status,
@@ -133,7 +127,7 @@ def _content():
             _status_color,
             bind(SummaryState.SPREAD),
             bind(SummaryState.POSITIONAL_WARNING)),
-    ).style(UiStyle.TEXT).height(30).margin(left=20, right=20) \
+    ).style(UiStyle.TEXT).height(30) \
      .ref(SummaryRef.STATUS).repaint_boundary()
     selection_state = derived(
         _selection_state, bind(SummaryState.RESULTS))
@@ -160,15 +154,15 @@ def _content():
                     bind(SummaryState.LOAD_ZOFFSET)),
             ).style(UiStyle.BUTTON).ref(SummaryRef.LOAD),
         ),),
-        columns=(FLEX, 200), rows=Equal(1), gap=(15, 0),
-    ).padding(left=65, right=65).ref(SummaryRef.CHOICES)
+        columns=(Flex(11), Flex(5)), rows=(FLEX,), gap=12,
+    ).ref(SummaryRef.CHOICES)
     save = Grid(
         matrix=((
             Button(SAVE, "SAVE Z OFFSET", state=selection_state)
             .style(UiStyle.BUTTON_BOLD_12).ref(SummaryRef.SAVE),
         ),),
         columns=Equal(1), rows=Equal(1),
-    ).height(82).padding(left=65, right=65).ref(SummaryRef.SAVE_LAYOUT)
+    ).height(72).ref(SummaryRef.SAVE_LAYOUT)
     content = Column(
         rear.height(64),
         Spacer().grow(10).ref(SummaryRef.SPACER_1),
@@ -179,7 +173,7 @@ def _content():
         choices.height(58),
         Spacer().grow(18).ref(SummaryRef.SPACER_4),
         save,
-    ).padding(top=16, bottom=26).ref(SummaryRef.LAYOUT)
+    ).padding(left=24, top=18, right=24, bottom=18).ref(SummaryRef.LAYOUT)
     discard = When(
         derived(lambda dialog: dialog == "discard",
                 bind(SummaryState.DIALOG)),
@@ -203,7 +197,3 @@ def _content():
 
 
 PAGE = Page(_content(), CONTENT, page_id=PAGE_ID, styles=UI_STYLES)
-
-
-def render(renderer, values):
-    return PAGE.draw(renderer, values)

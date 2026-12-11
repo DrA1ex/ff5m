@@ -11,10 +11,13 @@ CONTEXT_TYPES = {
     "print": ("Print", "cancelable"),
     "auto_bed_level": ("Bed Level", "cancelable"),
     "bed_screws": ("Bed Screws", "cancelable"),
+    "bed_screws_cooldown": ("Bed Screws", "cancelable"),
+    "bed_screws_repeat": ("Bed Screws", "cancelable"),
     "bed_level": ("Bed Mesh", "interruptible"),
     "kamp": ("KAMP", "interruptible"),
     "mesh_validation": ("Mesh Validation", "interruptible"),
     "nozzle_clean": ("Nozzle Cleaning", "interruptible"),
+    "nozzle_seal": ("Nozzle Sealing", "interruptible"),
     "filament": ("Filament", "cancelable"),
     "cold_pull": ("Cold Pull", "cancelable"),
     "resume": ("Resume", "interruptible"),
@@ -53,6 +56,19 @@ VISUAL_CONTEXTS = (
         ),
     },
     {
+        "type": "bed_screws_cooldown", "path": ("bed_screws_cooldown",),
+        "surface": "calibration", "kind": "screws",
+        "states": (
+            None, "HOMING", "HEATING", "HEATING NOZZLE",
+            "COOLING NOZZLE", "PROBING",
+        ),
+    },
+    {
+        "type": "bed_screws_repeat", "path": ("bed_screws_repeat",),
+        "surface": "calibration", "kind": "screws",
+        "states": (None, "PROBING"),
+    },
+    {
         "type": "bed_level", "path": ("auto_bed_level", "bed_level"),
         "surface": "calibration", "kind": "mesh",
         "states": (
@@ -82,6 +98,17 @@ VISUAL_CONTEXTS = (
             "HEATING NOZZLE", "COOLING NOZZLE", "PREPARING TO CLEAN",
             "CLEANING", "FINISHING",
         ),
+    },
+    {
+        "type": "nozzle_seal", "path": ("print", "nozzle_seal"),
+        "surface": "printing",
+        "states": (None, "HEATING NOZZLE", "COOLING NOZZLE"),
+    },
+    {
+        "type": "nozzle_seal", "label_type": "nozzle_clean_seal",
+        "path": ("auto_bed_level", "bed_level", "nozzle_clean", "nozzle_seal"),
+        "surface": "calibration", "kind": "mesh",
+        "states": (None, "HEATING NOZZLE", "COOLING NOZZLE"),
     },
     {
         "type": "bed_level", "label_type": "mesh_recalibration",
@@ -316,7 +343,7 @@ def expand_events(events, wait_variants=(), optional_variants=None):
 
 NO_CONTEXT = ()
 SCREWS = (
-    ("begin", "bed_screws"), ("optional_state", "HOMING"),
+    ("begin", "bed_screws_cooldown"), ("optional_state", "HOMING"),
     ("state", "HEATING"), ("wait", "NOZZLE"),
     ("state", "PROBING"), ("end",),
 )
@@ -325,18 +352,36 @@ Z_OFFSET_SKIP_CLEAN = (
     ("state", "HEATING"), ("wait", "NOZZLE"),
     ("state", "TARING"), ("end",),
 )
-NOZZLE_CLEAN = (
-    ("begin", "nozzle_clean"), ("optional_state", "HOMING"),
-    ("state", "HEATING"), ("wait", "BED"), ("wait", "NOZZLE"),
-    ("state", "PREPARING TO CLEAN"), ("state", "CLEANING"),
-    ("wait", "NOZZLE"), ("state", "FINISHING"), ("end",),
-)
-MESH_CLEAN = (
-    ("begin", "auto_bed_level"), ("begin", "bed_level"),
-) + NOZZLE_CLEAN + (
-    ("state", "LEVELING"), ("state", "FINISHING"), ("end",),
-    ("state", "FINISHING"), ("end",),
-)
+def _nozzle_heat(sealed):
+    wait = (("wait", "NOZZLE"),)
+    if sealed:
+        return (("begin", "nozzle_seal"),) + wait + (("end",),)
+    return wait
+
+
+def _nozzle_clean(sealed=False):
+    return (
+        ("begin", "nozzle_clean"), ("optional_state", "HOMING"),
+        ("state", "HEATING"), ("wait", "BED"),
+    ) + _nozzle_heat(sealed) + (
+        ("state", "PREPARING TO CLEAN"), ("state", "CLEANING"),
+        ("wait", "NOZZLE"), ("state", "FINISHING"), ("end",),
+    )
+
+
+NOZZLE_CLEAN = _nozzle_clean()
+
+
+def _mesh_clean(sealed=False):
+    return (
+        ("begin", "auto_bed_level"), ("begin", "bed_level"),
+    ) + _nozzle_clean(sealed) + (
+        ("state", "LEVELING"), ("state", "FINISHING"), ("end",),
+        ("state", "FINISHING"), ("end",),
+    )
+
+
+MESH_CLEAN = _mesh_clean()
 MESH_SKIP_CLEAN = (
     ("begin", "auto_bed_level"), ("begin", "bed_level"),
     ("optional_state", "HOMING"), ("state", "HEATING"),
@@ -358,28 +403,39 @@ COLD_PULL = (
     ("state", "EXTRUDING"),
     ("wait", "NOZZLE"), ("state", "PULLING"), ("end",),
 )
-PRINT_KAMP = (
-    ("begin", "print"), ("optional_state", "HOMING"),
-    ("state", "LEVELING"), ("begin", "kamp"),
-) + NOZZLE_CLEAN + (
-    ("state", "LEVELING"), ("end",), ("state", "PARKING"),
-    ("wait", "BED"), ("wait", "NOZZLE"),
-    ("state", "PRIMING"), ("state", "PRINTING"), ("reset",),
-)
-PRINT_MESH_RESUME = (
-    ("begin", "print"), ("optional_state", "HOMING"),
-    ("state", "LEVELING"), ("state", "USING LOADED PROFILE"),
-    ("state", "PARKING"), ("wait", "BED"),
-    ("wait", "NOZZLE"), ("begin", "mesh_validation"),
-    ("optional_state", "HOMING"),
-    ("state", "CHECKING MESH"), ("end",),
-    ("state", "RESUMING HEAT"), ("wait", "NOZZLE"),
-    ("state", "PRIMING"), ("state", "PRINTING"),
-    # The scenario's UI pause and resume: RESUME always opens a resume context
-    # and restores the bed, then the nozzle, temperature inside it.
-    ("begin", "resume"), ("wait", "BED"), ("wait", "NOZZLE"), ("end",),
-    ("reset",),
-)
+def _print_kamp(clean_sealed=False, final_sealed=False):
+    return (
+        ("begin", "print"), ("optional_state", "HOMING"),
+        ("state", "LEVELING"), ("begin", "kamp"),
+    ) + _nozzle_clean(clean_sealed) + (
+        ("state", "LEVELING"), ("end",), ("state", "PARKING"),
+        ("wait", "BED"),
+    ) + _nozzle_heat(final_sealed) + (
+        ("state", "PRIMING"), ("state", "PRINTING"), ("reset",),
+    )
+
+
+PRINT_KAMP = _print_kamp()
+
+
+def _print_mesh_resume(sealed=False):
+    return (
+        ("begin", "print"), ("optional_state", "HOMING"),
+        ("state", "LEVELING"), ("state", "USING LOADED PROFILE"),
+        ("state", "PARKING"), ("wait", "BED"),
+        ("wait", "NOZZLE"), ("begin", "mesh_validation"),
+        ("optional_state", "HOMING"),
+        ("state", "CHECKING MESH"), ("end",),
+        ("state", "RESUMING HEAT"),
+    ) + _nozzle_heat(sealed) + (
+        ("state", "PRIMING"), ("state", "PRINTING"),
+        # RESUME has its own context and restores both temperatures.
+        ("begin", "resume"), ("wait", "BED"), ("wait", "NOZZLE"), ("end",),
+        ("reset",),
+    )
+
+
+PRINT_MESH_RESUME = _print_mesh_resume()
 RECOVERY = (
     ("begin", "recovery"), ("state", "LOADING STATE"),
     ("state", "PREPARING"), ("wait", "BED"),
@@ -394,12 +450,17 @@ FIXTURES = {
     "none": NO_CONTEXT,
     "screws": SCREWS,
     "mesh_clean": MESH_CLEAN,
+    "mesh_clean_sealed": _mesh_clean(True),
     "mesh_skip_clean": MESH_SKIP_CLEAN,
     "z_offset_skip_clean": Z_OFFSET_SKIP_CLEAN,
     "filament": FILAMENT,
     "cold_pull": COLD_PULL,
     "print_kamp": PRINT_KAMP,
+    "print_kamp_clean_sealed": _print_kamp(clean_sealed=True),
+    "print_kamp_final_sealed": _print_kamp(final_sealed=True),
+    "print_kamp_both_sealed": _print_kamp(True, True),
     "print_mesh_resume": PRINT_MESH_RESUME,
+    "print_mesh_resume_sealed": _print_mesh_resume(True),
     "recovery": RECOVERY,
 }
 

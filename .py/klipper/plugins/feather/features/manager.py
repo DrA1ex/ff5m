@@ -97,6 +97,10 @@ class LazyFeatureManager:
         for feature in self.loaded():
             feature.update(eventtime)
 
+    def update_view(self, eventtime):
+        for feature in self.loaded():
+            feature.update_view(eventtime)
+
     def notify(self, hook, *args):
         for feature in self.loaded():
             callback = getattr(feature, hook, None)
@@ -196,6 +200,15 @@ class FeatureHostProxy:
     def resolve_semantic_action(self, page, wire_id):
         return None
 
+    def page_content(self, page):
+        """The declarative page the screen shows for page, as (tree, title,
+        back), or None when render paints it."""
+        return None
+
+    def write_page_values(self, page):
+        """Inside the screen's transaction: write the current values of the
+        declarative page page_content gave for page."""
+
     def handle_semantic_action(self, page, action):
         return False
 
@@ -203,6 +216,11 @@ class FeatureHostProxy:
         return False
 
     def update(self, eventtime):
+        """Service the workflow outside the screen transaction (may yield)."""
+        pass
+
+    def update_view(self, eventtime):
+        """Refresh the view inside the screen transaction; must not yield."""
         pass
 
     def on_gcode_output(self, message):

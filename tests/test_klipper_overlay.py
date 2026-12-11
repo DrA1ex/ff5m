@@ -26,96 +26,79 @@ ORCA_FIXTURE = (ROOT / ".py" / "klipper" / "plugins" /
                 "context_recovery_open_box.gcode")
 
 
-class McuTuningTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dependencies = {
-            name: types.ModuleType(name)
-            for name in ("serialhdl", "msgproto", "pins", "chelper",
-                         "clocksync")
-        }
-        dependencies["serialhdl"].error = RuntimeError
-        spec = importlib.util.spec_from_file_location(
-            "ff5m_mcu_patch_test", MCU)
-        module = importlib.util.module_from_spec(spec)
-        with mock.patch.dict(sys.modules, dependencies):
-            spec.loader.exec_module(module)
-        cls.load_timeout = staticmethod(module._load_trsync_timeout)
+def load_mcu_patch():
+    dependencies = {
+        name: types.ModuleType(name)
+        for name in ("serialhdl", "msgproto", "pins", "chelper", "clocksync")
+    }
+    dependencies["serialhdl"].error = RuntimeError
+    spec = importlib.util.spec_from_file_location("ff5m_mcu_patch_test", MCU)
+    module = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, dependencies):
+        spec.loader.exec_module(module)
+    return module
 
-    def test_enabled_value_uses_relaxed_timeout(self):
-        with tempfile.TemporaryDirectory() as directory:
-            variables = pathlib.Path(directory) / "variables.cfg"
-            variables.write_text(
-                "[Variables]\ntune_klipper = 1\n", encoding="utf-8")
 
-            self.assertEqual(self.load_timeout(str(variables)), 0.05)
+def load_toolhead_patch(mcu):
+    dependencies = {
+        name: types.ModuleType(name)
+        for name in ("chelper", "kinematics", "kinematics.extruder")
+    }
+    dependencies["mcu"] = mcu
+    dependencies["kinematics"].extruder = dependencies["kinematics.extruder"]
+    spec = importlib.util.spec_from_file_location("ff5m_toolhead_patch_test", TOOLHEAD)
+    module = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, dependencies):
+        spec.loader.exec_module(module)
+    return module
 
-    def test_disabled_missing_and_invalid_values_use_default(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            disabled = root / "disabled.cfg"
-            disabled.write_text(
-                "[Variables]\ntune_klipper = 0\n", encoding="utf-8")
-            invalid = root / "invalid.cfg"
-            invalid.write_text(
-                "[Variables]\ntune_klipper = perhaps\n", encoding="utf-8")
-            wrong_section = root / "wrong.cfg"
-            wrong_section.write_text(
-                "[Other]\ntune_klipper = 1\n", encoding="utf-8")
 
-            self.assertEqual(self.load_timeout(str(disabled)), 0.025)
-            self.assertEqual(self.load_timeout(str(invalid)), 0.025)
-            self.assertEqual(self.load_timeout(str(wrong_section)), 0.025)
-            self.assertEqual(
-                self.load_timeout(str(root / "missing.cfg")), 0.025)
+class KlipperTuningTest(unittest.TestCase):
+    def test_startup_reads_tuning_once_for_both_modules(self):
+        for config, enabled in (
+                (None, True),
+                ("", True),
+                ("[Variables]\n", True),
+                ("[Variables]\ntune_config = 0\n", True),
+                ("[Other]\ntune_klipper = 0\n", True),
+                ("[Variables]\ntune_klipper = 1\n", True),
+                ("[Variables]\ntune_klipper = 0\n", False),
+                ("[Variables]\ntune_klipper = perhaps\n", True),
+                ("[Variables]\n# tune_klipper = 1\n tune_klipper = 0\n", False)):
+            with self.subTest(config=config), tempfile.TemporaryDirectory() as directory:
+                variables = pathlib.Path(directory) / "variables.cfg"
+                if config is not None:
+                    variables.write_text(config, encoding="utf-8")
+                reads = []
+                real_open = open
+
+                def open_config(filename, *args, **kwargs):
+                    if filename == "/opt/config/mod_data/variables.cfg":
+                        reads.append(filename)
+                        filename = variables
+                    return real_open(filename, *args, **kwargs)
+
+                with mock.patch("builtins.open", side_effect=open_config):
+                    mcu = load_mcu_patch()
+                    self.assertIs(mcu.TUNE_KLIPPER, enabled)
+                    self.assertEqual(mcu.TRSYNC_TIMEOUT, 0.05 if enabled else 0.025)
+
+                    # Changing the file cannot change the startup snapshot.
+                    variables.write_text("[Variables]\ntune_klipper = %d\n" % (not enabled),
+                                         encoding="utf-8")
+                    toolhead = load_toolhead_patch(mcu)
+                    self.assertEqual(toolhead.LOOKAHEAD_FLUSH_TIME, 0.150 if enabled else 0.5)
+                    queue = toolhead.MoveQueue(mock.Mock(), toolhead.LOOKAHEAD_FLUSH_TIME)
+                    self.assertEqual(queue.junction_flush, 0.150 if enabled else 0.5)
+                self.assertEqual(len(reads), 1)
 
 
 class ToolheadTuningTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        dependencies = {
-            name: types.ModuleType(name)
-            for name in ("mcu", "chelper", "kinematics",
-                         "kinematics.extruder")
-        }
-        dependencies["kinematics"].extruder = dependencies[
-            "kinematics.extruder"]
-        spec = importlib.util.spec_from_file_location(
-            "ff5m_toolhead_patch_test", TOOLHEAD)
-        module = importlib.util.module_from_spec(spec)
-        with mock.patch.dict(sys.modules, dependencies):
-            spec.loader.exec_module(module)
-        cls.load_flush_time = staticmethod(
-            module._load_lookahead_flush_time)
+        module = load_toolhead_patch(load_mcu_patch())
         cls.MoveQueue = module.MoveQueue
         cls.ToolHead = module.ToolHead
-
-    def test_enabled_value_uses_tuned_lookahead(self):
-        with tempfile.TemporaryDirectory() as directory:
-            variables = pathlib.Path(directory) / "variables.cfg"
-            variables.write_text(
-                "[Variables]\ntune_klipper = 1\n", encoding="utf-8")
-
-            self.assertEqual(self.load_flush_time(str(variables)), 0.150)
-
-    def test_disabled_missing_and_invalid_values_use_stock_lookahead(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            disabled = root / "disabled.cfg"
-            disabled.write_text(
-                "[Variables]\ntune_klipper = 0\n", encoding="utf-8")
-            invalid = root / "invalid.cfg"
-            invalid.write_text(
-                "[Variables]\ntune_klipper = perhaps\n", encoding="utf-8")
-            wrong_section = root / "wrong.cfg"
-            wrong_section.write_text(
-                "[Other]\ntune_klipper = 1\n", encoding="utf-8")
-
-            self.assertEqual(self.load_flush_time(str(disabled)), 0.5)
-            self.assertEqual(self.load_flush_time(str(invalid)), 0.5)
-            self.assertEqual(self.load_flush_time(str(wrong_section)), 0.5)
-            self.assertEqual(
-                self.load_flush_time(str(root / "missing.cfg")), 0.5)
 
     def test_move_queue_restores_startup_lookahead_after_reset_and_flush(self):
         queue = self.MoveQueue(mock.Mock(), 0.150)

@@ -11,6 +11,7 @@ import math
 import os
 import re
 
+from bed_mesh_state import restore_active_mesh
 from feather.files import FileEntry
 
 
@@ -274,8 +275,8 @@ class PrinterStateSnapshot:
                         self.fan_speed)
                 host._run_script("_SET_GCODE_OFFSET Z=%+.6f MOVE=0" %
                                  self.runtime_z)
-                host.feature_manager.get("z")._restore_z_mesh(
-                    self.mesh_object, self.mesh_profile)
+                restore_active_mesh(host.bed_mesh, self.mesh_object,
+                                    self.mesh_profile)
                 host._run_script("M84")
             except Exception as exc:
                 if first_error is None:
