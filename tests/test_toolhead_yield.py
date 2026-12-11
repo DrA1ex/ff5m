@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).parents[1]
 def load_toolhead():
     dependencies = {name: types.ModuleType(name) for name in (
         "mcu", "chelper", "kinematics", "kinematics.extruder")}
+    dependencies["mcu"].TUNE_KLIPPER = True
     dependencies["kinematics"].extruder = dependencies["kinematics.extruder"]
     spec = importlib.util.spec_from_file_location(
         "buffer_yield_toolhead", ROOT / ".py/klipper/patches/toolhead.py")

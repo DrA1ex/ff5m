@@ -61,6 +61,20 @@ class ZCalibrationFeature(FeatherZCalibrationMixin, FeatherControlsMixin,
     def start_preparation(self):
         self._start_z_calibration_preparation()
 
+    def _begin_safe_z_calibration(self, preserve_result=False):
+        setup = self._setup_calibration()
+        if setup is not None:
+            self._require_idle()
+            setup.calibration_started()
+        super()._begin_safe_z_calibration(preserve_result)
+
+    def _continue_after_safe_z(self, saved=False):
+        if self._setup_calibration() is None:
+            super()._continue_after_safe_z(saved)
+        else:
+            self._finish_z_calibration(None)
+            self._return_from_calibration(done=saved)
+
     def cancel_calibration(self):
         self._cancel_z_calibration()
 
@@ -72,15 +86,19 @@ class ZCalibrationFeature(FeatherZCalibrationMixin, FeatherControlsMixin,
         self._show_page(ScreenPage.LIVE_Z_OFFSET)
 
     def render(self, page):
-        {
-            ScreenPage.CALIBRATION_Z: self._render_z_summary,
-            ScreenPage.Z_OFFSET_SUMMARY: self._render_z_summary,
-            ScreenPage.Z_OFFSET_PAPER_BRIEFING: self._render_z_paper_briefing,
-            ScreenPage.Z_OFFSET_PAPER: self._render_z_paper,
-            ScreenPage.SAFE_Z_BRIEFING: self._render_safe_z_briefing,
-            ScreenPage.SAFE_Z_CALIBRATION: self._render_safe_z,
-            ScreenPage.LIVE_Z_OFFSET: self._render_live_z_offset,
-        }[page]()
+        # The other pages are the screen's content (page_content).
+        if page == ScreenPage.LIVE_Z_OFFSET:
+            self._render_live_z_offset()
+
+    def page_content(self, page):
+        content = self._z_page_content(page)
+        return None if content is None else content[:3]
+
+    def write_page_values(self, page):
+        content = self._z_page_content(page)
+        if content is not None:
+            tree, _title, _back, values = content
+            tree.state.update(values())
 
     def allows_action(self, page, action):
         exact = {
@@ -144,7 +162,7 @@ class ZCalibrationFeature(FeatherZCalibrationMixin, FeatherControlsMixin,
             height = (self._safe_z_preparation_height()
                       if page == ScreenPage.SAFE_Z_CALIBRATION else self._safe_z())
             self._run_blocking_gcode(
-                "MOVE_SAFE Z=%g ABSOLUTE=1 F=600" % height, "LIFTING Z...")
+                "MOVE_PHYSICAL Z=%g F=600" % height, "LIFTING Z...")
 
         if session.results or page in (ScreenPage.Z_OFFSET_PAPER_BRIEFING, ScreenPage.Z_OFFSET_PAPER):
             self._show_page(ScreenPage.Z_OFFSET_SUMMARY)
@@ -154,17 +172,15 @@ class ZCalibrationFeature(FeatherZCalibrationMixin, FeatherControlsMixin,
             self._cancel_z_calibration()
         return True
 
-    def update(self, eventtime):
-        if not self._page_paint_allowed(
-                ScreenPage.CALIBRATION_Z, ScreenPage.Z_OFFSET_PAPER,
-                ScreenPage.LIVE_Z_OFFSET):
+    def update_view(self, eventtime):
+        if self.page == ScreenPage.Z_OFFSET_PAPER:
+            if self.z_calibration.dialog is not None:
+                return
+        elif not self._page_paint_allowed(ScreenPage.CALIBRATION_Z, ScreenPage.LIVE_Z_OFFSET):
             return
-        if (self.page == ScreenPage.LIVE_Z_OFFSET and
-                self.live_z_dialog is not None):
+        elif self.page == ScreenPage.LIVE_Z_OFFSET and self.live_z_dialog is not None:
             return
-        if (self.page == ScreenPage.Z_OFFSET_PAPER and
-                self.z_calibration.dialog is not None):
-            return
+
         self._update_z_weight_status(eventtime)
 
     def on_print_state_changed(self, old_state, new_state, stats_state):

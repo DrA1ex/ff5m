@@ -38,7 +38,7 @@ to paginate four rows. Printer deployment is outside this change.
 ## Verification
 
 Run `.venv/bin/python -m unittest tests.test_feather_update_notification` for
-focused coverage, then `.venv/bin/python -m unittest discover -s tests` for
+focused coverage, then `.venv/bin/python tests/run_host_tests.py` for
 the repository suite. Coverage exercises full version visibility, seven-row
 capacity, pager alignment and end controls, the 2:1 button gaps, wider
 unwrapped notes, word-preserving wrapping across pages, unavailable notes,

@@ -30,7 +30,7 @@ Files in `mod_data` are kept when you update Forge-X. Make a copy with `TAR_BACK
 
 ## Add or override settings and macros (`user.cfg`)
 
-`user.cfg` is loaded **last**, after the Forge-X configuration and after the optional `tune_config` settings. Klipper merges sections that appear more than once:
+`user.cfg` is loaded after the Forge-X configuration and the optional `tune_config` settings. Forge-X adds a generated `plugins.cfg` include at the end of `user.cfg`, so user plugin package configuration can override settings defined earlier in that file. Klipper merges sections that appear more than once:
 
 - an option you write in `user.cfg` replaces the earlier value of the same option;
 - options you do not write keep their original values;
@@ -228,6 +228,22 @@ body: Print finished
 ```
 
 Restart Moonraker or the printer afterwards. See the [Moonraker documentation](https://moonraker.readthedocs.io/en/latest/configuration/) for all options.
+
+### Spoolman
+
+Forge-X includes Moonraker's [Spoolman](https://github.com/Donkie/Spoolman) component, but the shipped configuration does not enable it. Spoolman itself runs on another computer on your network, not on the printer. To connect Moonraker to it, add this to `mod_data/user.moonraker.conf`, replace `<spoolman-host>` with that computer's address, and restart Moonraker:
+
+```cfg
+[spoolman]
+server: http://<spoolman-host>:7912
+sync_rate: 5
+```
+
+Moonraker then reports filament use for the active spool to Spoolman while a print runs, and Fluidd and Mainsail show their spool selector. Like any extra Moonraker feature it uses memory; see the [FAQ](FAQ.md).
+
+To set or clear the active spool from G-code, Moonraker provides the `spoolman_set_active_spool` remote method. Its documentation shows the usual `SET_ACTIVE_SPOOL ID=<id>` and `CLEAR_ACTIVE_SPOOL` macros to add to `mod_data/user.cfg`. These commands can also be used from a Feather dialog; see [Your own dialogs on the Feather screen](#your-own-dialogs-on-the-feather-screen).
+
+See the Moonraker documentation for the [Spoolman options](https://moonraker.readthedocs.io/en/latest/configuration/#spoolman) and [setting the active spool from Klipper](https://moonraker.readthedocs.io/en/latest/configuration/#setting-the-active-spool-from-klipper).
 
 ## Other options
 

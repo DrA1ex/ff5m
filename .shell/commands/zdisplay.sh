@@ -43,7 +43,8 @@ display_guppy() {
 
 test() {
     local default_display="FEATHER"
-    local display=$("$CMDS"/zconf.sh "$VAR_PATH" --get "display" "$default_display")
+    local display
+    display=$("$CMDS"/zconf.sh "$VAR_PATH" --get "display" "$default_display") || return $?
     [[ "$display" =~ ^(STOCK|FEATHER|HEADLESS|GUPPY)$ ]] || display="$default_display"
     echo "$display"
 }

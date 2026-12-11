@@ -161,5 +161,51 @@ class ProbeLifecycleTest(unittest.TestCase):
         self.toolhead.manual_move.assert_not_called()
 
 
+class ProbePointsHeightTest(unittest.TestCase):
+    def test_command_height_applies_to_every_move_and_resets_to_default(self):
+        toolhead = mock.Mock()
+        probe = mock.Mock()
+        probe.get_offsets.return_value = (0., 0., -0.25)
+        probe.get_lift_speed.return_value = 5.
+        position = [0., 0., 20.]
+        probe_positions = []
+
+        def move(coordinates, speed):
+            for index, value in enumerate(coordinates):
+                if value is not None:
+                    position[index] = value
+
+        def measure(gcmd):
+            probe_positions.append(tuple(position))
+            position[2] = 0.1
+            return list(position)
+
+        toolhead.manual_move.side_effect = move
+        probe.run_probe.side_effect = measure
+        printer = mock.Mock()
+        printer.lookup_object.side_effect = lambda name, *args: {
+            "toolhead": toolhead, "probe": probe, "gcode": mock.Mock(),
+        }[name]
+        config = mock.Mock()
+        config.get_printer.return_value = printer
+        config.get.return_value = None
+        config.getfloat.side_effect = lambda name, default, **kw: default
+        helper = PROBE.ProbePointsHelper(config, lambda *args: None,
+                                         [[0., 0.], [1., 1.]])
+        command = ProbeCommand()
+        with mock.patch.object(PROBE.manual_probe, "verify_no_manual_probe",
+                               create=True):
+            for height, expected in ((50., 50.), (None, 5.)):
+                probe_positions.clear()
+                command.get_float = lambda name, default, **kw: (
+                    height if name == "HORIZONTAL_MOVE_Z" and height is not None
+                    else default)
+                helper.start_probe(command)
+                self.assertEqual(set(probe_positions), {
+                    (0., 0., expected), (1., 1., expected)})
+                self.assertEqual(len(probe_positions), 2)
+                self.assertEqual(position, [1., 1., expected])
+
+
 if __name__ == "__main__":
     unittest.main()

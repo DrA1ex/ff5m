@@ -94,16 +94,20 @@ class WiredLinkInitializationTest(unittest.TestCase):
             calls = root / 'calls'
             result = subprocess.run(['bash', '-e', '-c', '''
                 source() { return 0; }
+                test_scripts="$SCRIPTS"
+                builtin source "$2"
+                SCRIPTS="$test_scripts"
                 builtin source "$1"
                 rm() { :; }
                 handle_special_boot_mode() { return "$SPECIAL_STATUS"; }
                 date() { :; }
                 mount_data_partition() {
                     printf 'normal initialization\n' >> "$TEST_CALLS"
-                    exit 0
+                    return 0
                 }
+                rotate_logs() { exit 0; }
                 initialize
-            ''', 'initializer-link-test', str(INIT_MAIN)],
+            ''', 'initializer-link-test', str(INIT_MAIN), str(ROOT / '.shell/common.sh')],
                 env=dict(os.environ, SCRIPTS=str(scripts), TEST_CALLS=str(calls),
                          SPECIAL_STATUS=str(special_status)), capture_output=True, text=True)
             return result, calls.read_text().splitlines() if calls.exists() else []

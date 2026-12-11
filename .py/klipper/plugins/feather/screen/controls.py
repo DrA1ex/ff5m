@@ -9,38 +9,50 @@ import math
 import re
 from timelapse_state import TimelapsePhase
 from ui import (
-        Back, Command, Increment, Navigate, Replace, SetValue, ThemeColor,
+        Back, Command, Increment, Navigate, NumericInputSpec, Replace, SetValue, ThemeColor,
         Toggle,
     )
 from ui.lazy import LazyModule
+from ff5m_ui.dialogs import DialogAction, DialogState, Prompt, prompt_action
 from ff5m_ui.keys import AppPage
 from ff5m_ui.print_state import PrintState
 from ff5m_ui.printing.actions import PrintingAction, PrintingRoute
 from ff5m_ui.screen import ScreenDialog, ScreenPage
 from ff5m_ui.home.actions import HomeNavigate, HomeRoute
-from ff5m_ui.move.geometry import (
-        JOYSTICK_XY_CENTER, JOYSTICK_XY_RADIUS,
-        JOYSTICK_Z_CENTER, JOYSTICK_Z_RADIUS,
-    )
-from ff5m_ui.move import runtime as move_ui
 from ff5m_ui.heat import runtime as heat_ui
+from ff5m_ui.heat.actions import HeatCommand
 from ff5m_ui.z_offset.constants import Z_WEIGHT_DANGER
 from feather.control import joystick as joystick_ui
-from feather.control import motion as joystick_motion
 from feather.screen.pagination import Pagination, pagination_footer
 from feather.screen import prompt_titles
-from feather.materials import render_material_selector
 
 
 home_ui = LazyModule("ff5m_ui.home.page")
+joystick_motion = LazyModule("feather.control.motion")
+keyboard_ui = LazyModule("feather.screen.keyboard")
+move_ui = LazyModule("ff5m_ui.move.runtime")
 preview_actions = LazyModule("ff5m_ui.model_preview.actions")
 printing_ui = LazyModule("ff5m_ui.printing.runtime")
 z_offset_ui = LazyModule("ff5m_ui.z_offset.runtime")
-calibration_screws_ui = LazyModule("ff5m_ui.calibration_screws.runtime")
+PRINT_MORE_ROUTES = (PrintingRoute.MORE_CLOSE, PrintingRoute.MORE_FILAMENT,
+                     PrintingRoute.MORE_EXCLUDE, PrintingRoute.MORE_HEAT)
 SAFE_Z_ADJUST_STEP = 1.0
 JOG_STEP_MINIMUM = 0.1
 JOG_STEP_MAXIMUM = 100.0
 
+HEATER_STEPS = {
+    HeatCommand.NOZZLE_MINUS: (True, -5),
+    HeatCommand.NOZZLE_PLUS: (True, 5),
+    HeatCommand.NOZZLE_OFF: (True, 0),
+    HeatCommand.BED_MINUS: (False, -5),
+    HeatCommand.BED_PLUS: (False, 5),
+    HeatCommand.BED_OFF: (False, 0),
+}
+PART_FAN_SPEEDS = {
+    HeatCommand.FAN_0: 0,
+    HeatCommand.FAN_50: 50,
+    HeatCommand.FAN_100: 100,
+}
 
 MOVE_SAFE_Z_MAX_MARGIN = 10.0
 Z_WEIGHT_GAUGE = (710, 72, 70, 358)
@@ -51,10 +63,10 @@ CALIBRATION_ITEMS = (
      ("LEVEL BED USING", "ADJUSTMENT SCREWS")),
     ("cal.mesh", "BED MESH",
      ("PROBE BED AND CREATE", "PROFILE AUTO")),
-    ("cal.extruder", "EXTRUDER",
-     ("MEASURE FILAMENT FEED", "AND CORRECT IT")),
     ("cal.shaper", "SHAPER",
      ("MEASURE X/Y RESONANCE", "COMPARE COMPENSATION")),
+    ("cal.extruder", "EXTRUDER",
+     ("MEASURE FILAMENT FEED", "AND CORRECT IT")),
     ("cal.axes", "AXIS",
      ("PRINT, MEASURE AND", "UPDATE USER.CFG")),
     ("cal.pid_bed", "BED PID",
@@ -151,6 +163,7 @@ class FeatherControlsMixin:
         if planner is not None:
             planner.stop()
         self.joystick_action = None
+        self._joystick_geometry = None
         self.joystick_suppressed = None
         self.joystick_timer_active = False
         self.joystick_busy_since = None
@@ -274,22 +287,44 @@ class FeatherControlsMixin:
             logging.exception("[feather_screen] joystick motion failed")
             self._stop_joystick()
             return self.reactor.NEVER
-    def _render_move(self, snapshot=None, caution=None):
+    def _render_move(self):
         self._require_idle()
-        now = self.reactor.monotonic()
-        if snapshot is None:
-            snapshot = self._move_status_snapshot(now)
-        if caution is None:
-            caution = self._move_caution_state(snapshot, now)
-        commands = self.renderer.begin_page("Move", back=True)
-        if getattr(self, "move_mode", "step") == "joystick":
-            self.joystick_feedback_at = 0.0
-            commands += self._joystick_move_commands(snapshot, caution)
+        self._render_screen()
+
+    def _move_page(self):
+        return (move_ui.JOYSTICK_PAGE if getattr(self, "move_mode", "step") == "joystick"
+                else move_ui.STEP_PAGE)
+
+    def _move_content(self):
+        return self._move_page(), "Move", True
+
+    def _paint_move_values(self, values, caution):
+        """Show what a status or feedback path observed, without observing it again in the write."""
+        self._move_values = values, caution
+        self._paint_page_values()
+
+    def _write_move_values(self):
+        """Inside the screen's transaction: the page's values, from the observation a status or
+        feedback path left, else from a new one for a render of the page."""
+        observed, self._move_values = getattr(self, "_move_values", None), None
+        joystick = getattr(self, "move_mode", "step") == "joystick"
+        if observed is None:
+            self._require_idle()
+            now = self.reactor.monotonic()
+            values = self._move_status_snapshot(now)
+            caution = self._move_caution_state(values, now)
+            self._last_move, self.move_caution_signature = values, caution
+            if joystick:
+                self.joystick_feedback_at = 0.0
         else:
-            commands += self._step_move_commands(snapshot, caution)
-        self.move_caution_signature = caution
-        self.renderer.send(commands)
-        self._last_move = snapshot
+            values, caution = observed
+        page_values = self._move_ui_state(values, caution)
+        if joystick:
+            page_values[move_ui.MoveState.INERTIA] = float(self._joystick_inertia_snapshot())
+            page_values[move_ui.MoveState.CURSOR] = getattr(self, "joystick_cursor", None)
+        else:
+            page_values[move_ui.MoveState.JOG_STEP] = float(self.jog_step)
+        self._move_page().state.update(page_values)
 
     def _move_ui_state(self, snapshot, caution=None):
         values = move_ui.snapshot_values(snapshot)
@@ -306,28 +341,14 @@ class FeatherControlsMixin:
     def _move_caution_z(self):
         return abs(float(self._setting("safe_z", 10.0))) / 2.0
 
-    def _step_move_commands(self, snapshot, caution=None):
-        values = self._move_ui_state(snapshot, caution)
-        values[move_ui.MoveState.JOG_STEP] = float(self.jog_step)
-        return move_ui.render_step(self.renderer, values)
-
-    def _joystick_move_commands(self, snapshot, caution=None):
-        values = self._move_ui_state(snapshot, caution)
-        values[move_ui.MoveState.INERTIA] = float(
-            self._joystick_inertia_snapshot())
-        values[move_ui.MoveState.CURSOR] = getattr(self, "joystick_cursor", None)
-        return move_ui.render_joystick(self.renderer, values)
-
     def _move_status_snapshot(self, eventtime, position=None):
         status = self.toolhead.get_status(eventtime)
         if position is None:
             position = status.get("position", (0.0, 0.0, 0.0, 0.0))
         homed = str(status.get("homed_axes", "")).lower()
-        missing = "".join(axis.upper() for axis in "xyz" if axis not in homed)
-        state = "HOMED: XYZ" if not missing else "NOT HOMED: %s" % missing
         return (round(position[0], 2), round(position[1], 2),
-                round(position[2], 2), state,
-                "x" in homed and "y" in homed, "z" in homed)
+                round(position[2], 2),
+                "x" in homed, "y" in homed, "z" in homed)
 
     def _bed_mesh_profile_state(self, eventtime):
         mesh = getattr(self, "bed_mesh", None)
@@ -373,24 +394,9 @@ class FeatherControlsMixin:
             # normal page update below still owns the warning; no independent
             # imperative caution renderer is used.
             return False
-        ui_state = self._move_ui_state(values, caution)
-        if getattr(self, "move_mode", "step") == "joystick":
-            ui_state[move_ui.MoveState.INERTIA] = float(
-                self._joystick_inertia_snapshot())
-            ui_state[move_ui.MoveState.CURSOR] = getattr(
-                self, "joystick_cursor", None)
-            commands = move_ui.update_joystick(self.renderer, ui_state)
-        else:
-            commands = move_ui.render_step_status(
-                self.renderer, ui_state, axes=True)
         self.move_caution_signature = caution
-        if commands:
-            self.renderer.send(commands)
+        self._paint_move_values(values, caution)
         return True
-
-    def _move_status_commands(self, values, axes=False, caution=None):
-        return move_ui.render_step_status(
-            self.renderer, self._move_ui_state(values, caution), axes=axes)
 
     def _update_move_status(self, eventtime):
         values = self._move_status_snapshot(eventtime)
@@ -401,18 +407,7 @@ class FeatherControlsMixin:
         if values == previous:
             return
         self._last_move = values
-        if getattr(self, "move_mode", "step") == "joystick":
-            ui_state = self._move_ui_state(values, caution)
-            ui_state[move_ui.MoveState.INERTIA] = float(
-                self._joystick_inertia_snapshot())
-            ui_state[move_ui.MoveState.CURSOR] = getattr(
-                self, "joystick_cursor", None)
-            self.renderer.send(move_ui.update_joystick(
-                self.renderer, ui_state))
-            return
-        axes_changed = previous is None or values[4:] != previous[4:]
-        self.renderer.send(self._move_status_commands(
-            values, axes=axes_changed, caution=caution))
+        self._paint_move_values(values, caution)
 
     def _joystick_inertia_snapshot(self):
         planner = getattr(self, "joystick", None)
@@ -425,8 +420,7 @@ class FeatherControlsMixin:
         if (self.page != ScreenPage.CONTROL_MOVE
                 or getattr(self, "move_mode", "step") != "joystick"):
             return
-        renderer = getattr(self, "renderer", None)
-        if renderer is None or getattr(renderer, "send", None) is None:
+        if getattr(self, "renderer", None) is None:
             return
         deadline = getattr(self, "joystick_feedback_at", 0.0)
         if not force and eventtime < deadline:
@@ -440,15 +434,9 @@ class FeatherControlsMixin:
         if (caution[0] and cursor is not None
                 and cursor[0] == move_ui.JOYSTICK_XY.wire_id):
             return
-        inertia = self._joystick_inertia_snapshot()
-        ui_state = self._move_ui_state(values, caution)
-        ui_state[move_ui.MoveState.INERTIA] = float(inertia)
-        ui_state[move_ui.MoveState.CURSOR] = cursor
-        commands = move_ui.update_joystick(self.renderer, ui_state)
         self._last_move = values
         self.joystick_feedback_at = eventtime + joystick_ui.FEEDBACK_PERIOD
-        if commands:
-            self.renderer.send(commands)
+        self._paint_move_values(values, caution)
 
     def _semantic_ui_page(self):
         if self.page in (ScreenPage.MODEL_PREVIEW, ScreenPage.PRINT_PREVIEW):
@@ -457,13 +445,11 @@ class FeatherControlsMixin:
         if self.page == ScreenPage.IDLE_HOME:
             return home_ui.PAGE
         if self.page == ScreenPage.CONTROL_HEAT:
-            return heat_ui.get_page(self.heating_materials)
+            return self._heat_page()
         if self.page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
             return printing_ui.get_page()
         if self.page == ScreenPage.CONTROL_MOVE:
-            return (move_ui.JOYSTICK_PAGE
-                    if getattr(self, "move_mode", "step") == "joystick"
-                    else move_ui.STEP_PAGE)
+            return self._move_page()
         if self.page == ScreenPage.SAFE_Z_BRIEFING:
             return z_offset_ui.SAFE_BRIEFING_PAGE
         if self.page == ScreenPage.SAFE_Z_CALIBRATION:
@@ -507,9 +493,7 @@ class FeatherControlsMixin:
             self._show_page(ScreenPage.CONTROL_MOVE)
             return
         if route == HomeRoute.HEAT:
-            self.heat_return_page = self.page
-            self._cancel_delayed_tasks()
-            self._show_page(ScreenPage.CONTROL_HEAT)
+            self._open_heat()
             return
         if route == HomeRoute.FILAMENT:
             self._open_filament(False)
@@ -559,8 +543,17 @@ class FeatherControlsMixin:
                     PrintState.PREPARING, PrintState.PRINTING,
                     PrintState.PAUSED)
                 self._show_page(ScreenPage.IDLE_HOME)
+            elif action.route in PRINT_MORE_ROUTES:
+                self._handle_more_action(action.wire_id)
             else:
                 self._handle_print_action(action.wire_id)
+            return
+        if isinstance(action, DialogAction):
+            self._handle_dialog_action(action.route)
+            return
+        if isinstance(action, Command) and action.key == Prompt.RUN:
+            if action.payload:
+                self._run_script(action.payload)
             return
         if isinstance(action, Back):
             self._go_back()
@@ -597,6 +590,9 @@ class FeatherControlsMixin:
                 return
             raise KeyError("Unsupported product toggle: %s" % action.key)
         if isinstance(action, Increment):
+            if action.key == DialogState.PAGE:
+                self._turn_dialog_page(action)
+                return
             if action.key == move_ui.MoveState.JOG_STEP:
                 self.jog_step = self._adjust_jog_step(
                     self.jog_step, action.amount)
@@ -604,7 +600,7 @@ class FeatherControlsMixin:
                 return
             raise KeyError("Unsupported product increment: %s" % action.key)
         if isinstance(action, Command):
-            if isinstance(action.key, heat_ui.HeatCommand):
+            if isinstance(action.key, HeatCommand):
                 self._handle_heat_command(action)
                 return
             if isinstance(action.key, move_ui.MoveCommand):
@@ -616,17 +612,38 @@ class FeatherControlsMixin:
         raise TypeError("Unsupported semantic action: %r" % (action,))
 
     def _handle_heat_command(self, command):
-        if command.key == heat_ui.HeatCommand.PREHEAT:
+        key = command.key
+        if key in (HeatCommand.EDIT_NOZZLE_TARGET, HeatCommand.EDIT_BED_TARGET):
+            self._open_heat_target(nozzle=key == HeatCommand.EDIT_NOZZLE_TARGET)
+            return
+        if key in (HeatCommand.TARGET_KEY, HeatCommand.APPLY_TARGET, HeatCommand.CANCEL_TARGET):
+            self._handle_heat_target_command(command)
+            return
+        if key in HEATER_STEPS:
+            self._adjust_heat_target(*HEATER_STEPS[key])
+        elif key == HeatCommand.COOLDOWN:
+            self._run_script("TURN_OFF_HEATERS")
+            self._toast("Heaters turned off")
+        elif key == HeatCommand.PREHEAT:
             material = str(command.payload)
             if material not in self.heating_materials:
-                raise RuntimeError(
-                    "Unknown or inactive heating material: %s" % material)
-            self._handle_heat_action("heat.preheat.%s" % material)
-            return
-        action = heat_ui.LEGACY_ACTIONS.get(command.key)
-        if action is None:
-            raise KeyError("Unsupported Heat command: %s" % command.key)
-        self._handle_heat_action(action)
+                raise RuntimeError("Unknown or inactive heating material: %s" % material)
+            nozzle, bed = self._limited_preheat(material)
+            self.filament_material = material
+            self._run_script(
+                "PREHEAT_MATERIAL MATERIAL=%s EXTRUDER_TEMP=%.0f BED_TEMP=%.0f" %
+                (material, nozzle, bed))
+            self._toast("%s preheat: %.0f/%.0fC" % (material, nozzle, bed))
+        elif key in PART_FAN_SPEEDS:
+            if getattr(self, "fan", None) is None:
+                raise RuntimeError("Part fan is not configured")
+            percent = PART_FAN_SPEEDS[key]
+            self._run_script("SET_FAN_SPEED FAN=fanM106 SPEED=%.2f" % (percent / 100.0))
+            self._toast("Fan: %d%%" % percent)
+        else:
+            raise KeyError("Unsupported Heat command: %s" % key)
+        self.reactor.register_callback(self._refresh_heat_after_action,
+                                       self.reactor.monotonic() + 0.1)
 
     def _handle_move_command(self, command):
         self._require_idle()
@@ -674,7 +691,7 @@ class FeatherControlsMixin:
             self._stop_joystick()
             axes = tuple(axis.value.upper() for axis in command.payload.axes)
             gcode = "G28" if len(axes) == 3 else "G28 %s" % " ".join(axes)
-            self._run_blocking_gcode(gcode, "HOMING...")
+            self._run_blocking_gcode(gcode + " FORCE=1", "HOMING...")
             self._toast("Homing started")
             return
         if isinstance(command.payload, move_ui.JogRequest):
@@ -751,14 +768,55 @@ class FeatherControlsMixin:
         else:
             raise KeyError("Unsupported Z-offset command: %s" % key)
 
-    def _render_heat(self):
-        now = self.reactor.monotonic()
-        values, signature = self._heat_ui_values(now)
-        commands = self.renderer.begin_page("Heat / fan", back=True)
-        commands += heat_ui.render(
-            self.renderer, self.heating_materials, values)
-        self.renderer.send(commands)
-        self._last_heat = signature
+    def _open_heat(self):
+        self.heat_return_page = self.page
+        if not self._safety_print_active(self.reactor.monotonic()):
+            self._cancel_delayed_tasks()
+        self._show_page(ScreenPage.CONTROL_HEAT)
+
+    def _heat_page(self):
+        return heat_ui.get_page(self.heating_materials, self.renderer)
+
+    def _heat_content(self):
+        return self._heat_page(), "Heat / fan", True
+
+    def _open_heat_target(self, nozzle):
+        heater = self.extruder.heater if nozzle else self.heater_bed
+        minimum, maximum = self._heater_target_limits(heater, 300 if nozzle else 130)
+        maximum = math.floor(maximum)
+        spec = NumericInputSpec("integer", minimum=max(1, math.ceil(minimum)),
+                                maximum=maximum, max_length=len(str(maximum)))
+        self._show_dialog(ScreenDialog.HEAT_TARGET, content={"nozzle": nozzle, "spec": spec})
+
+    def _heat_target_page(self, content):
+        return heat_ui.target_editor_page(content["nozzle"], content["spec"], self._heat_page().bounds)
+
+    def _handle_heat_target_command(self, command):
+        instance = self._current_dialog_instance()
+        if self.page != ScreenPage.CONTROL_HEAT or instance is None or instance.kind != ScreenDialog.HEAT_TARGET:
+            return
+        if command.key == HeatCommand.CANCEL_TARGET:
+            self._close_dialog(instance)
+            return
+        spec = instance.content["spec"]
+        draft_key = heat_ui.HeatTargetState.DRAFT
+        draft = instance.node.state[draft_key]
+        if command.key == HeatCommand.TARGET_KEY:
+            value = spec.apply(draft, command.payload)
+            if value != draft:
+                self._ensure_screen_root().write_layer(instance, {draft_key: value})
+            return
+        try:
+            target = spec.parse(draft)
+        except ValueError:
+            return
+        self._set_heat_target(instance.content["nozzle"], target)
+        self._close_dialog(instance, paint=False)
+        if self.page == ScreenPage.CONTROL_HEAT:
+            self._paint_page_values()
+
+    def _set_heat_target(self, nozzle, target):
+        self._run_script("%s S%.0f" % ("M104" if nozzle else "M140", target))
 
     def _heat_ui_values(self, eventtime):
         extruder = self.extruder.get_status(eventtime)
@@ -781,74 +839,52 @@ class FeatherControlsMixin:
         )
         return values, signature
 
-    def _update_heat_status(self, eventtime):
+    def _write_heat_values(self, eventtime):
+        """Write the heaters and fan into the page when they changed; return whether it did."""
+        page = self._heat_page()
         values, signature = self._heat_ui_values(eventtime)
-        if signature == self._last_heat:
-            return
-        self._last_heat = signature
-        commands = heat_ui.update(
-            self.renderer, self.heating_materials, values)
-        if commands:
-            self.renderer.send(commands)
+        snapshot = page, signature
+        if snapshot == self._last_heat:
+            return False
+        page.state.update(values)
+        self._last_heat = snapshot
+        return True
 
-    def _handle_heat_action(self, action):
-        now = self.reactor.monotonic()
-        if action.startswith("heat.e"):
-            status = self.extruder.get_status(now)
-            target = status["target"]
-            if action in ("heat.eplus", "heat.eminus"):
-                if target <= 0:
-                    target = int(float(status["temperature"]) / 5 + 0.5) * 5
-                else:
-                    target += 5 if action == "heat.eplus" else -5
-            else:
-                target = 0
-            target = self._clamp_heater_target(target, self.extruder.heater, 300)
-            self._run_script("M104 S%.0f" % target)
-        elif action.startswith("heat.b"):
-            status = self.heater_bed.get_status(now)
-            target = status["target"]
-            if action in ("heat.bplus", "heat.bminus"):
-                if target <= 0:
-                    target = int(float(status["temperature"]) / 5 + 0.5) * 5
-                else:
-                    target += 5 if action == "heat.bplus" else -5
-            else:
-                target = 0
-            target = self._clamp_heater_target(target, self.heater_bed, 130)
-            self._run_script("M140 S%.0f" % target)
-        elif action == "heat.alloff":
-            self._run_script("TURN_OFF_HEATERS")
-            self._toast("Heaters turned off")
-        elif action.startswith("heat.preheat."):
-            material = action.rsplit(".", 1)[1]
-            nozzle, bed = self._limited_preheat(material)
-            self.filament_material = material
-            self._run_script(
-                "PREHEAT_MATERIAL MATERIAL=%s EXTRUDER_TEMP=%.0f BED_TEMP=%.0f" %
-                (material, nozzle, bed))
-            self._toast("%s preheat: %.0f/%.0fC" % (material, nozzle, bed))
-        elif action.startswith("heat.fan"):
-            if getattr(self, "fan", None) is None:
-                raise RuntimeError("Part fan is not configured")
-            percent = int(action[len("heat.fan"):])
-            self._run_script(
-                "SET_FAN_SPEED FAN=fanM106 SPEED=%.2f" % (percent / 100.0))
-            self._toast("Fan: %d%%" % percent)
-        self.reactor.register_callback(self._refresh_heat_after_action,
-                                      self.reactor.monotonic() + 0.1)
+    def _update_heat_status(self, eventtime):
+        if (self._heat_page(), self._heat_ui_values(eventtime)[1]) != self._last_heat:
+            self._paint_page_values()
+
+    def _adjust_heat_target(self, nozzle, step):
+        if step == 0:
+            self._set_heat_target(nozzle, 0)
+            return
+        device = self.extruder if nozzle else self.heater_bed
+        status = device.get_status(self.reactor.monotonic())
+        if status["target"] > 0:
+            target = status["target"] + step
+        elif nozzle and step > 0:
+            target = self._setting("clear_cooldown_temp", 150)
+        else:
+            target = int(float(status["temperature"]) / 5 + 0.5) * 5
+        heater = device.heater if nozzle else device
+        self._set_heat_target(nozzle, self._clamp_heater_target(target, heater, 300 if nozzle else 130))
 
     def _refresh_heat_after_action(self, eventtime):
-        self._render_heat()
-        if self.toast_until > eventtime:
-            self.renderer.toast(self.toast_message)
+        # The toast the action showed stays over the page's new frame.
+        if self.page == ScreenPage.CONTROL_HEAT:
+            self._render_screen()
 
     @staticmethod
-    def _clamp_heater_target(target, heater, default_max):
-        if target <= 0:
-            return 0
+    def _heater_target_limits(heater, default_max):
         minimum = max(0, getattr(heater, "min_temp", 0))
         maximum = max(minimum, getattr(heater, "max_temp", default_max) - 1)
+        return minimum, maximum
+
+    @classmethod
+    def _clamp_heater_target(cls, target, heater, default_max):
+        if target <= 0:
+            return 0
+        minimum, maximum = cls._heater_target_limits(heater, default_max)
         return max(minimum, min(target, maximum))
 
     def _limited_preheat(self, material):
@@ -859,85 +895,7 @@ class FeatherControlsMixin:
                 self._clamp_heater_target(bed, self.heater_bed, 130))
 
     def _open_filament(self, from_pause):
-        if not from_pause:
-            self._require_idle()
-            self.filament_return_page = self.page
-        else:
-            state = self.print_stats.get_status(
-                self.reactor.monotonic())["state"]
-            if (state != "paused" or self.cancel_requested
-                    or self.page == ScreenPage.OPERATION_CANCEL):
-                logging.info(
-                    "[feather_screen] filament page ignored in state=%s "
-                    "page=%s cancel=%s",
-                    state, self.page.name, self.cancel_requested)
-                return False
-        now = self.reactor.monotonic()
-        self.filament_from_pause = from_pause
-        self.filament_original_target = self.extruder.get_status(now)["target"]
-        self._show_page(ScreenPage.FILAMENT_MATERIAL)
-        return True
-
-    def _filament_temperature_ready(self, status):
-        temperature = float(status.get("temperature", 0.0))
-        target = float(status.get("target", 0.0))
-        minimum = float(getattr(
-            self.extruder, "min_extrude_temp", 170.0))
-        return (target >= minimum and temperature >= minimum
-                and temperature >= target - 2.0
-                and temperature <= target + 5.0)
-
-    def _handle_filament_action(self, action):
-        state = self.print_stats.get_status(self.reactor.monotonic())["state"]
-        if self.filament_from_pause:
-            if state != "paused":
-                raise RuntimeError("Filament change requires a paused print")
-        else:
-            self._require_idle()
-        if (action.startswith("filament.")
-                and action.split(".", 1)[1] in self.heating_materials):
-            self.filament_material = action.split(".", 1)[1]
-            target = self._limited_preheat(self.filament_material)[0]
-            self._run_script("SET_MATERIAL MATERIAL=%s\nM104 S%.0f" %
-                             (self.filament_material, target))
-            self._show_page(ScreenPage.FILAMENT_ACTION)
-            return
-        now = self.reactor.monotonic()
-        if action in ("filament.load", "filament.unload", "filament.purge"):
-            if not self._filament_temperature_ready(
-                    self.extruder.get_status(now)):
-                raise RuntimeError(
-                    "Nozzle has not reached the target temperature")
-            macro = {"filament.load": "LOAD_FILAMENT",
-                     "filament.unload": "UNLOAD_FILAMENT",
-                     "filament.purge": "PURGE_FILAMENT"}[action]
-            command = ("%s MATERIAL=%s" % (macro, self.filament_material)
-                       if macro == "LOAD_FILAMENT" else macro)
-            self._run_blocking_gcode(
-                command, macro.replace("_", " ") + "...")
-            self._toast(macro.replace("_", " ").title())
-        elif action == "filament.done":
-            self._finish_filament(False)
-        elif action == "filament.resume":
-            self._finish_filament(True)
-
-    def _finish_filament(self, resume):
-        if not self.filament_from_pause:
-            self._run_script("M104 S%.0f" % self.filament_original_target)
-            self._show_page(ScreenPage.IDLE_HOME)
-            return
-        state = self.print_stats.get_status(
-            self.reactor.monotonic())["state"]
-        if state not in ("printing", "paused"):
-            self.filament_from_pause = False
-            self._show_page(ScreenPage.IDLE_HOME)
-            return
-        target = self.filament_original_target
-        if target > 0 and (not resume or state != "paused"):
-            self._run_script("M104 S%.0f" % target)
-        if resume and state == "paused":
-            self._run_blocking_gcode("RESUME", "RESUMING PRINT...")
-        self._show_page(self.page_for_print_state())
+        return self.feature_manager.get("filament").open(from_pause)
 
     def _render_calibration_home(self):
         pagination = Pagination(
@@ -1125,11 +1083,11 @@ class FeatherControlsMixin:
             self.calibration_material = material
             self.calibration_clean_nozzle = True
             self.calibration_repeat_probe = False
-            self._render_calibration_confirm()
+            self._paint_page_values()
         elif action == "cal.clean.skip":
             self.calibration_clean_nozzle = False
             self.calibration_repeat_probe = False
-            self._render_calibration_confirm()
+            self._paint_page_values()
         elif action == "cal.confirm":
             if (self.calibration_kind in (
                     "mesh", "pid_bed", "pid_extruder")
@@ -1139,7 +1097,7 @@ class FeatherControlsMixin:
                     and getattr(self, "calibration_clean_nozzle", True)
                     and not self.heating_materials):
                 raise RuntimeError(
-                    "Select WITHOUT CLEANING when no materials are enabled")
+                    "Select SKIP when no materials are enabled")
             if self.calibration_kind == "z":
                 self._start_z_calibration_preparation()
             else:
@@ -1153,19 +1111,35 @@ class FeatherControlsMixin:
                 self.calibration_repeat_probe = False
                 self._show_page(ScreenPage.CALIBRATION_CONFIRM)
         elif action == "cal.done":
-            self._show_page(ScreenPage.CALIBRATION_HOME)
+            if (self.calibration_kind == "screws"
+                    and (getattr(self, "screw_heater_off", None)
+                         or not (self.calibration_error or self.calibration_cancelled))):
+                self._finish_screw_calibration()
+            self._return_from_calibration()
         elif action == "cal.mesh.discard":
             if self._mesh_save_available():
-                self._show_page(ScreenPage.CALIBRATION_HOME)
+                self._return_from_calibration()
         elif action == "cal.mesh.save":
             if self._mesh_save_available():
                 self._restart_klipper("SAVE_CONFIG")
         elif action == "cal.tuning.discard":
             if self._tuning_save_available():
-                self._show_page(ScreenPage.CALIBRATION_HOME)
+                self._return_from_calibration()
         elif action == "cal.tuning.save":
             if self._tuning_save_available():
                 self._restart_klipper("SAVE_CONFIG")
+
+    def _setup_calibration(self):
+        manager = getattr(self, "feature_manager", None)
+        setup = manager.peek("setup") if manager is not None else None
+        return setup if setup is not None and setup.running_step() is not None else None
+
+    def _return_from_calibration(self, done=False):
+        setup = self._setup_calibration()
+        if setup is None:
+            self._show_page(ScreenPage.CALIBRATION_HOME)
+        else:
+            setup.calibration_return(done)
 
     def _reset_calibration_progress(self):
         self.calibration_progress_key = None
@@ -1261,11 +1235,11 @@ class FeatherControlsMixin:
                          else ThemeColor.PRIMARY))
 
     def _update_z_weight_status(self, eventtime):
-        gauge = self._update_z_weight_gauge(eventtime)
-        if getattr(self, "page", None) == ScreenPage.Z_OFFSET_PAPER:
-            self.renderer.send(z_offset_ui.update_paper_gauge(
-                self.renderer, None if gauge is None else dict(gauge)))
-            self._check_z_pressure(eventtime)
+        if self.page == ScreenPage.Z_OFFSET_PAPER:
+            # Observe pressure even under a loader. A new warning already
+            # requests a paint when visible; otherwise refresh the gauge.
+            if not self._check_z_pressure(eventtime) and self._page_paint_allowed(self.page):
+                self._paint_page_values()
             return
         self.renderer.send(self._z_weight_gauge_commands(eventtime))
 
@@ -1281,7 +1255,8 @@ class FeatherControlsMixin:
         if warning:
             session.dialog = "pressure"
             session.dialog_weight = gauge["value"]
-            self._render_z_paper()
+            if not self._blocking_operation_active():
+                self._render_z_paper()
         return warning
 
     def _live_z_adjust_allowed(self, eventtime):
@@ -1344,99 +1319,22 @@ class FeatherControlsMixin:
         self._render_live_z_offset()
         self._toast("Z offset saved %+.3f mm" % current)
 
-    def _render_calibration_confirm(self):
-        kind = self.calibration_kind
-        title = {
-            "z": "Z offset preparation",
-            "pid_bed": "Bed PID calibration",
-            "pid_extruder": "Hotend PID calibration",
-            "shaper": "Input shaper calibration",
-        }.get(kind, "Confirm calibration")
-        commands = self.renderer.begin_page(title, back=True)
-        if kind == "screws":
-            text = ("Select a material to clean the nozzle before probing, "
-                    "or choose WITHOUT CLEANING.")
-        elif kind == "z":
-            text = ("Safe Z is set. Select a material to clean the nozzle first, "
-                    "or choose WITHOUT CLEANING. The paper test starts after preparation.")
-        elif kind == "pid_bed":
-            text = ("Select the bed target temperature used for PID tuning. "
-                    "The printer will home before heating.")
-        elif kind == "pid_extruder":
-            text = ("Select the nozzle target temperature used for PID tuning. "
-                    "Remove filament from the nozzle before starting.")
-        elif kind == "shaper":
-            text = ("The toolhead will home and vibrate rapidly on both axes. "
-                    "Clear the bed and keep away from the printer.")
-        else:
-            text = ("The printer will heat up, clean the nozzle, home, "
-                    "and replace the 'auto' mesh profile.")
-        commands.append(self.renderer.text(
-            400, 85, text, ThemeColor.BRIGHT, "Roboto 10pt", "center", "middle",
-            max_width=572, max_height=70, wrap=True, truncate=True))
-        materials = (self.heating_materials
-                     if kind in ("screws", "mesh", "z",
-                                 "pid_bed", "pid_extruder") else ())
-        if materials:
-            width = 135
-            gap = 15
-            selected = (self.calibration_material
-                        if (kind not in ("screws", "z") or getattr(
-                            self, "calibration_clean_nozzle", True)) else None)
-            commands += render_material_selector(
-                self.renderer, "cal.material.", 25, 145, width, 55,
-                column_gap=gap, materials=materials, selected=selected,
-                area_width=750)
-        elif kind in ("screws", "mesh", "z", "pid_bed", "pid_extruder"):
-            commands.append(self.renderer.text(
-                400, 173, "NO MATERIALS ENABLED", ThemeColor.DIM,
-                "JetBrainsMono Bold 10pt", "center", "middle"))
-        if kind in ("screws", "z"):
-            commands += self.renderer.button(
-                "cal.clean.skip", 115, 215, 570, 52, "WITHOUT CLEANING",
-                state=("enabled" if getattr(
-                    self, "calibration_clean_nozzle", True) else "selected"))
-            if (getattr(self, "calibration_clean_nozzle", True)
-                    and materials):
-                nozzle, bed = self._limited_preheat(self.calibration_material)
-                mode_hint = (
-                    "CLEANING FOR %s (%.0f C / %.0f C)" %
-                    (self.calibration_material, nozzle, bed))
-            else:
-                mode_hint = (
-                    "SKIP CLEANING, HEAT UP TO %.0f C" %
-                    self.params.variables["clear_cooldown_temp"])
-            commands.append(self.renderer.text(
-                400, 290, mode_hint,
-                ThemeColor.DIM, "JetBrainsMono 8pt", "center"))
-        elif kind in ("pid_bed", "pid_extruder") and materials:
-            nozzle, bed = self._limited_preheat(
-                self.calibration_material)
-            target = bed if kind == "pid_bed" else nozzle
-            commands.append(self.renderer.text(
-                400, 255, "TARGET: %.0f C (%s)" % (
-                    target, self.calibration_material),
-                ThemeColor.WARNING, "JetBrainsMono Bold 10pt", "center"))
-        elif kind == "shaper":
-            commands.append(self.renderer.text(
-                400, 255, "STRONG MACHINE VIBRATION IS EXPECTED",
-                ThemeColor.WARNING, "JetBrainsMono Bold 10pt", "center"))
-        material_required = kind in ("mesh", "pid_bed", "pid_extruder")
-        cleaning_required = (kind in ("screws", "z") and getattr(
-            self, "calibration_clean_nozzle", True))
-        can_start = bool(materials) or not (
-            material_required or cleaning_required)
-        commands += self.renderer.button("cal.confirm", 220, 330, 360, 85,
-                                         "START",
-                                         state="enabled" if can_start else "disabled",
-                                         font="Roboto Bold 16pt")
-        self.renderer.send(commands)
-
-    def _render_calibration_progress(self):
-        operation = self._operation_context_status()
+    def _calibration_progress_label(self, operation):
         label = (self._operation_context_text(status=operation)
                  or getattr(
                      self, "calibration_starting_text", "STARTING..."))
+        if self.calibration_kind == "recovery":
+            resurrection = getattr(self, "resurrection", None)
+            if resurrection is not None:
+                status = resurrection.get_status(self.reactor.monotonic())
+                progress = status.get("parse_progress")
+                if status.get("state") == "loading" and progress is not None:
+                    return "PARSING G-CODE: %d%%" % progress
+        return label
+
+    def _render_calibration_progress(self):
+        operation = self._operation_context_status()
+        label = self._calibration_progress_label(operation)
         title = "Recovery" if self.calibration_kind == "recovery" else "Calibration"
         commands = self.renderer.begin_page(title)
         commands.append(self.renderer.text(
@@ -1460,9 +1358,7 @@ class FeatherControlsMixin:
 
     def _update_calibration_progress(self):
         operation = self._operation_context_status()
-        label = (self._operation_context_text(status=operation)
-                 or getattr(
-                     self, "calibration_starting_text", "STARTING..."))
+        label = self._calibration_progress_label(operation)
         cancel_visible = self._calibration_cancel_visible()
         if (label == self._last_calibration_label
                 and cancel_visible == getattr(
@@ -1519,23 +1415,6 @@ class FeatherControlsMixin:
         del result
         self.calibration_cancel_requested = False
         self.calibration_cancel_dispatched = False
-
-    def _stop_cancelled_calibration_heating(self):
-        command = (
-            "M104 S0"
-            if (self.calibration_kind == "screws"
-                and not getattr(
-                    self, "calibration_clean_nozzle", True))
-            else "TURN_OFF_HEATERS")
-        try:
-            self._run_script(command)
-        except Exception:
-            # The original cancellation remains the user-visible result.
-            # Cleanup failure is still recorded for diagnostics.
-            logging.exception(
-                "[feather_screen] unable to stop calibration heating")
-            return False
-        return True
 
     def _calibration_stage_commands(self, label, operation=None):
         # Context paths contain workflow names such as BED LEVEL and NOZZLE
@@ -1650,9 +1529,21 @@ class FeatherControlsMixin:
                              "JetBrainsMono 8pt", "center", "middle")]
         return commands
 
+    def _shaper_calibration_script(self):
+        return "ZSHAPER" if self._forge_shaper() is None else "FORGE_SHAPER_CALIBRATE"
+
+    def _finish_screw_calibration(self):
+        heater_off = getattr(self, "screw_heater_off", None)
+        try:
+            if heater_off:
+                self._run_script(heater_off)
+                self.screw_heater_off = None
+        finally:
+            self._run_script("_SCHEDULE_MOTOR_OFF")
+
     def _run_calibration(self, eventtime):
-        stop_heaters = self.calibration_kind in (
-            "pid_bed", "pid_extruder")
+        started = False
+        heater_off = None
         try:
             self._require_idle()
             if self.calibration_kind == "screws":
@@ -1669,26 +1560,37 @@ class FeatherControlsMixin:
                             "BED_TEMP=%.0f CLEAN=1" % (nozzle, bed))
                     else:
                         command = "BED_LEVEL_SCREWS_TUNE CLEAN=0"
+                    self.screw_heater_off = "TURN_OFF_HEATERS" if clean else "M104 S0"
+                started = True
                 self._run_script(command)
             elif self.calibration_kind == "mesh":
                 nozzle, bed = self._limited_preheat(
                     self.calibration_material)
                 command = ("AUTO_FULL_BED_LEVEL EXTRUDER_TEMP=%.0f BED_TEMP=%.0f "
                            "PROFILE=auto" % (nozzle, bed))
+                heater_off = "TURN_OFF_HEATERS"
+                started = True
                 self._run_script(command)
+                heater_off = None  # AUTO_FULL_BED_LEVEL already stopped heating.
                 self.calibration_mesh = self._read_mesh_matrix(eventtime)
             elif self.calibration_kind == "pid_bed":
                 _nozzle, bed = self._limited_preheat(
                     self.calibration_material)
+                heater_off = "M140 S0"
+                started = True
                 self._run_script(
                     "PID_TUNE_BED TEMPERATURE=%.0f" % bed)
             elif self.calibration_kind == "pid_extruder":
                 nozzle, _bed = self._limited_preheat(
                     self.calibration_material)
+                heater_off = "M104 S0"
+                started = True
                 self._run_script(
                     "PID_TUNE_EXTRUDER TEMPERATURE=%.0f" % nozzle)
             elif self.calibration_kind == "shaper":
-                self._run_script("FORGE_SHAPER_CALIBRATE" if self._forge_shaper() is not None else "ZSHAPER")
+                command = self._shaper_calibration_script()
+                started = True
+                self._run_script(command)
             else:
                 raise RuntimeError("Unsupported calibration")
         except Exception as exc:
@@ -1696,23 +1598,27 @@ class FeatherControlsMixin:
                     and getattr(
                         self, "calibration_cancel_dispatched", False)):
                 logging.info("[feather_screen] calibration heating cancelled")
-                if not self._stop_cancelled_calibration_heating():
-                    return
                 self.calibration_cancelled = True
                 self.calibration_error = None
             else:
                 logging.exception("[feather_screen] calibration failed")
                 self.calibration_error = str(exc)
         finally:
-            if stop_heaters:
+            if started:
                 try:
-                    self._run_script("TURN_OFF_HEATERS")
+                    if self.calibration_kind == "screws":
+                        if self.calibration_error or self.calibration_cancelled:
+                            self._finish_screw_calibration()
+                    else:
+                        try:
+                            if heater_off:
+                                self._run_script(heater_off)
+                        finally:
+                            self._run_script("_SCHEDULE_MOTOR_OFF")
                 except Exception:
-                    logging.exception(
-                        "[feather_screen] unable to stop PID heating")
+                    logging.exception("[feather_screen] calibration cleanup failed")
                     if not self.calibration_error:
-                        self.calibration_error = (
-                            "Unable to stop PID heating")
+                        self.calibration_error = "Unable to finish calibration cleanup"
         self._show_page(ScreenPage.CALIBRATION_RESULT)
 
     @staticmethod
@@ -1813,7 +1719,7 @@ class FeatherControlsMixin:
                 yield line
 
     @staticmethod
-    def _prompt_button(payload, index):
+    def _prompt_button(payload):
         parts = str(payload).split("|", 2)
         label = parts[0].strip()
         command = (
@@ -1828,9 +1734,8 @@ class FeatherControlsMixin:
             "secondary": "selected",
         }.get(color, "enabled")
         return {
-            "action": "prompt.button.%d" % index,
+            "action": prompt_action(command),
             "label": label,
-            "command": command,
             "state": state,
         }
 
@@ -1842,7 +1747,7 @@ class FeatherControlsMixin:
             "rows": [],
             "footer": [],
             "group": None,
-            "buttons": {},
+            "buttons": [],
             "kind": None,
         }
 
@@ -1850,8 +1755,8 @@ class FeatherControlsMixin:
         prompt = self._prompt_draft
         if prompt is None:
             return
-        button = self._prompt_button(payload, len(prompt["buttons"]))
-        prompt["buttons"][button["action"]] = button
+        button = self._prompt_button(payload)
+        prompt["buttons"].append(button)
         if footer:
             prompt["footer"].append(button)
         elif prompt["group"] is not None:
@@ -1876,10 +1781,6 @@ class FeatherControlsMixin:
         prompt = current.content if current is not None else self._prompt_draft or {}
         return prompt_titles.is_cold_pull(prompt)
 
-    def _action_prompt_has_temperature_status(self):
-        current = self._find_dialog(ScreenDialog.ACTION_PROMPT)
-        return current is not None and prompt_titles.has_temperature_status(current.content)
-
     def _show_action_prompt(self):
         if self._prompt_draft is None:
             return
@@ -1890,6 +1791,8 @@ class FeatherControlsMixin:
                 recovery.get_status(self.reactor.monotonic())
                 if recovery is not None else {})
             self.recovery_status = status
+            logging.info("[resurrection-ui] action_prompt page=%s state=%s available=%s",
+                         self.page, status.get("state"), status.get("available"))
             if not status.get("available"):
                 self._prompt_draft = None
                 return
@@ -1969,7 +1872,7 @@ class FeatherControlsMixin:
                for line in str(message).splitlines()):
             if self._release_boot_screen():
                 return
-            self.renderer.invalidate_footer()
+            self.renderer.redraw_display()
             self._show_page(self.page)
             return
         for line in self._prompt_response_lines(message):
@@ -1982,26 +1885,6 @@ class FeatherControlsMixin:
             result = self.parse_screw_result(message)
             if result:
                 self.calibration_results.append(result)
-
-    def _handle_action_prompt_action(self, action):
-        instance = self._current_dialog_instance()
-        if instance is None or instance.kind != ScreenDialog.ACTION_PROMPT:
-            return
-        prompt = instance.content
-        if action == "prompt.prev":
-            current = self._current_dialog_instance()
-            if current is not None:
-                current.page = max(0, current.page - 1)
-            self._render_dialog()
-        elif action == "prompt.next":
-            current = self._current_dialog_instance()
-            if current is not None:
-                current.page += 1
-            self._render_dialog()
-        elif action.startswith("prompt.button."):
-            button = prompt["buttons"].get(action)
-            if button is not None and button["command"]:
-                self._run_script(button["command"])
 
     def _nozzle_temperature_display(self):
         status = self.extruder.get_status(self.reactor.monotonic())
@@ -2017,15 +1900,6 @@ class FeatherControlsMixin:
             temperature, target,
             bool(operation.get("cancel_available")), bool(operation.get("cancel_pending")),
         )
-
-    def _dialog_paint_key(self, dialog, content):
-        if dialog != ScreenDialog.ACTION_PROMPT:
-            return None
-        if content["kind"] == prompt_titles.COLD_PULL:
-            return lambda instance: self._cold_pull_display()
-        if content["kind"] == prompt_titles.HEATING_NOZZLE:
-            return lambda instance: self._nozzle_temperature_display()
-        return None
 
     def _cold_pull_status_dialog(self, cancel_action, modal=True):
         """Build the cold-pull progress shared by the prompt and calibration."""
@@ -2088,12 +1962,6 @@ class FeatherControlsMixin:
                 self.renderer.text(640, 285, "%d X %d POINTS" % (columns, rows),
                                    ThemeColor.DIM, "JetBrainsMono 8pt", "left", "middle"),
             ]
-        elif self.calibration_kind == "screws" and self.calibration_results:
-            commands += calibration_screws_ui.render(
-                self.renderer, self.calibration_results,
-                self._screw_reference_name())
-            self.renderer.send(commands)
-            return
         else:
             commands.append(self.renderer.text(400, 150, "Calibration completed",
                                                ThemeColor.PRIMARY, "Roboto Bold 14pt", "center"))

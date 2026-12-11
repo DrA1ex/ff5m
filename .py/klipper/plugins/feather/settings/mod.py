@@ -8,14 +8,16 @@
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 import enum
+import math
 
 from collections import namedtuple
 
 from ui import CONTENT_BOTTOM, NumericInputSpec
+from feather.calibration.rounding import written_fraction
 
 
 MAX_VALUE_LENGTH = 64
-RESTART_EFFECTS = frozenset(("klipper", "printer"))
+RESTART_EFFECTS = frozenset(("klipper", "klipper_hard", "printer"))
 
 ## Geometry of the parameter list.  The list is paginated by pixels instead of a
 ## fixed row count because a category band shares the page with its rows.  The
@@ -49,17 +51,20 @@ def visible_parameters(manager):
                 and parameter_is_visible(manager, param))]
 
 
-def parameter_is_visible(manager, param):
+def parameter_is_visible(manager, param, overrides=None):
     condition = getattr(param, "ui_visible_if", None)
     if not condition:
         return True
-    return _condition_holds(manager, condition)
+    return _condition_holds(manager, condition, overrides)
 
 
-def _condition_holds(manager, condition):
+def _condition_holds(manager, condition, overrides=None):
+    required = condition.get("all_of")
+    if required is not None:
+        return all(_condition_holds(manager, item, overrides) for item in required)
     alternatives = condition.get("any_of")
     if alternatives is not None:
-        return any(_condition_holds(manager, item) for item in alternatives)
+        return any(_condition_holds(manager, item, overrides) for item in alternatives)
     if condition.get("operator") != "equals":
         return True
     parent_key = condition.get("parameter")
@@ -70,14 +75,17 @@ def _condition_holds(manager, condition):
              if candidate.key == parent_key), None)
     if parent is None:
         return True
-    if not parameter_is_visible(manager, parent):
+    if not parameter_is_visible(manager, parent, overrides):
         return False
-    current = manager.variables.get(parent.key, parent.default)
+    current = (overrides or {}).get(parent.key, manager.variables.get(parent.key, parent.default))
     expected = condition.get("value")
     if parameter_kind(parent) == "enum":
         try:
-            current = parent.type(current).name
-        except (TypeError, ValueError):
+            if overrides is not None and parent.key in overrides:
+                current = parent.type[current].name
+            else:
+                current = parent.type(current).name
+        except (KeyError, TypeError, ValueError):
             return False
     return current == expected
 
@@ -107,7 +115,7 @@ def _category_runs(manager, parameters):
     return runs
 
 
-def category_pages(manager, parameters, label=None, leading_height=0):
+def category_pages(manager, parameters, label=None, leading_height=0, capacity=None, item_pitch=ITEM_PITCH):
     """Split the parameter list into pages of category sections.
 
     A band is placed only when at least one of its rows fits below it, so a
@@ -115,7 +123,7 @@ def category_pages(manager, parameters, label=None, leading_height=0):
     category too long for the remaining space continues on the next page and
     repeats its band there.
     """
-    capacity = LIST_BOTTOM - LIST_TOP
+    capacity = LIST_BOTTOM - LIST_TOP if capacity is None else capacity
     pages = [[]]
     used = leading_height
     runs = [(label, list(enumerate(parameters)))] if label is not None else _category_runs(manager, parameters)
@@ -123,26 +131,37 @@ def category_pages(manager, parameters, label=None, leading_height=0):
         shown = 0
         while shown < len(entries):
             pitch = band_pitch(len(pages[-1]))
-            if used + pitch + ITEM_PITCH > capacity:
+            first_height = item_pitch(*entries[shown]) if callable(item_pitch) else item_pitch
+            if used + pitch + first_height > capacity:
+                if not pages[-1] and not used:
+                    raise ValueError("The content area is too short for a parameter row")
                 pages.append([])
                 used = 0
                 pitch = band_pitch(0)
-            rows = (capacity - used - pitch) // ITEM_PITCH
+            if pitch + first_height > capacity:
+                raise ValueError("The content area is too short for a parameter row")
+            rows, height = 0, 0
+            for entry in entries[shown:]:
+                row_height = item_pitch(*entry) if callable(item_pitch) else item_pitch
+                if used + pitch + height + row_height > capacity:
+                    break
+                rows += 1
+                height += row_height
             chunk = tuple(entries[shown:shown + rows])
             pages[-1].append(CategorySection(
                 label, shown > 0, shown + 1, len(entries), chunk))
-            used += pitch + len(chunk) * ITEM_PITCH
+            used += pitch + height
             shown += len(chunk)
     return pages
 
 
-def page_height(sections):
+def page_height(sections, item_pitch=ITEM_PITCH):
     """Pixels taken by one page of sections, bands and rows together."""
-    return sum(band_pitch(position) + len(section.items) * ITEM_PITCH
+    return sum(band_pitch(position) + sum(item_pitch(*entry) if callable(item_pitch) else item_pitch for entry in section.items)
                for position, section in enumerate(sections))
 
 
-def next_category_hint(pages, page, leading_height=0):
+def next_category_hint(pages, page, leading_height=0, capacity=None, item_pitch=ITEM_PITCH):
     """Return the category the next page opens with, when there is room to say.
 
     A postponed category leaves a hole at least as tall as a row, so the page
@@ -150,8 +169,9 @@ def next_category_hint(pages, page, leading_height=0):
     """
     if page + 1 >= len(pages):
         return None
-    used = page_height(pages[page]) + (leading_height if page == 0 else 0)
-    if LIST_BOTTOM - LIST_TOP - used < ITEM_PITCH:
+    used = page_height(pages[page], item_pitch) + (leading_height if page == 0 else 0)
+    capacity = LIST_BOTTOM - LIST_TOP if capacity is None else capacity
+    if capacity - used < ITEM_PITCH:
         return None
     return pages[page + 1][0].label
 
@@ -206,19 +226,44 @@ def enum_names(param):
 
 def current_edit_value(manager, param):
     value = manager.variables.get(param.key, param.default)
-    if parameter_kind(param) == "enum":
+    kind = parameter_kind(param)
+    if kind == "enum":
         return param.type(value).name
-    if parameter_kind(param) == "bool":
+    if kind == "bool":
         return "1" if value else "0"
+    if kind == "float":
+        if not math.isfinite(value):
+            return ""
+        digits = getattr(param, "fraction_digits", None)
+        if digits is not None:
+            negative, numerator, denominator = written_fraction(value)
+            scale = 10 ** digits
+            rounded = (2 * numerator * scale + denominator) // (2 * denominator)
+            whole, fraction = divmod(rounded, scale)
+            text = str(whole)
+            if fraction:
+                text += "." + str(fraction).zfill(digits).rstrip("0")
+            return "-" + text if negative and rounded else text
+        text = format(value, ".15g")
+        mantissa, separator, exponent = text.partition("e")
+        if separator:
+            places = max(0, len(mantissa.partition(".")[2]) - int(exponent))
+            places = min(places, MAX_VALUE_LENGTH - 2 - int(value < 0))
+            text = format(float(text), ".%df" % places)
+        if "." in text:
+            text = text.rstrip("0").rstrip(".")
+        return "0" if text == "-0" else text
     return str(value)
 
 
-def display_value(manager, param):
+def display_value(manager, param, overrides=None):
     kind = parameter_kind(param)
-    value = manager.variables.get(param.key, param.default)
+    value = (overrides or {}).get(param.key, manager.variables.get(param.key, param.default))
     if kind == "bool":
-        return "ON" if value else "OFF"
+        return "ON" if bool_display_active(param, value) else "OFF"
     if kind == "enum":
+        if overrides is not None and param.key in overrides:
+            return param.type[value].name
         return param.type(value).name
     if kind == "float":
         return "%g" % value

@@ -7,6 +7,7 @@
 import configparser
 import copy
 import csv
+import http.server
 import importlib.util
 import json
 import pathlib
@@ -35,8 +36,10 @@ from feather.features.manager import LazyFeatureManager  # noqa: E402
 from ff5m_ui.home import page as HOME_PAGE  # noqa: E402
 from ui.font_metrics import get_font_metrics  # noqa: E402
 from tests.visual_checks import hybrid as HYBRID  # noqa: E402
-from tests.feather_render_test_helper import RenderCapture  # noqa: E402
+from ff5m_ui import state_screens as state_ui  # noqa: E402
+from tests.feather_render_test_helper import RenderCapture, prompt_wire, state_screen  # noqa: E402
 from tests.test_feather_screen import blank_page  # noqa: E402
+from tests.test_operation_context import FakePrinter, load_repository_context_registry  # noqa: E402
 
 
 class AsyncReactor:
@@ -60,6 +63,44 @@ class GCmd:
 
     def error(self, message):
         return RuntimeError(message)
+
+
+JPEG = b"\xff\xd8\xff\xe0 screen picture \xff\xd9"
+
+
+class ScreenStreamer:
+    """A local HTTP server in place of the screen streamer: it answers each request with the next queued
+    (status, headers, body), repeating the last one, and records the paths it was asked for."""
+
+    SNAPSHOT_HEADERS = {"Content-Type": "image/jpeg", "X-Snapshot-Read": "after-request"}
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.paths = []
+        streamer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                streamer.paths.append(self.path)
+                status, headers, body = (
+                    streamer.responses.pop(0) if len(streamer.responses) > 1 else streamer.responses[0])
+                self.send_response(status)
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.address = self.server.server_address
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 class ArtifactWorkerTest(unittest.TestCase):
@@ -99,9 +140,9 @@ class ArtifactWorkerTest(unittest.TestCase):
                                   side_effect=real_sha256) as sha256:
             data, digest, observed_time = worker._stable_frame()
 
-        # Change detection must not cost a SHA-256 pass over 1.5 MiB per
-        # sample: the printer's Cortex-A7 shares its cores with Klipper, and
-        # the loop samples every 50 ms until the screen goes quiet.
+        # Change detection must not cost a SHA-256 pass per sample: the
+        # printer's Cortex-A7 shares its cores with Klipper, and the loop
+        # samples every 50 ms until the screen goes quiet.
         self.assertEqual(sha256.call_count, 1)
         self.assertEqual(data, b"second")
         self.assertEqual(digest, real_sha256(b"second").hexdigest())
@@ -130,59 +171,20 @@ class ArtifactWorkerTest(unittest.TestCase):
         worker._stable_frame.assert_not_called()
         atomic_json.assert_not_called()
 
-    def test_frame_capture_reads_the_active_virtual_page(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            framebuffer = root / "fb0"
-            pan = root / "pan"
-            stride = root / "stride"
-            first = b"\x11\x22\x33\xff" * (
-                ARTIFACTS.SCREEN_WIDTH * ARTIFACTS.SCREEN_HEIGHT)
-            second = b"\xaa\xbb\xcc\xff" * (
-                ARTIFACTS.SCREEN_WIDTH * ARTIFACTS.SCREEN_HEIGHT)
-            framebuffer.write_bytes(first + second)
-            pan.write_text("0,480\n", encoding="ascii")
-            stride.write_text("3200\n", encoding="ascii")
-            worker = object.__new__(ARTIFACTS.ArtifactWorker)
-            worker.framebuffer = str(framebuffer)
-            worker.framebuffer_pan = str(pan)
-            worker.framebuffer_stride = str(stride)
-
-            self.assertEqual(worker._read_frame(), second)
-
-    def test_frame_capture_retries_if_page_flips_during_read(self):
-        worker = object.__new__(ARTIFACTS.ArtifactWorker)
-        first = b"first"
-        second = b"second"
-        worker._read_stride = mock.Mock(return_value=3200)
-        worker._read_pan = mock.Mock(side_effect=(
-            (0, 0), (0, 480), (0, 480), (0, 480)))
-        worker._read_frame_at = mock.Mock(side_effect=(first, second))
-
-        self.assertEqual(worker._read_frame(), second)
-        self.assertEqual(worker._read_frame_at.call_count, 2)
-
-    def test_writes_bmp_manifest_telemetry_and_log_slice(self):
+    def test_writes_streamer_jpeg_manifest_telemetry_and_log_slice(self):
+        streamer = ScreenStreamer((200, ScreenStreamer.SNAPSHOT_HEADERS, JPEG))
+        self.addCleanup(streamer.close)
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             run = root / "20260729-120000-ui"
             run.mkdir()
-            framebuffer = root / "fb0"
-            pixels = bytearray(ARTIFACTS.FRAME_BYTES)
-            pixels[0:4] = b"\x03\x06\x07\xff"
-            framebuffer.write_bytes(pixels)
             printer_log = root / "printer.log"
             printer_log.write_text("before\n", encoding="utf-8")
             active = root / "active.json"
             active.write_text("{}\n", encoding="utf-8")
 
-            pan = root / "pan"
-            pan.write_text("0,0\n", encoding="ascii")
-            stride = root / "stride"
-            stride.write_text("3200\n", encoding="ascii")
             worker = ARTIFACTS.ArtifactWorker(
-                AsyncReactor(), str(run), str(framebuffer), str(printer_log),
-                str(pan), str(stride))
+                AsyncReactor(), str(run), str(printer_log), streamer.address)
             printer_log.write_text("before\nafter\n", encoding="utf-8")
             captured = []
             captured_event = threading.Event()
@@ -220,10 +222,13 @@ class ArtifactWorkerTest(unittest.TestCase):
                 self.assertTrue(finished_event.wait(3.0))
             worker.stop()
 
-            bmp = run / captured[0]["file"]
-            self.assertEqual(bmp.read_bytes()[:2], b"BM")
-            self.assertEqual(
-                bmp.stat().st_size, ARTIFACTS.FRAME_BYTES + 54)
+            # The streamer's JPEG is the artifact, byte for byte; this settled
+            # capture asked again until the picture stayed the same.
+            self.assertGreater(len(streamer.paths), 1)
+            self.assertEqual(set(streamer.paths), {"/?action=snapshot"})
+            self.assertTrue(captured[0]["file"].endswith(".jpg"))
+            self.assertEqual((run / captured[0]["file"]).read_bytes(), JPEG)
+            self.assertEqual(captured[0]["sha256"], ARTIFACTS.hashlib.sha256(JPEG).hexdigest())
             manifest = json.loads((run / "manifest.json").read_text())
             self.assertEqual(manifest[0]["page"], "MAIN_MENU")
             self.assertTrue(manifest[0]["passed"])
@@ -249,8 +254,7 @@ class ArtifactWorkerTest(unittest.TestCase):
                 "  before this run started\n", encoding="utf-8")
             active = root / "active.json"
             worker = ARTIFACTS.ArtifactWorker(
-                AsyncReactor(), str(run), str(root / "fb0"),
-                str(printer_log))
+                AsyncReactor(), str(run), str(printer_log))
             with printer_log.open("a", encoding="utf-8") as stream:
                 stream.write("".join(line + "\n" for line in lines))
             finished = []
@@ -315,8 +319,7 @@ class ArtifactWorkerTest(unittest.TestCase):
             printer_log = root / "printer.log"
             printer_log.write_text("", encoding="utf-8")
             worker = ARTIFACTS.ArtifactWorker(
-                AsyncReactor(), str(run), str(root / "unused-fb"),
-                str(printer_log))
+                AsyncReactor(), str(run), str(printer_log))
             started = threading.Event()
             release = threading.Event()
             done = threading.Event()
@@ -324,7 +327,7 @@ class ArtifactWorkerTest(unittest.TestCase):
             def capture(*_args):
                 started.set()
                 release.wait(3.0)
-                return {"file": "screen.bmp"}
+                return {"file": "screen.jpg"}
 
             worker._capture = capture
             worker.capture(1, "held", {}, lambda _value: done.set())
@@ -338,32 +341,50 @@ class ArtifactWorkerTest(unittest.TestCase):
 
         self.assertEqual(worker.captures_finished, 1)
 
-    def test_capture_finished_counter_includes_failed_frame_work(self):
+    def _failed_capture(self, streamer_address):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             run = root / "20260729-120000-ui"
             run.mkdir()
-            framebuffer = root / "fb0"
-            framebuffer.write_bytes(bytes(ARTIFACTS.FRAME_BYTES))
             printer_log = root / "printer.log"
             printer_log.write_text("", encoding="utf-8")
-
             worker = ARTIFACTS.ArtifactWorker(
-                AsyncReactor(), str(run), str(framebuffer), str(printer_log))
+                AsyncReactor(), str(run), str(printer_log), streamer_address)
             results = []
             done = threading.Event()
             worker.capture(
-                1, "blank", {},
+                1, "screen", {},
                 lambda value: (results.append(value), done.set()),
                 settle=False)
             self.assertTrue(done.wait(3.0))
             worker.stop()
+            worker.thread.join(3.0)
+            self.assertEqual([path.suffix for path in run.iterdir()], [".csv"])
 
-        # An all-zero framebuffer fails the capture. The finished counter still
-        # has to move, otherwise a failed capture and a hung one look the same.
-        self.assertIsInstance(results[0], Exception)
+        # The finished counter still has to move, otherwise a failed capture
+        # and a hung one look the same.
         self.assertEqual(worker.captures_started, 1)
         self.assertEqual(worker.captures_finished, 1)
+        self.assertIsInstance(results[0], Exception)
+        return str(results[0])
+
+    def test_capture_fails_without_a_current_screen_jpeg(self):
+        cases = (
+            ((503, {}, b"Source Offline"), "answered 503"),
+            # An older streamer answers with its latest frame, which may show the screen before the change.
+            ((200, {"Content-Type": "image/jpeg"}, JPEG), "restart S98screen"),
+            ((200, ScreenStreamer.SNAPSHOT_HEADERS, b"<html>"), "did not return a JPEG"),
+        )
+        for response, error in cases:
+            with self.subTest(error=error):
+                streamer = ScreenStreamer(response)
+                self.addCleanup(streamer.close)
+                self.assertIn(error, self._failed_capture(streamer.address))
+
+        closed = ScreenStreamer()
+        address = closed.address
+        closed.close()
+        self.assertIn("unavailable", self._failed_capture(address))
 
     def test_retention_preserves_newest_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -382,7 +403,7 @@ class ArtifactWorkerTest(unittest.TestCase):
                 (directory / "summary.json").write_text(
                     json.dumps({"outcome": outcome}), encoding="utf-8")
             worker = ARTIFACTS.ArtifactWorker(
-                AsyncReactor(), str(current), "/missing-fb", "/missing-log")
+                AsyncReactor(), str(current), "/missing-log")
 
             with mock.patch.object(ARTIFACTS, "MAX_RUNS", 3), \
                     mock.patch.object(ARTIFACTS, "MAX_BYTES", 1024 * 1024):
@@ -395,6 +416,36 @@ class ArtifactWorkerTest(unittest.TestCase):
 
 
 class RunnerContractTest(unittest.TestCase):
+    def test_disabled_captures_skip_all_framebuffer_paths_but_keep_operation_stages(self):
+        host = mock.Mock()
+        host._operation_context_status.return_value = {
+            "revision": 1, "context_types": ["mesh"],
+            "context_path": ["mesh"], "current_state": "HEATING",
+        }
+        run = UI_TEST.UITestRun(host)
+        run.running = True
+        run.capture_screenshots = False
+        run.screen_capture_interval = 5.0
+        run.next_periodic_capture = 1.0
+        run.worker = mock.Mock()
+        run._schedule = mock.Mock()
+        run._screen_metadata = mock.Mock(return_value={"page": "CALIBRATION_PROGRESS"})
+        run.steps = [{"kind": "capture", "label": "ui-home"}, {"kind": "assert"}]
+
+        run.update(1.0)
+        run._periodic_capture_tick(1.0)
+        run._capture(run.steps[0])
+
+        self.assertEqual(run.step_index, 1)
+        self.assertEqual(run.step_runtime, {})
+        self.assertEqual(run.calibration_stages[0]["current_state"], "HEATING")
+        run.worker.capture.assert_not_called()
+        run._screen_metadata.assert_not_called()
+        host.renderer.request_presented_receipt.assert_not_called()
+        host.reactor.register_callback.assert_not_called()
+        run._schedule.assert_called_once()
+        self.assertFalse(run.get_status()["capture_screenshots"])
+
     def test_initial_idle_stage_capture_has_a_review_expectation(self):
         host = type("Host", (), {
             "_operation_context_status": lambda self, eventtime: {
@@ -566,6 +617,38 @@ class RunnerContractTest(unittest.TestCase):
         self.assertEqual(schedules, [0.02])
         self.assertEqual(step, {"kind": "tap", "label": "move.homeall"})
 
+    def test_motion_opens_step_mode_and_restores_previous_mode(self):
+        host = mock.Mock()
+        host.move_mode = "joystick"
+        host._show_page.side_effect = lambda page: setattr(host, "page", page)
+        scenarios = UI_TEST.UITestRun(host).scenarios
+        scenarios._open_motion()
+
+        self.assertEqual(host.move_mode, "step")
+        self.assertEqual(host.page, FEATHER.ScreenPage.CONTROL_MOVE)
+        host._stop_joystick.assert_called_once()
+
+        scenarios.restore_synthetic_state()
+        self.assertEqual(host.move_mode, "joystick")
+
+    def test_motion_rehome_verifies_only_xy_and_unchanged_machine_z(self):
+        status = {"homed_axes": "", "position": (110., 110., 220., 0.)}
+        host = mock.Mock()
+        host.toolhead.get_status.side_effect = lambda _: dict(status)
+        host.renderer.shown_actions.return_value = {
+            SCENARIOS.move_actions.HOME_XY.wire_id}
+        scenarios = UI_TEST.UITestRun(host).scenarios
+
+        self.assertTrue(scenarios._motion_motors_released())
+        scenarios._save_motion_rehome_z()
+        status.update(homed_axes="xy", position=(110., 110., 220., 0.))
+        scenarios._verify_motion_rehome()
+        for axes, z in (("xyz", 220.), ("x", 220.), ("xy", 219.)):
+            with self.subTest(axes=axes, z=z):
+                status.update(homed_axes=axes, position=(110., 110., z, 0.))
+                with self.assertRaises(RuntimeError):
+                    scenarios._verify_motion_rehome()
+
     def test_motion_return_clamps_homing_overshoot_to_ui_limits(self):
         position = [110.0, 109.1, 220.0]
         dispatched = []
@@ -592,8 +675,7 @@ class RunnerContractTest(unittest.TestCase):
                 (-110.0, 110.0), (-110.0, 110.0), (0.0, 220.0)),
             "_start_touch_action": dispatch,
             "renderer": type("Renderer", (), {
-                "_buttons": {SCENARIOS.move_actions.Y_PLUS.wire_id: ()},
-                "_toggles": {}, "_hitboxes": {},
+                "shown_actions": lambda self: {SCENARIOS.move_actions.Y_PLUS.wire_id},
             })(),
         })()
         feature = UI_TEST.UITestRun(host)
@@ -627,8 +709,7 @@ class RunnerContractTest(unittest.TestCase):
             "_start_touch_action": (
                 lambda self, action: dispatched.append(action)),
             "renderer": type("Renderer", (), {
-                "_buttons": {SCENARIOS.move_actions.Z_MINUS.wire_id: ()},
-                "_toggles": {}, "_hitboxes": {},
+                "shown_actions": lambda self: {SCENARIOS.move_actions.Z_MINUS.wire_id},
             })(),
         })()
         feature = UI_TEST.UITestRun(host)
@@ -667,8 +748,7 @@ class RunnerContractTest(unittest.TestCase):
             "_start_touch_action": (
                 lambda self, action: dispatched.append(action)),
             "renderer": type("Renderer", (), {
-                "_buttons": {SCENARIOS.move_actions.X_MINUS.wire_id: ()},
-                "_toggles": {}, "_hitboxes": {},
+                "shown_actions": lambda self: {SCENARIOS.move_actions.X_MINUS.wire_id},
             })(),
         })()
         feature = UI_TEST.UITestRun(host)
@@ -695,75 +775,50 @@ class RunnerContractTest(unittest.TestCase):
         self.assertIsNone(feature.scenarios._mesh_snapshot)
 
     def test_render_suite_is_nonphysical_and_waits_for_recovery(self):
-        statuses = [
-            {"worker_state": "running", "typer_restarts": 2},
-            {"worker_state": "running", "typer_restarts": 3},
-        ]
+        status = {"worker_state": "running", "typer_restarts": 2}
+        restarts = []
+
+        def restart(renderer):
+            restarts.append(True)
+            status["typer_restarts"] += 1
+            return True
+
         renderer = type("Renderer", (), {
-            "get_status": lambda self: statuses.pop(0) if len(statuses) > 1
-            else statuses[0],
-            "restart": lambda self: True,
+            "get_status": lambda self: dict(status),
+            "restart": restart,
+            "output_frozen": True,
+            "shown_actions": lambda self: {"error.firmware_restart"},
         })()
         feature = UI_TEST.UITestRun(type("Host", (), {
             "renderer": renderer,
+            "_show_terminal_error": lambda self, *args: None,
         })())
-        steps = feature.scenarios.build_steps("RENDER")
-        labels = [step["label"] for step in steps]
+        built = feature.scenarios.build_steps("RENDER")
+        steps = {step["label"]: step for step in built if step["kind"] != "capture"}
 
-        self.assertEqual(labels, [
+        self.assertEqual([step["label"] for step in built], [
             "baseline", "render-context-start", "render-pause-timer",
-            "render-restart-signal", "render-recovered",
-            "render-recovered", "render-resume-timer",
+            "render-restart-signal", "render-recovered", "render-recovered",
+            "render-frozen-error", "render-frozen-restart-signal", "render-frozen-recovered",
+            "render-frozen-close", "render-frozen-closed", "render-resume-timer",
             "render-context-verify"])
-        steps[3]["callback"]()
-        self.assertTrue(steps[4]["predicate"]())
-
-    def test_capture_waits_for_worker_and_fails_on_dropped_batch(self):
-        status = {
-            "submitted_batches": 5, "rendered_batches": 4,
-            "coalesced_batches": 0, "dropped_batches": 0,
-        }
-        renderer = type("Renderer", (), {
-            "get_status": lambda self: dict(status),
-            "send": lambda self, *args, **kwargs: True,
-        })()
-        reactor = type("Reactor", (), {"monotonic": lambda self: 10.0})()
-        feature = UI_TEST.UITestRun(type("Host", (), {
-            "renderer": renderer, "reactor": reactor,
-        })())
-        scheduled = []
-        feature._schedule = scheduled.append
-        feature._screen_metadata = lambda: {"page": "IDLE_HOME"}
-        captures = []
-        feature.worker = type("Worker", (), {
-            "capture": lambda self, *args: captures.append(args),
-            "log": lambda self, message: None,
-        })()
-        step = {"kind": "capture", "label": "settled"}
-
-        feature._capture(step)
-        self.assertEqual(scheduled, [0.02])
-        self.assertEqual(captures, [])
-
-        status["dropped_batches"] = 1
-        with self.assertRaisesRegex(RuntimeError, "batch dropped"):
-            feature._capture(step)
+        self.assertFalse(steps["render-recovered"]["predicate"]())
+        steps["render-restart-signal"]["callback"]()
+        self.assertTrue(steps["render-recovered"]["predicate"]())
+        frozen = steps["render-frozen-recovered"]["predicate"]
+        steps["render-frozen-error"]["callback"]()
+        steps["render-frozen-restart-signal"]["callback"]()
+        self.assertTrue(frozen())
+        self.assertEqual(len(restarts), 2)
+        renderer.output_frozen = False
+        self.assertFalse(frozen())
 
     def test_capture_waits_for_presented_receipt_before_reading_frame(self):
-        status = {
-            "submitted_batches": 5, "rendered_batches": 5,
-            "coalesced_batches": 0, "dropped_batches": 0,
-        }
         submissions = []
 
         class Renderer:
-            def get_status(self):
-                return dict(status)
-
             def request_presented_receipt(self, token):
                 submissions.append(token)
-                status["submitted_batches"] += 1
-                status["rendered_batches"] += 1
                 return True
 
         reactor = type("Reactor", (), {"monotonic": lambda self: 10.0})()
@@ -776,7 +831,7 @@ class RunnerContractTest(unittest.TestCase):
         feature._screen_metadata = lambda: {"page": "IDLE_HOME"}
         captures = []
         feature.worker = type("Worker", (), {
-            "capture": lambda self, *args: captures.append(args),
+            "capture": lambda self, *args, **kwargs: captures.append(args),
             "log": lambda self, message: None,
         })()
         step = {"kind": "capture", "label": "presented"}
@@ -797,21 +852,36 @@ class RunnerContractTest(unittest.TestCase):
         self.assertNotIn(token, feature.capture_receipts)
         self.assertEqual(step, {"kind": "capture", "label": "presented"})
 
+    def test_step_capture_reads_the_framebuffer_without_waiting_for_a_quiet_window(self):
+        host = mock.Mock()
+        host.page.name = "CONTROL_HEAT"
+        host.reactor.monotonic = lambda: 10.0
+        run = UI_TEST.UITestRun(host)
+        run.running = True
+        run._schedule = mock.Mock()
+        run._screen_metadata = lambda: {"page": "CONTROL_HEAT"}
+        run.worker = mock.Mock()
+        step = {"kind": "capture", "label": "heat-cold"}
+
+        run._capture(step)
+        run.on_render_receipt(type("Receipt", (), {
+            "token": run.step_runtime["capture_receipt"], "success": True})(), 10.0)
+        run._capture(step)
+
+        args, kwargs = run.worker.capture.call_args
+        self.assertEqual(args[1], "heat-cold")
+        self.assertIs(kwargs["settle"], False)
+
     def test_capture_receipt_can_queue_while_dialog_is_visible(self):
         from ui import Dialog, Rect, ScreenLayer, ScreenRoot, Text
 
         renderer = FEATHER.FeatherRenderer()
+        capture = RenderCapture(renderer)
         root = ScreenRoot(renderer, Text("Background"),
-                          Rect(0, 0, 800, 480), FEATHER.AppPage.SCREEN_ROOT,
-                          chrome=False)
+                          Rect(0, 0, 800, 480), FEATHER.AppPage.SCREEN_ROOT)
         root.paint()
-        renderer._batch_queue.get(timeout=0)
         root.open(ScreenLayer(Dialog("Foreground", (), (), modal=True)))
-        renderer._batch_queue.get(timeout=0)
-        renderer.get_status = lambda: {
-            "submitted_batches": 2, "rendered_batches": 2,
-            "coalesced_batches": 0, "dropped_batches": 0,
-        }
+        capture.submitted.clear()
         reactor = type("Reactor", (), {"monotonic": lambda self: 10.0})()
         feature = UI_TEST.UITestRun(type("Host", (), {
             "renderer": renderer, "reactor": reactor,
@@ -820,10 +890,10 @@ class RunnerContractTest(unittest.TestCase):
 
         feature._capture({"kind": "capture", "label": "modal"})
 
-        batch = renderer._batch_queue.get(timeout=0)
-        self.assertEqual(batch.commands, (
-            "--batch flush --receipt %s --receipt-phase presented" %
-            feature.step_runtime["capture_receipt"],))
+        # A flush alone: the barrier draws nothing over the modal frame.
+        batch, = capture.submitted
+        self.assertEqual((tuple(batch.commands), batch.receipt, batch.receipt_phase),
+                         ((), feature.step_runtime["capture_receipt"], "presented"))
         self.assertTrue(root.visible_layers)
 
     def test_screen_metadata_observes_live_telemetry(self):
@@ -840,6 +910,8 @@ class RunnerContractTest(unittest.TestCase):
         renderer = type("Renderer", (), {
             "generation": 7,
             "_buttons": {}, "_hitboxes": {}, "_toggles": {},
+            "_frame_owner": None, "hitboxes": (),
+            "_visible_input": lambda self, name: {},
             "get_status": lambda self: {
                 "semantic_page_id": "home", "dropped_batches": 0,
             },
@@ -849,6 +921,8 @@ class RunnerContractTest(unittest.TestCase):
                 "monotonic": lambda self: 12.5,
             })(),
             "renderer": renderer,
+            "_ensure_screen_root": lambda self: type("Root", (), {
+                "_screen_tree": type("Tree", (), {"walk": lambda self: ()})()})(),
             "page": FEATHER.ScreenPage.IDLE_HOME,
             "extruder": Status({"temperature": 31.5, "target": 0.0}),
             "heater_bed": Status({"temperature": 29.0, "target": 0.0}),
@@ -878,6 +952,24 @@ class RunnerContractTest(unittest.TestCase):
         self.assertEqual(telemetry[1][2]["z"], 3.0)
         self.assertTrue(logs[0].startswith("TEMPERATURE "))
         self.assertEqual(logs[1], "POSITION [1.0, 2.0, 3.0]")
+
+    def test_label_lookup_finds_buttons_of_a_page_the_frame_loop_draws(self):
+        from ff5m_ui.heat import runtime as heat
+
+        renderer = FEATHER.FeatherRenderer()
+        RenderCapture(renderer)
+        root = state_screen(renderer, heat.get_page(("PLA", "PETG", "ABS")), {}, title="Heat")
+        host = type("Host", (), {"renderer": renderer, "_ensure_screen_root": lambda self: root})()
+        scenarios = SCENARIOS.ScenarioCatalog(type("Run", (), {"host": host})())
+
+        tapped = {label: scenarios._action_for_label(label) for label in ("PLA", "petg", "ABS", "STOP HEATING")}
+
+        self.assertEqual(len(set(tapped.values())), 4)
+        self.assertLessEqual(set(tapped.values()), renderer.shown_actions())
+        with self.assertRaisesRegex(RuntimeError, "found 0"):
+            scenarios._action_for_label("NYLON")
+        with self.assertRaisesRegex(RuntimeError, "found 2"):
+            scenarios._action_for_label("OFF")
 
     def test_full_suite_order_and_z_safety_sequence(self):
         renderer = type("Renderer", (), {
@@ -1052,7 +1144,7 @@ class RunnerContractTest(unittest.TestCase):
                 page = FEATHER.ScreenPage.FILE_BROWSER
                 file_entries = [FileEntry("part.gcode", str(path))]
                 renderer = type("Renderer", (), {
-                    "_buttons": {"file.item0": object()},
+                    "shown_actions": lambda self: {"file.item0"},
                 })()
                 virtual_sdcard = type("VirtualSD", (), {
                     "sdcard_dirname": root,
@@ -1089,36 +1181,39 @@ class RunnerContractTest(unittest.TestCase):
             self.assertEqual(host.last_job_path, "previous.gcode")
             self.assertEqual(host.last_job_name, "previous.gcode")
 
-    def test_usb_browser_snapshot_uses_file_entries_and_restores_state(self):
-        rendered = []
-        original_entries = [FileEntry("original.gcode", "/data/original.gcode")]
+    def test_file_browser_snapshots_render_cached_entries_without_scanning(self):
+        from tests.test_feather_setup import SetupTest
 
-        class Host:
-            file_entries = original_entries
-            file_page = 3
-            file_source = "internal"
+        fixture = SetupTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        host = fixture.host
+        host.page = FEATHER.ScreenPage.FILE_BROWSER
+        host.file_worker = mock.Mock()
+        host.file_entries = [FileEntry("part.gcode", "/data/part.gcode")]
+        host.file_entry_cache = {"internal": host.file_entries}
+        host.file_page = 3
+        original_entries = host.file_entries
+        original_storage = host.usb_storage
+        cache = host.file_entry_cache
+        scenario = SCENARIOS.ScenarioCatalog(UI_TEST.UITestRun(host))
+        steps = {step["label"]: step["callback"] for step in scenario.build_steps("UI")
+                 if step["kind"] == "call" and step["label"] in ("ui-files-empty", "ui-files-usb")}
 
-            def _render_file_entries(self):
-                rendered.append((
-                    list(self.file_entries), self.file_page, self.file_source))
-
-        host = Host()
-        scenarios = SCENARIOS.ScenarioCatalog(
-            type("Run", (), {"host": host})())
-
-        scenarios._render_usb_file_browser()
-
-        entries, page, source = rendered[0]
-        self.assertTrue(all(isinstance(entry, FileEntry) for entry in entries))
-        self.assertEqual(
-            [(entry.name, entry.path, entry.directory) for entry in entries],
-            [
-                ("USB_BENCHY.gcode", "/mnt/usb/USB_BENCHY.gcode", False),
-                ("CALIBRATION", "/mnt/usb/CALIBRATION", True),
-            ])
-        self.assertEqual((page, source), (0, "usb"))
+        steps["ui-files-empty"]()
+        frame = fixture.capture.latest
+        self.assertTrue(frame.has_text("PRINT FILES"))
+        self.assertTrue(frame.has_text("No G-code files"))
+        steps["ui-files-usb"]()
+        frame = fixture.capture.latest
+        self.assertTrue(frame.has_text("USB FILES"))
+        self.assertEqual(frame.button("file.item0").label, "USB_BENCHY.gcode")
+        self.assertIn("CALIBRATION", frame.button("file.item1").label)
+        self.assertIs(host.file_entry_cache, cache)
         self.assertIs(host.file_entries, original_entries)
+        self.assertIs(host.usb_storage, original_storage)
         self.assertEqual((host.file_page, host.file_source), (3, "internal"))
+        host.file_worker.submit.assert_not_called()
 
     def test_file_browser_visuals_render_list_and_previews_then_restore_view(self):
         rendered = []
@@ -1260,7 +1355,7 @@ class RunnerContractTest(unittest.TestCase):
 
         scenarios._render_action_prompt_footer()
         self.assertTrue(capture.latest.has_text("Action completed."))
-        self.assertEqual(set(capture.latest.buttons), {"prompt.button.0"})
+        self.assertEqual({button.label for button in capture.latest.buttons.values()}, {"OK"})
 
         scenarios._render_operation_cold_pull_snapshot({
             "context_path": ("Cold pull",), "context_types": ("cold_pull",),
@@ -1278,7 +1373,8 @@ class RunnerContractTest(unittest.TestCase):
 
         def show_page(page):
             host.page = page
-            host.renderer.loader(host.busy_message, host.busy_phase)
+            state_screen(host.renderer, state_ui.loader_page(),
+                         state_ui.loader_values(host.busy_message, host.busy_phase), state_ui.LOADER_TITLE)
 
         host._show_page = show_page
         scenarios = SCENARIOS.ScenarioCatalog(
@@ -1313,22 +1409,15 @@ class RunnerContractTest(unittest.TestCase):
                 self.assertIn(type_id, CONTEXT_FIXTURES.CONTEXT_TYPES)
 
     def test_operation_context_visual_validation_uses_runtime_registry(self):
-        registered = dict(
-            (type_id, type("Definition", (), {
-                "name": name, "cancel_mode": cancel_mode,
-            })())
-            for type_id, (name, cancel_mode)
-            in CONTEXT_FIXTURES.CONTEXT_TYPES.items())
+        manager = load_repository_context_registry(FakePrinter())
         host = type("Host", (), {
-            "operation_context": type("Manager", (), {
-                "context_types": registered,
-            })(),
+            "operation_context": manager,
         })()
         scenarios = SCENARIOS.ScenarioCatalog(
             type("Run", (), {"host": host})())
 
         scenarios._validate_operation_context_visuals()
-        del registered["bed_screws"]
+        del manager.context_types["bed_screws"]
         with self.assertRaisesRegex(
                 RuntimeError, "without visual coverage"):
             scenarios._validate_operation_context_visuals()
@@ -1389,6 +1478,39 @@ class RunnerContractTest(unittest.TestCase):
             if "printer:" + label not in expectations)
 
         self.assertEqual(missing, [])
+
+    def test_setup_capture_steps_render_without_changing_saved_setup_or_running_commands(self):
+        from tests.test_feather_setup import SetupTest
+
+        fixture = SetupTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        host, setup = fixture.host, fixture.feature
+        setup.progress.write(intro="done", skipped=True, draft={"tune_config": 0})
+        before = pathlib.Path(setup.progress.filename).read_bytes()
+        variables = fixture.manager.variables.copy()
+        scenario = SCENARIOS.ScenarioCatalog(UI_TEST.UITestRun(host))
+        steps = [step for step in scenario.build_steps("UI")
+                 if step["kind"] == "call" and step["label"].startswith("ui-setup-")]
+        frames = {}
+        for step in steps:
+            with self.subTest(case=step["label"]):
+                count = len(fixture.capture.frames)
+                step["callback"]()
+                self.assertGreater(len(fixture.capture.frames), count)
+                frames[step["label"]] = fixture.capture.latest
+
+        self.assertTrue(frames["ui-setup-welcome"].has_text("Get ready for your first print"))
+        self.assertIn("ui-setup-network-connected", frames)
+        self.assertIn("ui-setup-network-offline", frames)
+        self.assertEqual(frames["ui-setup-theme"].button("mod.apply").label, "CONTINUE")
+        self.assertTrue(frames["ui-setup-calibration-required"].has_text("REQUIRED"))
+        self.assertTrue(frames["ui-setup-calibration-done"].has_text("DONE"))
+        self.assertEqual(pathlib.Path(setup.progress.filename).read_bytes(), before)
+        self.assertEqual(fixture.manager.variables, variables)
+        self.assertTrue(setup.progress.data["skipped"])
+        self.assertEqual(host.page, FEATHER.ScreenPage.SETTINGS)
+        self.assertEqual(fixture.events, [])
 
     def test_synthetic_ui_inputs_restore_absent_and_existing_fields(self):
         target = type("Target", (), {"existing": "before"})()
@@ -1483,7 +1605,9 @@ class RunnerContractTest(unittest.TestCase):
         original_session = object()
         extruder = type("ExtruderFeature", (), {
             "extruder_calibration": original_session,
+            "_open_extruder_measurement_input": lambda self: dialogs.append(self.extruder_calibration),
         })()
+        dialogs = []
         manager = type("Manager", (), {
             "get": lambda self, name: extruder,
         })()
@@ -1507,10 +1631,13 @@ class RunnerContractTest(unittest.TestCase):
         for phase in phases:
             feature.scenarios._render_extruder_phase(phase)
 
-        self.assertEqual([item[1] for item in rendered], list(phases))
+        self.assertEqual([item[1] for item in rendered],
+                         ["measure_ready" if phase == "input" else phase for phase in phases])
         self.assertTrue(all(item[0] == FEATHER.ScreenPage.EXTRUDER_CALIBRATION
                             and item[2] for item in rendered))
         self.assertIs(extruder.extruder_calibration, original_session)
+        self.assertEqual(len(dialogs), 1)
+        self.assertEqual(dialogs[0].input_text, "98.750")
 
     def test_component_suite_discovers_declarative_pages_without_hardware(self):
         feature = UI_TEST.UITestRun(object())
@@ -1538,23 +1665,29 @@ class RunnerContractTest(unittest.TestCase):
             label == "baseline" or label.startswith("component-default-")
             for label in captures))
 
-    def test_component_render_uses_declared_page_title(self):
-        renderer = mock.Mock()
-        renderer.begin_page.return_value = ["header"]
-        page = mock.Mock()
-        page.title = "FORGE-X // FEATHER"
-        page.page_key.value = "HOME.DASHBOARD"
-        page.draw.return_value = ["body"]
-        feature = UI_TEST.UITestRun(object())
-        feature.host = mock.Mock(renderer=renderer)
+    def test_component_preview_renders_case_state_and_restores_defaults(self):
+        from tests.test_feather_screen_loop import home_controller
+        from ff5m_ui.z_offset.safe_briefing.page import SafeBriefingState
 
-        feature.scenarios._render_component_default(page)
+        host = home_controller()
+        capture = RenderCapture(host.renderer)
+        host.feature_manager = FEATHER.LazyFeatureManager(host, FEATHER.FEATURE_SPECS)
+        host._render_screen()
+        feature = host.feature_manager.get("ui_test")
+        feature.current_run = run = UI_TEST.UITestRun(host)
+        page = next(page for page in run.scenarios._component_pages()
+                    if page.page_id.endswith(".SAFE_Z_BRIEFING"))
 
-        renderer.begin_page.assert_called_once_with(
-            "FORGE-X // FEATHER", back=False)
-        renderer.send.assert_called_once_with(["header", "body"])
-        renderer.footer.assert_called_once_with(
-            "NOZZLE 25/0C | BED 25/0C", "PREVIEW | IDLE")
+        with self.assertNoLogs(level="WARNING"):
+            before = len(capture.frames)
+            run.scenarios._render_component_case({"page": page, "state": {SafeBriefingState.CURRENT: 12.5}})
+            self.assertEqual(host.page, FEATHER.ScreenPage.UI_TEST_PREVIEW)
+            self.assertTrue(any(frame.has_text("SAVED SAFE Z: 12.5 MM") for frame in capture.frames[before:]))
+
+            before = len(capture.frames)
+            run.scenarios._render_component_default(page)
+            self.assertTrue(any(frame.has_text("SAVED SAFE Z: 10.0 MM") for frame in capture.frames[before:]))
+            self.assertFalse(any(frame.has_text("SAVED SAFE Z: 12.5 MM") for frame in capture.frames[before:]))
 
     def test_component_cases_accept_only_known_mutable_typed_state(self):
         feature = UI_TEST.UITestRun(object())
@@ -1606,7 +1739,7 @@ class RunnerContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             plugins = root / ".py/klipper/plugins"
-            for package in HYBRID.UI_FINGERPRINT_PACKAGES:
+            for package in HYBRID.FINGERPRINT.UI_FINGERPRINT_PACKAGES:
                 (plugins / package).mkdir(parents=True)
             resource = plugins / "ff5m_ui/icon.fxi1"
             with mock.patch.object(UI_TEST, "__file__", str(plugins / "feather_ui_test/runner.py")):
@@ -1624,7 +1757,7 @@ class RunnerContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             plugins = root / ".py/klipper/plugins"
-            for package in HYBRID.UI_FINGERPRINT_PACKAGES:
+            for package in HYBRID.FINGERPRINT.UI_FINGERPRINT_PACKAGES:
                 (plugins / package).mkdir(parents=True)
             reader = plugins / "feather/gcode_info.py"
             reader.parent.mkdir()
@@ -1680,14 +1813,13 @@ class RunnerContractTest(unittest.TestCase):
 
         def show(page):
             snapshot = host.extruder.get_status(0.0)
-            seen.append(("show", snapshot, host.extruder.min_extrude_temp))
+            seen.append((snapshot, host.extruder.min_extrude_temp))
             host.page = page
 
         class FilamentFeature:
-            def update(self, eventtime):
+            def update_view(self, eventtime):
                 snapshot = host.extruder.get_status(eventtime)
-                seen.append((
-                    "update", snapshot, host.extruder.min_extrude_temp))
+                seen.append((snapshot, host.extruder.min_extrude_temp))
 
         filament = FilamentFeature()
         host.feature_manager = type("FeatureManager", (), {
@@ -1704,8 +1836,8 @@ class RunnerContractTest(unittest.TestCase):
         self.assertIs(host.extruder, original)
         self.assertEqual(host.filament_material, "PETG")
         self.assertEqual(seen, [
-            ("show", {"temperature": 130.4, "target": 250.0}, 170.0),
-            ("update", {"temperature": 260.4, "target": 250.0}, 170.0),
+            ({"temperature": 130.4, "target": 250.0}, 170.0),
+            ({"temperature": 260.4, "target": 250.0}, 170.0),
         ])
 
     def test_context_material_visuals_select_pages_and_restore_inputs(self):
@@ -1828,6 +1960,9 @@ class RunnerContractTest(unittest.TestCase):
             def handle_action(self, page, action):
                 raise RuntimeError("synthetic command failed")
 
+            def page_content(self, page):
+                return None
+
         callbacks = []
         feature = UI_TEST.UITestRun(None)
         owner = FailingOwner()
@@ -1837,6 +1972,9 @@ class RunnerContractTest(unittest.TestCase):
 
             def owner_name(self, page):
                 return owner.name
+
+            def get_for_page(self, page):
+                return owner
 
             def resolve_semantic_action(self, page, action):
                 return owner, None
@@ -1926,7 +2064,7 @@ class RunnerContractTest(unittest.TestCase):
         self.assertEqual(
             gcmd.responses, ["Feather UI test: idle (feature not loaded)"])
 
-    def test_run_is_the_only_command_path_that_loads_feature(self):
+    def test_run_command_loads_feature_lazily(self):
         controller = FEATHER.FeatherScreen.__new__(FEATHER.FeatherScreen)
         controller.feature_manager = LazyFeatureManager(
             controller, FEATHER.FEATURE_SPECS)
@@ -1944,7 +2082,15 @@ class RunnerContractTest(unittest.TestCase):
         feature = controller.feature_manager.peek("ui_test")
         self.assertIsNotNone(feature)
         self.assertEqual(calls, [(
-            feature, (gcmd, "UI", "", 1, "", "5"))])
+            feature, (gcmd, "UI", "", 1, "", "5", True))])
+
+    def test_host_command_disables_captures_through_the_feature(self):
+        controller = FEATHER.FeatherScreen.__new__(FEATHER.FeatherScreen)
+        controller.feature_manager = LazyFeatureManager(controller, FEATHER.FEATURE_SPECS)
+        gcmd = GCmd({"ACTION": "RUN", "SUITE": "UI", "CONFIRM": 1, "CAPTURE": 0})
+        with mock.patch.object(UI_TEST.UITestRun, "run") as start:
+            controller.cmd_FEATHER_UI_TEST(gcmd)
+        self.assertIs(start.call_args.args[-1], False)
 
     def test_feature_publishes_only_a_successfully_started_run(self):
         host = object()
@@ -1981,7 +2127,7 @@ class RunnerContractTest(unittest.TestCase):
         self.assertIs(feature.current_run, newer)
 
     def test_running_feature_exposes_current_test_step_for_host_telemetry(self):
-        run = object.__new__(UI_TEST.UITestRun)
+        run = UI_TEST.UITestRun(object())
         run.running = True
         run.finalizing = False
         run.suite = "CONTEXT_MATERIAL"
@@ -1998,18 +2144,16 @@ class RunnerContractTest(unittest.TestCase):
         feature = UI_TEST_FEATURE.UITestFeature(object())
         feature.current_run = run
 
-        self.assertEqual(feature.get_status(), {
-            "running": True,
-            "finalizing": False,
-            "run_id": "synthetic-run",
-            "directory": "/data/feather-ui-tests/synthetic-run",
-            "suite": "CONTEXT_MATERIAL",
-            "phase": "cold_pull",
-            "step": "cool",
-            "step_index": 2,
-            "step_count": 3,
-            "ui_fingerprint": "deployed-ui",
-        })
+        status = feature.get_status()
+        self.assertTrue(status["running"])
+        self.assertFalse(status["finalizing"])
+        self.assertEqual(status["run_id"], "synthetic-run")
+        self.assertEqual(status["directory"], run.run_directory)
+        self.assertEqual(status["ui_fingerprint"], "deployed-ui")
+        self.assertEqual(
+            (status["suite"], status["phase"], status["step"],
+             status["step_index"], status["step_count"]),
+            ("CONTEXT_MATERIAL", "cold_pull", "cool", 2, 3))
 
     def test_failed_run_setup_removes_marker_directory_and_worker(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -2046,9 +2190,12 @@ class RunnerContractTest(unittest.TestCase):
                     mock.patch.object(UI_TEST, "ArtifactWorker", Worker):
                 with self.assertRaisesRegex(
                         RuntimeError, "recorder setup failed"):
-                    run.run(GCmd(), "UI", "", 1)
+                    run.run(GCmd(), "UI", "", 1, screen_capture_interval=5.0,
+                            capture_screenshots=False)
 
             self.assertEqual(len(workers), 1)
+            self.assertFalse(run.capture_screenshots)
+            self.assertEqual(run.screen_capture_interval, 0.0)
             self.assertTrue(workers[0].stopped)
             self.assertIsNone(run.run_directory)
             self.assertEqual(list(root.iterdir()), [])
@@ -2380,7 +2527,7 @@ class RunnerContractTest(unittest.TestCase):
             "print_mesh-cancelled", "print_mesh-cancelled-dismiss",
             "print_mesh-activate-recovery",
             "print_mesh-context-verify", "recovery-context-start",
-            "recovery-printing", "recovery-complete",
+            "recovery.restore", "recovery-printing", "recovery-complete",
             "recovery-finished-dismiss",
             "recovery-context-verify", "timelapse-render-idle",
             "timelapse-held-video", "context_print-cleanup",
@@ -2401,6 +2548,9 @@ class RunnerContractTest(unittest.TestCase):
         self.assertEqual(print_phases["recovery-complete"], "recovery")
         self.assertEqual(
             print_phases["print_kamp-complete"], "print_kamp")
+        restore = printing[print_labels.index("recovery.restore")]
+        self.assertEqual(restore["page"], FEATHER.ScreenPage.CALIBRATION_PROGRESS)
+        self.assertNotIn("recovery.confirm", print_labels)
         self.assertEqual([
             step["label"] for step in printing
             if step["kind"] == "capture"
@@ -2416,7 +2566,6 @@ class RunnerContractTest(unittest.TestCase):
             "print_mesh-recovery-paused-screen",
             "print_mesh-cancelled-screen",
             "print_mesh-recovery-prompt-screen",
-            "recovery-confirm-screen",
             "recovery-progress-screen",
             "recovery-printing-screen",
             "recovery-complete-screen",
@@ -2520,8 +2669,7 @@ class RunnerContractTest(unittest.TestCase):
             "// action:prompt_show")))
         feature = UI_TEST.UITestRun(host)
 
-        self.assertEqual(feature.scenarios._prompt_action_for_label("load"),
-                         "prompt.button.0")
+        self.assertEqual(feature.scenarios._prompt_action_for_label("load"), prompt_wire(host))
         with self.assertRaisesRegex(RuntimeError, "found 0"):
             feature.scenarios._prompt_action_for_label("Purge")
 
@@ -2575,7 +2723,8 @@ class RunnerContractTest(unittest.TestCase):
         host.page = FEATHER.ScreenPage.PRINTING
         host.dialog = None
         host._current_dialog = lambda: host.dialog
-        host.renderer = type("Renderer", (), {"_buttons": {}})()
+        shown = set()
+        host.renderer = type("Renderer", (), {"_buttons": {}, "shown_actions": lambda self: set(shown)})()
         feature = UI_TEST.UITestRun(host)
 
         self.assertFalse(feature.scenarios._context_print_complete())
@@ -2583,7 +2732,7 @@ class RunnerContractTest(unittest.TestCase):
         self.assertFalse(feature.scenarios._context_print_complete())
         host.dialog = FEATHER.ScreenDialog.MESSAGE
         self.assertFalse(feature.scenarios._context_print_complete())
-        host.renderer._buttons["message.ok"] = ()
+        shown.add("message.ok")
         self.assertTrue(feature.scenarios._context_print_complete())
 
     def test_context_print_waits_for_pause_control(self):
@@ -2598,17 +2747,20 @@ class RunnerContractTest(unittest.TestCase):
         host.page = FEATHER.ScreenPage.PRINTING
         host.dialog = None
         host._current_dialog = lambda: host.dialog
-        host.renderer = type("Renderer", (), {"_buttons": {}})()
+        shown = set()
+        host.renderer = type("Renderer", (), {"_buttons": {}, "shown_actions": lambda self: set(shown)})()
         feature = UI_TEST.UITestRun(host)
 
         self.assertTrue(feature.scenarios._context_printing())
         self.assertFalse(feature.scenarios._context_print_controls_ready())
-        host.renderer._buttons["print.pause"] = ()
+        shown.add("print.pause")
         self.assertTrue(feature.scenarios._context_print_controls_ready())
 
         status["state"] = "paused"
         host.page = FEATHER.ScreenPage.PAUSED
-        host.renderer._buttons = {"print.resume": ()}
+        self.assertFalse(feature.scenarios._context_paused())
+        shown.clear()
+        shown.add("print.resume")
         self.assertTrue(feature.scenarios._context_paused())
 
         status["state"] = "cancelled"
@@ -2617,7 +2769,7 @@ class RunnerContractTest(unittest.TestCase):
         host.virtual_sdcard = type("SD", (), {
             "is_active": lambda self: False,
         })()
-        host.renderer._buttons = {"message.ok": ()}
+        shown.add("message.ok")
         self.assertTrue(feature.scenarios._context_cancelled())
 
     def test_extended_suites_require_confirm_two(self):
@@ -2901,6 +3053,19 @@ class RunHealthTest(unittest.TestCase):
         self.assertEqual(
             [item["step"] for item in summary["failures"]], ["gcode-error"])
 
+    def test_the_summary_names_the_steps_with_the_most_blocks_and_the_largest_rise(self):
+        run, _renderer = self._running()
+        events = ("PASS open home", "PASS open settings", "PASS open theme", "PASS back home")
+        with mock.patch.object(UI_TEST.sys, "getallocatedblocks",
+                               side_effect=[1000, 41000, 61000, 1100, 1200]):
+            for event in events:
+                run._event(event)
+            run._complete("passed", None)
+
+        blocks = run.worker.summaries[0]["allocated_blocks"]
+        self.assertEqual(blocks, {"start": 1000, "peak": [61000, events[2]],
+                                  "rise": [40000, events[1]], "last": 1200})
+
     def test_known_note_and_output_outside_the_run_do_not_fail_it(self):
         run, _renderer = self._running()
         run.running = False
@@ -2978,6 +3143,32 @@ class RunHealthTest(unittest.TestCase):
 
         self.assertEqual(completed, [("failed", "Probing failed")])
         self.assertEqual(run.step_index, 0)
+
+    def test_a_wait_on_its_own_error_screen_passes(self):
+        host = type("Host", (), {
+            "reactor": type("Reactor", (), {
+                "monotonic": lambda self: 1.0,
+                "register_callback": lambda self, callback, when: None})(),
+            "_current_dialog": lambda self: FEATHER.ScreenDialog.ERROR,
+            "_find_dialog": lambda self, kind: type("Dialog", (), {
+                "content": {"message": "UI test error"}})(),
+        })()
+        run = UI_TEST.UITestRun(host)
+        run.running = True
+        run.steps = [{
+            "kind": "wait", "label": "frozen-recovered", "phase": "render",
+            "predicate": lambda: True, "timeout": 15.0, "interval": 0.1,
+            "shows_error": True,
+        }]
+        completed = []
+        run._event = lambda message: None
+        run._complete = lambda outcome, reason: completed.append(
+            (outcome, reason))
+
+        run._advance(1.0)
+
+        self.assertEqual(completed, [])
+        self.assertEqual(run.step_index, 1)
 
 
 class TimelapseWaitScenarioTest(unittest.TestCase):
@@ -3274,7 +3465,7 @@ class CalibrationResultTest(unittest.TestCase):
         host.print_state = FEATHER.PrintState.IDLE
         host._current_dialog = lambda: FEATHER.ScreenDialog.MESSAGE
         host.renderer = type("Renderer", (), {
-            "_buttons": {"message.ok": ()}})()
+            "shown_actions": lambda self: {"message.ok"}})()
         run = UI_TEST.UITestRun(host)
 
         with self.assertRaisesRegex(RuntimeError, "ended with state error"):
@@ -3547,6 +3738,104 @@ class OperationContextRecorderTest(unittest.TestCase):
         self.assertNotIn("_changed", manager.__dict__)
         self.assertTrue(recorder.report()["passed"])
 
+    def test_sealing_contexts_match_actual_operation_manager_transitions(self):
+        from tests.test_operation_context import FakeCommand
+
+        for fixture, clean_sealed, final_sealed in (
+                ("mesh", False, False), ("mesh", True, False),
+                ("kamp", False, False), ("kamp", True, False),
+                ("kamp", False, True), ("kamp", True, True),
+                ("resume", False, False), ("resume", False, True)):
+            with self.subTest(fixture=fixture, clean=clean_sealed,
+                              final=final_sealed):
+                manager = load_repository_context_registry(FakePrinter())
+                recorder = CONTEXT_FIXTURES.OperationContextRecorder(manager)
+                recorder.attach()
+                choices = {
+                    "mesh": ("mesh_clean", "mesh_clean_sealed", "mesh_skip_clean"),
+                    "kamp": ("print_kamp", "print_kamp_clean_sealed",
+                             "print_kamp_final_sealed", "print_kamp_both_sealed"),
+                    "resume": ("print_mesh_resume", "print_mesh_resume_sealed"),
+                }[fixture]
+                recorder.start_scenario(fixture, choices)
+
+                def begin(kind):
+                    manager.cmd_CONTEXT_BEGIN(FakeCommand(TYPE=kind))
+
+                def state(name):
+                    manager.cmd_CONTEXT_STATE(FakeCommand(NAME=name))
+
+                def end():
+                    manager.cmd_CONTEXT_END(FakeCommand())
+
+                def heat(sealed, direction="HEATING"):
+                    if sealed:
+                        begin("nozzle_seal")
+                    manager.cmd_CONTEXT_STATE(FakeCommand(
+                        NAME=direction + " NOZZLE", TEMPORARY=1))
+                    manager.cmd_CONTEXT_STATE(FakeCommand(RESTORE=1))
+                    if sealed:
+                        end()
+
+                def clean():
+                    begin("nozzle_clean")
+                    state("HEATING")
+                    heat(clean_sealed)
+                    state("PREPARING TO CLEAN")
+                    state("CLEANING")
+                    heat(False, "COOLING")
+                    state("FINISHING")
+                    end()
+
+                if fixture == "mesh":
+                    begin("auto_bed_level")
+                    begin("bed_level")
+                    clean()
+                    state("LEVELING")
+                    state("FINISHING")
+                    end()
+                    state("FINISHING")
+                    end()
+                else:
+                    begin("print")
+                    state("LEVELING")
+                    if fixture == "kamp":
+                        begin("kamp")
+                        clean()
+                        state("LEVELING")
+                        end()
+                        state("PARKING")
+                    else:
+                        state("USING LOADED PROFILE")
+                        state("PARKING")
+                        heat(False)
+                        begin("mesh_validation")
+                        state("CHECKING MESH")
+                        end()
+                        state("RESUMING HEAT")
+                    heat(final_sealed)
+                    state("PRIMING")
+                    state("PRINTING")
+                    if fixture == "resume":
+                        begin("resume")
+                        heat(False)
+                        end()
+                    manager.cmd_CONTEXT_RESET(FakeCommand())
+
+                result = recorder.finish_scenario()
+                recorder.detach()
+                self.assertTrue(result["passed"])
+                actual = result["actual"]
+                seals = [snapshot for snapshot in actual
+                         if snapshot["contexts"]
+                         and snapshot["contexts"][-1]["type"] == "nozzle_seal"]
+                self.assertEqual(len(seals), 3 * (
+                    int(clean_sealed) + int(final_sealed)))
+                for snapshot in seals:
+                    self.assertTrue(snapshot["cancel_available"])
+                    self.assertEqual(snapshot["cancel_target"]["type"],
+                                     "auto_bed_level" if fixture == "mesh" else "print")
+
     def test_all_temperature_boundary_variants_are_exact(self):
         self.assertEqual(
             CONTEXT_FIXTURES.temperature_variant(199.9, 200, 205),
@@ -3711,6 +4000,110 @@ class OperationContextRecorderTest(unittest.TestCase):
         self.assertEqual(
             feature.context_recorder.results[0]["diagnostic"],
             "feature deactivated")
+
+
+class LeakSuiteTest(unittest.TestCase):
+    """SUITE=LEAK: the UI steps twice, and the second pass must leave the UI holding no more than the first."""
+
+    def setUp(self):
+        self.run = UI_TEST.UITestRun(object())
+        self.steps = self.run.scenarios.build_steps("LEAK")
+
+    def call(self, label):
+        step = next(step for step in self.steps if step["label"] == label)
+        step["callback"]()
+
+    def test_the_ui_steps_run_twice_with_the_check_between_and_after(self):
+        ui = [step for step in UI_TEST.UITestRun(object()).scenarios.build_steps("UI") if step.get("phase") == "ui"]
+        leak = [step for step in self.steps if step.get("phase") == "leak"]
+        labels = [step["label"] for step in leak]
+        baseline, verify = labels.index("leak-baseline"), labels.index("leak-verify")
+        first, second = leak[1:baseline], leak[baseline + 1:verify]
+        self.assertEqual(labels[0], "leak-context-start")
+        self.assertEqual(labels[verify + 1:], ["leak-context-verify"])
+        ui_body = ui[1:-1]  # without the ui phase's own context start and verify
+        self.assertEqual([(step["kind"], step["label"]) for step in first],
+                         [(step["kind"], step["label"]) for step in ui_body])
+        self.assertEqual([(step["kind"], step["label"]) for step in second],
+                         [(step["kind"], "again-" + step["label"]) for step in ui_body])
+        self.assertEqual([step.get("action") for step in second], [step.get("action") for step in ui_body])
+
+    def test_the_leak_suite_is_nonphysical_like_the_ui_suite(self):
+        self.run.running, self.run.finalizing = True, False
+        for phase, reasons in (("leak", ()), ("ui", ()), ("motion", ("ui-test",))):
+            self.run.phase = phase
+            self.assertEqual(self.run.safety_active_reasons(1.0), reasons, phase)
+
+    def test_nodes_kept_after_the_baseline_fail_the_check_and_are_recorded(self):
+        from ui import Text
+
+        with tempfile.TemporaryDirectory() as directory:
+            self.run.worker = mock.Mock(run_directory=directory)
+            self.call("leak-baseline")
+            kept = [Text("kept %d" % index) for index in range(3)]
+            with self.assertRaisesRegex(RuntimeError, "nodes"):
+                self.call("leak-verify")
+            record = json.loads(pathlib.Path(directory, "leak.json").read_text())
+        before, after = record["grown"]["nodes"]
+        self.assertEqual(after - before, len(kept))
+        self.assertEqual(record["first_pass"]["nodes"], before)
+        self.assertEqual(record["second_pass"]["nodes"], after)
+
+    def test_a_pass_that_releases_what_it_built_passes(self):
+        from ui import Text
+
+        with tempfile.TemporaryDirectory() as directory:
+            self.run.worker = mock.Mock(run_directory=directory)
+            self.call("leak-baseline")
+            built = [Text("released %d" % index) for index in range(3)]
+            del built
+            self.call("leak-verify")
+            record = json.loads(pathlib.Path(directory, "leak.json").read_text())
+        self.assertEqual(record["grown"], {})
+
+
+class OperationContextScreensTest(unittest.TestCase):
+    """The operation-context captures put the real screen in the state the label names."""
+
+    def setUp(self):
+        from tests.test_feather_screen_loop import home_controller
+
+        self.host = home_controller()
+        self.host.extruder.heater = object()
+        self.host.heating_materials = ("PLA",)
+        self.scenarios = SCENARIOS.ScenarioCatalog(type("Run", (), {"host": self.host, "material": None})())
+
+    def render(self, context_type, state, observe):
+        specification = next(item for item in CONTEXT_FIXTURES.VISUAL_CONTEXTS if item["type"] == context_type)
+        operation = self.scenarios._operation_context_snapshot(specification, state)
+        seen = []
+        self.scenarios._show = lambda page, content=None: seen.append((page, observe()))
+        if context_type == "filament":
+            self.scenarios._render_operation_filament(operation, state)
+        else:
+            self.scenarios._render_operation_print(operation, specification["surface"], state)
+        return seen[0]
+
+    def test_an_executing_filament_action_shows_the_loader_a_running_action_shows(self):
+        page, covering = self.render("filament", "EXECUTING ACTION", self.host._state_screen)
+
+        self.assertEqual(page, FEATHER.ScreenPage.FILAMENT_ACTION)
+        self.assertEqual(covering.title, state_ui.LOADER_TITLE)
+        self.assertEqual(covering.values[state_ui.LoaderState.MESSAGE], "LOAD FILAMENT...")
+        self.assertIsNone(getattr(self.host, "busy_message", None))
+        self.assertIsNone(self.render("filament", "SELECT ACTION", self.host._state_screen)[1])
+
+    def test_the_printing_context_shows_the_progress_of_a_started_print(self):
+        # On the printer the start macro of the idle printer has not started a print.
+        self.host.start_print_macro = type("Macro", (), {"variables": {"print_started": False}})()
+
+        page, (progress, (elapsed, remaining, layer, height)) = self.render(
+            "print", "PRINTING", lambda: self.host._current_print_progress_values(0.0))
+
+        self.assertEqual(page, FEATHER.ScreenPage.PRINTING)
+        # Layer 12 of 80 is 15 %, and the progress agrees with it.
+        self.assertEqual((progress, layer), (15, "12 / 80"))
+        self.assertFalse(self.host.start_print_macro.variables["print_started"])
 
 
 if __name__ == "__main__":

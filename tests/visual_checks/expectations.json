@@ -2,6 +2,1016 @@
     "schema_version": 1,
     "cases":
     {
+        "printer:ui-preparation-z-offset": {
+            "description": "Z Offset Preparation using the shared calibration confirmation layout.",
+            "required": [
+                "Z OFFSET PREPARATION title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "PAPER TEST briefing that says to choose a zone after preparation",
+                "four material choices on one row with PLA selected",
+                "SKIP available on the material row with a neutral outline",
+                "compact nozzle and bed temperatures",
+                "temperature labels and values share the same compact type size",
+                "START PREPARATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "default-z-offset-preparation": {
+            "description": "Z Offset Preparation using the shared calibration confirmation layout.",
+            "required": [
+                "Z OFFSET PREPARATION title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "PAPER TEST briefing that says to choose a zone after preparation",
+                "four material choices on one row with PLA selected",
+                "SKIP available on the material row with a neutral outline",
+                "compact nozzle and bed temperatures",
+                "temperature labels and values share the same compact type size",
+                "START PREPARATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "printer:ui-preparation-z-offset-skip": {
+            "description": "Z Offset Preparation using the shared calibration confirmation layout.",
+            "required": [
+                "Z OFFSET PREPARATION title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "SKIP selected on the same row as the materials",
+                "nozzle cooldown target without a bed target",
+                "temperature labels and values share the same compact type size",
+                "START PREPARATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "printer:ui-preparation-bed-screws": {
+            "description": "Bed Screw Leveling using the shared calibration confirmation layout.",
+            "required": [
+                "BED SCREW LEVELING title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "BED PROBING briefing",
+                "four material choices on one row with PLA selected",
+                "SKIP available on the material row with a neutral outline",
+                "compact nozzle and bed temperatures",
+                "temperature labels and values share the same compact type size",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "default-bed-screws-preparation": {
+            "description": "Bed Screw Leveling using the shared calibration confirmation layout.",
+            "required": [
+                "BED SCREW LEVELING title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "BED PROBING briefing",
+                "four material choices on one row with PLA selected",
+                "SKIP available on the material row with a neutral outline",
+                "compact nozzle and bed temperatures",
+                "temperature labels and values share the same compact type size",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "printer:ui-preparation-bed-screws-skip": {
+            "description": "Bed Screw Leveling using the shared calibration confirmation layout.",
+            "required": [
+                "BED SCREW LEVELING title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "SKIP selected on the same row as the materials",
+                "nozzle cooldown target without a bed target",
+                "temperature labels and values share the same compact type size",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "printer:ui-preparation-bed-screws-empty": {
+            "description": "Bed Screw Leveling using the shared calibration confirmation layout.",
+            "required": [
+                "BED SCREW LEVELING title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "NO MATERIALS ENABLED and an available SKIP action",
+                "START CALIBRATION disabled until SKIP is selected"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "printer:ui-preparation-bed-mesh": {
+            "description": "Auto Bed Leveling using the shared calibration confirmation layout.",
+            "required": [
+                "AUTO BED LEVELING title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "briefing about cleaning and updating the auto mesh",
+                "four material choices on one row with PLA selected",
+                "compact nozzle and bed temperatures",
+                "temperature labels and values share the same compact type size",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls",
+                "SKIP"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "default-bed-mesh-preparation": {
+            "description": "Auto Bed Leveling using the shared calibration confirmation layout.",
+            "required": [
+                "AUTO BED LEVELING title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "briefing about cleaning and updating the auto mesh",
+                "four material choices on one row with PLA selected",
+                "compact nozzle and bed temperatures",
+                "temperature labels and values share the same compact type size",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls",
+                "SKIP"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "printer:ui-preparation-bed-mesh-empty": {
+            "description": "Auto Bed Leveling using the shared calibration confirmation layout.",
+            "required": [
+                "AUTO BED LEVELING title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "NO MATERIALS ENABLED",
+                "START CALIBRATION disabled"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls",
+                "SKIP",
+                "sample material choices"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "printer:ui-preparation-bed-pid": {
+            "description": "Bed Pid Calibration using the shared calibration confirmation layout.",
+            "required": [
+                "BED PID CALIBRATION title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "briefing about homing before heating",
+                "four material choices on one row with PLA selected",
+                "compact BED TARGET",
+                "temperature labels and values share the same compact type size",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls",
+                "SKIP"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "default-bed-pid-preparation": {
+            "description": "Bed Pid Calibration using the shared calibration confirmation layout.",
+            "required": [
+                "BED PID CALIBRATION title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "briefing about homing before heating",
+                "four material choices on one row with PLA selected",
+                "compact BED TARGET",
+                "temperature labels and values share the same compact type size",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls",
+                "SKIP"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "printer:ui-preparation-hotend-pid": {
+            "description": "Hotend Pid Calibration using the shared calibration confirmation layout.",
+            "required": [
+                "HOTEND PID CALIBRATION title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "briefing instructing the user to remove filament",
+                "four material choices on one row with PLA selected",
+                "compact NOZZLE TARGET",
+                "temperature labels and values share the same compact type size",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls",
+                "SKIP"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "default-hotend-pid-preparation": {
+            "description": "Hotend Pid Calibration using the shared calibration confirmation layout.",
+            "required": [
+                "HOTEND PID CALIBRATION title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "briefing instructing the user to remove filament",
+                "four material choices on one row with PLA selected",
+                "compact NOZZLE TARGET",
+                "temperature labels and values share the same compact type size",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls",
+                "SKIP"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "printer:ui-preparation-legacy-shaper": {
+            "description": "Input Shaper Calibration using the shared calibration confirmation layout.",
+            "required": [
+                "INPUT SHAPER CALIBRATION title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "bed clearance briefing",
+                "STRONG VIBRATION EXPECTED",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls",
+                "material selection",
+                "SKIP"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "default-legacy-shaper-preparation": {
+            "description": "Input Shaper Calibration using the shared calibration confirmation layout.",
+            "required": [
+                "INPUT SHAPER CALIBRATION title and Back",
+                "briefing card aligned with the controls and bottom action",
+                "bed clearance briefing",
+                "STRONG VIBRATION EXPECTED",
+                "START CALIBRATION"
+            ],
+            "forbidden": [
+                "clipped instructions",
+                "overlapping controls",
+                "material selection",
+                "SKIP"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "configured temperature targets"
+            ]
+        },
+        "default-shaper-start": {
+            "description": "Shaper start page with standard selected and no saved calibration.",
+            "required": [
+                "STANDARD and SWEEPING grouped in one equal-width row under VIBRATIONS",
+                "full-width START CALIBRATION below LAST RESULTS with clear footer separation",
+                "INPUT SHAPER title and back action",
+                "BEFORE YOU START bed-clearance instructions",
+                "STANDARD and SWEEPING vibration choices",
+                "START CALIBRATION and LAST RESULTS actions",
+                "STANDARD selected and LAST RESULTS disabled"
+            ],
+            "forbidden": [
+                "fabricated saved result",
+                "clipped or overlapping important content"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "default-shaper-history": {
+            "description": "Saved shaper history example.",
+            "required": [
+                "saved record rows aligned to the calibration page side margins",
+                "SHAPER RESULTS title and back action",
+                "dated calibration entries with axis labels",
+                "LATEST on the newest entry"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "default-shaper-progress": {
+            "description": "Shaper measurement example on X.",
+            "required": [
+                "stage strip aligned to the calibration page side margins",
+                "calibration progress title, sweep or fit detail and elapsed/sample telemetry",
+                "requested X/Y sweep and fit stage indicators",
+                "CANCEL action while cancellation is available"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "default-shaper-result": {
+            "description": "Shaper result example before settings are selected.",
+            "required": [
+                "toolbar and action bar sharing side margins, with readable plot and legend gutters",
+                "INPUT SHAPER title",
+                "X/Y, previous/next method, LINEAR or LOG and LIST controls",
+                "measured and after-shaper spectrum with frequency and PSD axes",
+                "vibration, smoothing and acceleration metrics",
+                "USE or SELECTED axis action and SAVE action",
+                "SAVE disabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding",
+                "Designer omits the runtime header action FULL SCREEN; native printer captures must include it"
+            ]
+        },
+        "default-shaper-compare": {
+            "description": "Full comparison including the reference-only ZVD row.",
+            "required": [
+                "compact rows and matching side alignment between the table and action bar",
+                "input-shaper comparison table with SHAPER, Hz, VIB %, SM and ACCEL headings",
+                "all six method rows including 3HUMP_EI and ZVD [REF]",
+                "recommended method marker and selected viewed method",
+                "X/Y, axis selection/apply and SAVE controls"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "default-shaper-fullscreen": {
+            "description": "Fullscreen linear spectrum example.",
+            "required": [
+                "header controls aligned with the chart content edges",
+                "chart occupying the screen below a compact header",
+                "header with BACK, wider previous/next buttons around method and frequency, LINEAR or LOG, and X/Y",
+                "measured and compensated curves with readable frequency and PSD axes",
+                "compact bottom legend with vibrations, smoothing and MAX ACCEL"
+            ],
+            "forbidden": [
+                "ordinary page title or persistent printer status strip",
+                "USE, SAVE or LIST controls taking space from the fullscreen graph",
+                "clipped or overlapping important content"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "shaper-start-ready": {
+            "description": "Shaper start with a saved calibration.",
+            "required": [
+                "INPUT SHAPER title and back action",
+                "BEFORE YOU START bed-clearance instructions",
+                "STANDARD and SWEEPING vibration choices",
+                "START CALIBRATION and LAST RESULTS actions",
+                "SWEEPING selected and LAST RESULTS enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "shaper-start-standard": {
+            "description": "Standard vibration mode without saved results.",
+            "required": [
+                "INPUT SHAPER title and back action",
+                "BEFORE YOU START bed-clearance instructions",
+                "STANDARD and SWEEPING vibration choices",
+                "START CALIBRATION and LAST RESULTS actions",
+                "STANDARD selected with short-pulse guidance and LAST RESULTS disabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "shaper-history-five": {
+            "description": "Five saved calibration records.",
+            "required": [
+                "SHAPER RESULTS title and back action",
+                "dated calibration entries with axis labels",
+                "LATEST on the newest entry",
+                "five separate dated entries with mixed X/Y axis coverage"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "shaper-cancelling": {
+            "description": "Calibration cancellation is pending.",
+            "required": [
+                "calibration progress title, sweep or fit detail and elapsed/sample telemetry",
+                "requested X/Y sweep and fit stage indicators",
+                "CANCELLING title and busy/disabled cancellation action",
+                "safe sweep boundary helper text"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "shaper-graph-selected": {
+            "description": "Automatically selected recommendations ready to save.",
+            "required": [
+                "INPUT SHAPER title",
+                "X/Y, previous/next method, LINEAR or LOG and LIST controls",
+                "measured and after-shaper spectrum with frequency and PSD axes",
+                "vibration, smoothing and acceleration metrics",
+                "USE or SELECTED axis action and SAVE action",
+                "selected X and selected/recommended MZV",
+                "SAVE X & Y enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding",
+                "Designer omits the runtime header action FULL SCREEN; native printer captures must include it"
+            ]
+        },
+        "shaper-graph-log-y": {
+            "description": "Y results using logarithmic PSD.",
+            "required": [
+                "INPUT SHAPER title",
+                "X/Y, previous/next method, LINEAR or LOG and LIST controls",
+                "measured and after-shaper spectrum with frequency and PSD axes",
+                "vibration, smoothing and acceleration metrics",
+                "USE or SELECTED axis action and SAVE action",
+                "Y selected, LOG control and CAL PSD (LOG) scale",
+                "SAVE X & Y enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding",
+                "Designer omits the runtime header action FULL SCREEN; native printer captures must include it"
+            ]
+        },
+        "shaper-graph-single-axis": {
+            "description": "X-only measurement.",
+            "required": [
+                "INPUT SHAPER title",
+                "X/Y, previous/next method, LINEAR or LOG and LIST controls",
+                "measured and after-shaper spectrum with frequency and PSD axes",
+                "vibration, smoothing and acceleration metrics",
+                "USE or SELECTED axis action and SAVE action",
+                "X selected, Y disabled and SAVE X enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding",
+                "Designer omits the runtime header action FULL SCREEN; native printer captures must include it"
+            ]
+        },
+        "shaper-table-selected": {
+            "description": "Comparison after recommended settings have been selected.",
+            "required": [
+                "input-shaper comparison table with SHAPER, Hz, VIB %, SM and ACCEL headings",
+                "all six method rows including 3HUMP_EI and ZVD [REF]",
+                "recommended method marker and selected viewed method",
+                "X/Y, axis selection/apply and SAVE controls",
+                "MZV viewed and selected, SAVE X & Y enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "shaper-reference-only": {
+            "description": "ZVD is shown only as a reference while recommendations remain staged.",
+            "required": [
+                "INPUT SHAPER title",
+                "X/Y, previous/next method, LINEAR or LOG and LIST controls",
+                "measured and after-shaper spectrum with frequency and PSD axes",
+                "vibration, smoothing and acceleration metrics",
+                "USE or SELECTED axis action and SAVE action",
+                "ZVD [REF] and REFERENCE ONLY guidance",
+                "apply action disabled and SAVE X & Y still enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding",
+                "Designer omits the runtime header action FULL SCREEN; native printer captures must include it"
+            ]
+        },
+        "shaper-fullscreen-linear": {
+            "description": "Fullscreen recommended X spectrum in linear mode.",
+            "required": [
+                "chart occupying the screen below a compact header",
+                "header with BACK, wider previous/next buttons around method and frequency, LINEAR or LOG, and X/Y",
+                "measured and compensated curves with readable frequency and PSD axes",
+                "compact bottom legend with vibrations, smoothing and MAX ACCEL",
+                "X selected and LINEAR control"
+            ],
+            "forbidden": [
+                "ordinary page title or persistent printer status strip",
+                "USE, SAVE or LIST controls taking space from the fullscreen graph",
+                "clipped or overlapping important content"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "shaper-fullscreen-log-y": {
+            "description": "Fullscreen Y spectrum in log mode.",
+            "required": [
+                "chart occupying the screen below a compact header",
+                "header with BACK, wider previous/next buttons around method and frequency, LINEAR or LOG, and X/Y",
+                "measured and compensated curves with readable frequency and PSD axes",
+                "compact bottom legend with vibrations, smoothing and MAX ACCEL",
+                "Y selected, LOG control and CAL PSD (LOG) scale"
+            ],
+            "forbidden": [
+                "ordinary page title or persistent printer status strip",
+                "USE, SAVE or LIST controls taking space from the fullscreen graph",
+                "clipped or overlapping important content"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-start": {
+            "description": "Sweeping start with saved results.",
+            "required": [
+                "STANDARD and SWEEPING grouped in one equal-width row under VIBRATIONS",
+                "full-width START CALIBRATION below LAST RESULTS with clear footer separation",
+                "INPUT SHAPER title and back action",
+                "BEFORE YOU START bed-clearance instructions",
+                "STANDARD and SWEEPING vibration choices",
+                "START CALIBRATION and LAST RESULTS actions",
+                "SWEEPING selected and LAST RESULTS enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-start-standard": {
+            "description": "Standard start without saved results.",
+            "required": [
+                "STANDARD and SWEEPING grouped in one equal-width row under VIBRATIONS",
+                "full-width START CALIBRATION below LAST RESULTS with clear footer separation",
+                "INPUT SHAPER title and back action",
+                "BEFORE YOU START bed-clearance instructions",
+                "STANDARD and SWEEPING vibration choices",
+                "START CALIBRATION and LAST RESULTS actions",
+                "STANDARD selected and LAST RESULTS disabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-history": {
+            "description": "Five saved records in native history.",
+            "required": [
+                "saved record rows aligned to the calibration page side margins",
+                "SHAPER RESULTS title and back action",
+                "dated calibration entries with axis labels",
+                "LATEST on the newest entry",
+                "five separate entries with mixed X/Y coverage"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-progress": {
+            "description": "X measurement in progress.",
+            "required": [
+                "stage strip aligned to the calibration page side margins",
+                "calibration progress title, sweep or fit detail and elapsed/sample telemetry",
+                "requested X/Y sweep and fit stage indicators",
+                "CANCEL action while cancellation is available",
+                "MEASURING X RESONANCE and current sweep frequency"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-processing-y": {
+            "description": "Y fit follows completed X measurement.",
+            "required": [
+                "stage strip aligned to the calibration page side margins",
+                "calibration progress title, sweep or fit detail and elapsed/sample telemetry",
+                "requested X/Y sweep and fit stage indicators",
+                "PROCESSING Y MEASUREMENTS and active Y FIT"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-cancelling": {
+            "description": "Pending cancellation at a safe boundary.",
+            "required": [
+                "stage strip aligned to the calibration page side margins",
+                "calibration progress title, sweep or fit detail and elapsed/sample telemetry",
+                "requested X/Y sweep and fit stage indicators",
+                "CANCELLING title, busy cancellation action and safe-boundary helper text"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-graph": {
+            "description": "Result with recommendations already selected.",
+            "required": [
+                "toolbar and action bar sharing side margins, with readable plot and legend gutters",
+                "INPUT SHAPER title with FULL SCREEN at the top right",
+                "X/Y, previous/next method, LINEAR or LOG and LIST controls",
+                "measured and after-shaper spectrum with frequency and PSD axes",
+                "vibration, smoothing and acceleration metrics",
+                "USE or SELECTED axis action and SAVE action",
+                "SAVE X & Y enabled and selected X recommendation"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-graph-log-reference": {
+            "description": "Logarithmic measured spectrum compared with an older record.",
+            "required": [
+                "toolbar and action bar sharing side margins, with readable plot and legend gutters",
+                "INPUT SHAPER title with FULL SCREEN at the top right",
+                "X/Y, previous/next method, LINEAR or LOG and LIST controls",
+                "measured and after-shaper spectrum with frequency and PSD axes",
+                "vibration, smoothing and acceleration metrics",
+                "USE or SELECTED axis action and SAVE action",
+                "LOG and CAL PSD (LOG)",
+                "dim reference spectrum and REF/VIEW date metadata"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-graph-single-axis": {
+            "description": "Single-axis calibration result.",
+            "required": [
+                "toolbar and action bar sharing side margins, with readable plot and legend gutters",
+                "INPUT SHAPER title with FULL SCREEN at the top right",
+                "X/Y, previous/next method, LINEAR or LOG and LIST controls",
+                "measured and after-shaper spectrum with frequency and PSD axes",
+                "vibration, smoothing and acceleration metrics",
+                "USE or SELECTED axis action and SAVE action",
+                "Y disabled, X selected and SAVE X enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-table": {
+            "description": "Native shaper comparison.",
+            "required": [
+                "compact rows and matching side alignment between the table and action bar",
+                "input-shaper comparison table with SHAPER, Hz, VIB %, SM and ACCEL headings",
+                "all six method rows including 3HUMP_EI and ZVD [REF]",
+                "recommended method marker and selected viewed method",
+                "X/Y, axis selection/apply and SAVE controls",
+                "SAVE X & Y enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-reference": {
+            "description": "Reference-only ZVD in graph view.",
+            "required": [
+                "toolbar and action bar sharing side margins, with readable plot and legend gutters",
+                "INPUT SHAPER title with FULL SCREEN at the top right",
+                "X/Y, previous/next method, LINEAR or LOG and LIST controls",
+                "measured and after-shaper spectrum with frequency and PSD axes",
+                "vibration, smoothing and acceleration metrics",
+                "USE or SELECTED axis action and SAVE action",
+                "ZVD [REF] and REFERENCE ONLY guidance",
+                "apply disabled while SAVE X & Y remains enabled"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-fullscreen": {
+            "description": "Native fullscreen X spectrum.",
+            "required": [
+                "header controls aligned with the chart content edges",
+                "chart occupying the screen below a compact header",
+                "header with BACK, wider previous/next buttons around method and frequency, LINEAR or LOG, and X/Y",
+                "measured and compensated curves with readable frequency and PSD axes",
+                "compact bottom legend with vibrations, smoothing and MAX ACCEL",
+                "X selected and LINEAR control"
+            ],
+            "forbidden": [
+                "ordinary page title or persistent printer status strip",
+                "USE, SAVE or LIST controls taking space from the fullscreen graph",
+                "clipped or overlapping important content"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-fullscreen-log": {
+            "description": "Native fullscreen Y spectrum in log mode.",
+            "required": [
+                "header controls aligned with the chart content edges",
+                "chart occupying the screen below a compact header",
+                "header with BACK, wider previous/next buttons around method and frequency, LINEAR or LOG, and X/Y",
+                "measured and compensated curves with readable frequency and PSD axes",
+                "compact bottom legend with vibrations, smoothing and MAX ACCEL",
+                "Y selected, LOG control and CAL PSD (LOG)"
+            ],
+            "forbidden": [
+                "ordinary page title or persistent printer status strip",
+                "USE, SAVE or LIST controls taking space from the fullscreen graph",
+                "clipped or overlapping important content"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-save": {
+            "description": "Saving staged shapers asks for restart confirmation.",
+            "required": [
+                "SAVE INPUT SHAPERS? dialog",
+                "staged X/Y shaper names and frequencies",
+                "restart warning with CANCEL and SAVE & RESTART actions"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        },
+        "printer:ui-shaper-leave": {
+            "description": "Leaving active, unsaved shapers asks whether to save.",
+            "required": [
+                "LEAVE SHAPER RESULTS? dialog",
+                "active, unsaved X/Y shaper names and frequencies",
+                "note that a Klipper restart discards them and any later SAVE_CONFIG saves them",
+                "EXIT, SAVE & RESTART and STAY actions"
+            ],
+            "forbidden": [
+                "clipped or overlapping important content",
+                "blank or corrupted chart area when a spectrum is expected"
+            ],
+            "allowed_variations": [
+                "theme colors",
+                "font rasterization",
+                "timestamp formatting and timezone",
+                "minor numeric rounding"
+            ]
+        }
+,
         "default-home":
         {
             "description": "Default declarative home dashboard in its idle state.",
@@ -711,6 +1721,7 @@
                 "theme colors"
             ]
         },
+        "printer:ui-stage-IDLE": {"description": "Home dashboard captured when the operation context returned to idle during an older UI run.", "required": ["home header with clock and MENU navigation", "NOZZLE, BED, NETWORK and JOB STATUS panels", "LAST JOB, MATERIAL and TOOLHEAD summaries", "bottom status bar"], "forbidden": ["operation progress page", "overlapping controls", "clipped important content"], "allowed_variations": ["live or synthetic dashboard values", "theme colors"]},
         "printer-idle-stage-idle":
         {
             "description": "Real-printer home dashboard at the idle stage before the UI suite.",
@@ -853,7 +1864,7 @@
             "required":
             [
                 "selected file context",
-                "confirmation and cancellation actions"
+                "PREVIEW and START PRINT buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -876,7 +1887,7 @@
                 "enabled bed mesh rebuild switch",
                 "SAVE MESH FOR FUTURE PRINTS switch in its off state",
                 "YOU'LL BE ASKED AFTER PRINT notice",
-                "confirmation and cancellation actions"
+                "PREVIEW and START PRINT buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -900,7 +1911,7 @@
                 "enabled bed mesh rebuild switch",
                 "enabled SAVE MESH FOR FUTURE PRINTS switch",
                 "save-after-print notice",
-                "confirmation and cancellation actions"
+                "PREVIEW and START PRINT buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -923,7 +1934,7 @@
                 "selected file context",
                 "repeat-print title and action",
                 "bed mesh rebuild switch in its off state",
-                "confirmation and cancellation actions"
+                "PREVIEW and PRINT AGAIN buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -948,7 +1959,7 @@
                 "enabled bed mesh rebuild switch",
                 "enabled SAVE MESH FOR FUTURE PRINTS switch",
                 "save-after-print notice",
-                "confirmation and cancellation actions"
+                "PREVIEW and PRINT AGAIN buttons with matching label sizes and Back navigation"
             ],
             "forbidden":
             [
@@ -1129,6 +2140,29 @@
                 "configured presets"
             ]
         },
+        "printer:ui-heat-target":
+        {
+            "description": "Empty nozzle target editor displayed over Heat / Fan.",
+            "required":
+            [
+                "centered modal with a nozzle target title, allowed temperature range and empty value field",
+                "dimmed Heat / Fan controls visible behind the modal",
+                "three columns of digits with a wide zero and a BACK key for deleting digits",
+                "danger-styled CANCEL and visibly disabled APPLY beside it"
+            ],
+            "forbidden":
+            [
+                "decimal point or sign key",
+                "blank or corrupted framebuffer",
+                "overlapping controls",
+                "clipped important content"
+            ],
+            "allowed_variations":
+            [
+                "configured heater limits",
+                "theme colors"
+            ]
+        },
         "printer:ui-home":
         {
             "description": "Real-printer normal home screen.",
@@ -1259,7 +2293,7 @@
             "description": "Real-printer settings menu.",
             "required":
             [
-                "settings choices",
+                "Color Theme, Mod Parameters and Setup Wizard choices",
                 "back navigation"
             ],
             "forbidden":
@@ -1275,8 +2309,8 @@
             ]
         },
         "printer:ui-files-loading": {"description": "Print-file loading surface.", "required": ["operation progress title", "loading print files message", "animated progress indicator"], "forbidden": ["stale file controls", "blank or corrupted framebuffer", "clipped important content"], "allowed_variations": ["animation phase", "theme colors"]},
-        "printer:ui-files-empty": {"description": "Empty internal print-file browser.", "required": ["PRINT FILES title", "No G-code files state", "refresh and back controls"], "forbidden": ["phantom file rows", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
-        "printer:ui-files-usb": {"description": "USB print-file browser with files and folders.", "required": ["USB FILES title", "file and directory rows", "refresh and paging controls"], "forbidden": ["blank file list", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
+        "printer:ui-files-empty": {"description": "Empty internal print-file browser.", "required": ["PRINT FILES title", "No G-code files state", "SCAN and Back controls"], "forbidden": ["phantom file rows", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
+        "printer:ui-files-usb": {"description": "USB print-file browser with files and folders.", "required": ["USB FILES title", "USB_BENCHY.gcode file and CALIBRATION directory rows", "SCAN, Back and 1 / 1 pagination"], "forbidden": ["blank file list", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-calibration-guide-axes": {"description": "Axis-dimension calibration guide.", "required": ["axis dimensions title", "four measurement steps", "user.cfg warning"], "forbidden": ["missing steps", "overlapping text", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-calibration-result-error": {"description": "Calibration failure result.", "required": ["CALIBRATION RESULT title", "visible failure reason", "repeat or done actions"], "forbidden": ["success-only result", "overlapping controls", "clipped failure reason"], "allowed_variations": ["theme colors"]},
         "printer:ui-calibration-result-cancelled": {"description": "Safely cancelled calibration result.", "required": ["OPERATION CANCELLED state", "safe-point explanation", "DONE action"], "forbidden": ["save action", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
@@ -1294,7 +2328,12 @@
         "printer:ui-extruder-mark-first": {"description": "Extruder calibration first-mark step.", "required": ["MARK THE FILAMENT instruction", "FEED 50 MORE action", "MARKED, FEED 100 MM action"], "forbidden": ["result values", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-extruder-mark-second": {"description": "Extruder calibration second-mark step.", "required": ["MAKE THE SECOND MARK instruction", "unload guidance", "MARKED, UNLOAD action"], "forbidden": ["result values", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-extruder-measure-ready": {"description": "Extruder calibration measurement preparation.", "required": ["REMOVE FILAMENT AND MEASURE instruction", "UNLOAD 50 MORE action", "ENTER MEASUREMENT action"], "forbidden": ["hidden measurement choice", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
-        "printer:ui-extruder-input": {"description": "Extruder measured-distance keypad.", "required": ["distance value field", "numeric keypad", "CALCULATE action"], "forbidden": ["alphabetic keyboard", "overlapping keys", "clipped important content"], "allowed_variations": ["entered value", "theme colors"]},
+        "printer:ui-extruder-input": {
+            "description": "Extruder measurement in a modal over Remove and Measure.",
+            "required": ["centered keypad over the dimmed measurement instructions", "readable distance value and millimeter unit", "decimal point in the lower-left key slot", "danger-styled CANCEL beside enabled NEXT"],
+            "forbidden": ["sign key", "alphabetic keyboard", "overlapping keys", "clipped important content"],
+            "allowed_variations": ["theme colors"]
+        },
         "printer:ui-extruder-warning": {"description": "Suspicious extruder measurement warning.", "required": ["UNUSUAL VALUE warning", "measurement guidance", "EDIT and USE ANYWAY actions"], "forbidden": ["normal result without warning", "overlapping controls", "clipped important content"], "allowed_variations": ["measurement value", "theme colors"]},
         "printer:ui-extruder-result": {"description": "Calculated extruder rotation-distance result.", "required": ["measured, current and new-distance metrics", "user.cfg status", "SAVE and VERIFY actions"], "forbidden": ["missing candidate value", "overlapping controls", "clipped important content"], "allowed_variations": ["numeric formatting", "theme colors"]},
         "printer:ui-extruder-exit-warning": {"description": "Extruder calibration exit safety warning.", "required": ["INSTALL THE NOZZLE warning", "STAY action", "EXIT danger action"], "forbidden": ["silent discard", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
@@ -1302,20 +2341,36 @@
         "printer:ui-mod-parameters-next": {"description": "Later categorized Mod Settings page.", "required": ["category heading and parameter rows", "scroll rail showing non-first position", "back navigation"], "forbidden": ["first-page-only state", "overlapping controls", "clipped important content"], "allowed_variations": ["configured values", "theme colors"]},
         "printer:ui-parameter-options": {"description": "Paginated color-theme picker with a live component preview.", "required": ["compact selectable theme-name list", "status and button component preview", "cancel, save and page controls"], "forbidden": ["missing selection state", "overlapping controls", "clipped important content"], "allowed_variations": ["selected option", "theme colors"]},
         "printer:ui-parameter-options-disabled": {"description": "Theme picker page containing an invalid disabled option.", "required": ["disabled broken-theme row", "component preview", "pagination and save controls"], "forbidden": ["invalid option shown as selectable", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
-        "printer:ui-mod-value-numeric": {"description": "Numeric Mod Settings editor.", "required": ["parameter value field", "numeric keypad", "SAVE action"], "forbidden": ["alphabetic keyboard", "overlapping keys", "clipped important content"], "allowed_variations": ["parameter label and value", "theme colors"]},
-        "printer:ui-mod-value-text": {"description": "Text Mod Settings editor.", "required": ["parameter label and value field", "text keyboard", "CANCEL and SAVE actions"], "forbidden": ["numeric-only keypad", "overlapping keys", "clipped important content"], "allowed_variations": ["parameter label and value", "theme colors"]},
+        "printer:ui-mod-value-numeric": {
+            "description": "Z Offset editor displayed over Mod Settings.",
+            "required": ["centered numeric modal over the dimmed parameter list", "readable Z Offset value field", "decimal point in the lower-left slot and a separate +/- key beside the value field", "danger-styled CANCEL beside SAVE"],
+            "forbidden": ["alphabetic keyboard", "overlapping keys", "clipped important content"],
+            "allowed_variations": ["stored Z Offset value", "theme colors"]
+        },
+        "printer:ui-mod-value-numeric-sign": {
+            "description": "Signed load-cell threshold editor displayed over Mod Settings.",
+            "required": ["centered numeric modal over the dimmed parameter list", "fully readable load-cell threshold label and value", "+/- in the lower-left key slot", "danger-styled CANCEL beside SAVE"],
+            "forbidden": ["decimal point key", "alphabetic keyboard", "overlapping keys", "clipped important content"],
+            "allowed_variations": ["stored load-cell threshold", "theme colors"]
+        },
+        "printer:ui-mod-value-text": {
+            "description": "Text Mod Settings editor.",
+            "required": ["parameter heading above a secondary line with the setting key and description", "visible vertical space between the secondary line and the value field", "text keyboard", "danger-styled CANCEL beside SAVE"],
+            "forbidden": ["numeric-only keypad", "overlapping keys", "clipped important content"],
+            "allowed_variations": ["parameter label and value", "theme colors"]
+        },
         "printer:ui-applying-changes": {"description": "Non-interactive settings apply modal.", "required": ["APPLYING CHANGES message", "PLEASE WAIT state", "progress accent"], "forbidden": ["active underlying controls", "blank modal", "clipped important content"], "allowed_variations": ["theme colors"]},
-        "printer:ui-render-benchmark-populated": {"description": "Render benchmark with accumulated metrics.", "required": ["glyph stress area", "populated FPS, latency and CPU metrics", "TARGET 60 FPS benchmark status"], "forbidden": ["all metrics blank", "unintended overlap outside stress area", "clipped metrics"], "allowed_variations": ["metric values", "glyph pattern", "theme colors"]},
-        "printer:ui-network-offline": {"description": "Available network daemon with no connection.", "required": ["OFFLINE or DISCONNECTED status", "Offline IP state", "available Wi-Fi and Ethernet controls"], "forbidden": ["daemon unavailable warning", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
-        "printer:ui-network-unavailable": {"description": "Unavailable network daemon state.", "required": ["Network daemon unavailable message", "disabled Wi-Fi and Ethernet controls", "offline connection details"], "forbidden": ["enabled connection controls", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
-        "printer:ui-wifi-scan": {"description": "Populated Wi-Fi scan results.", "required": ["saved and unsaved network rows", "band and signal details", "rescan and paging controls"], "forbidden": ["empty-state message over rows", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
+        "printer:ui-render-benchmark-populated": {"description": "Render benchmark with accumulated metrics.", "required": ["glyph stress area", "populated FPS, latency and CPU metrics", "UNLIMITED benchmark status"], "forbidden": ["all metrics blank", "unintended overlap outside stress area", "clipped metrics"], "allowed_variations": ["metric values", "glyph pattern", "theme colors"]},
+        "printer:ui-network-offline": {"description": "Available network daemon with no connection.", "required": ["NOT CONNECTED status panel", "available Wi-Fi and Ethernet controls"], "forbidden": ["connected address", "wizard Continue button", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
+        "printer:ui-network-unavailable": {"description": "Unavailable network daemon state.", "required": ["NETWORK UNAVAILABLE status panel", "disabled Wi-Fi and Ethernet controls"], "forbidden": ["enabled connection controls", "wizard Continue button", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
+        "printer:ui-wifi-scan": {"description": "Populated Wi-Fi scan results on one page.", "required": ["saved and unsaved network rows", "readable band and signal details with a distinct Saved marker", "RESCAN action beneath the rows"], "forbidden": ["SSID text intruding into the band or signal columns", "pagination on a single page", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-wifi-scan-empty": {"description": "Empty Wi-Fi scan result.", "required": ["SELECT WI-FI title", "No supported networks state", "RESCAN action"], "forbidden": ["phantom network rows", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-wifi-password-hidden": {"description": "Masked Wi-Fi password editor.", "required": ["masked password value", "SHOW action", "disabled or enabled CONNECT according to validity"], "forbidden": ["visible password characters", "overlapping keyboard", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-wifi-password-valid": {"description": "Visible valid Wi-Fi password editor.", "required": ["visible valid password", "HIDE action", "enabled CONNECT action"], "forbidden": ["disabled valid submission", "overlapping keyboard", "clipped important content"], "allowed_variations": ["theme colors"]},
-        "printer:ui-network-progress-scan": {"description": "Foreground Wi-Fi scan progress.", "required": ["Scanning Wi-Fi progress", "single CANCEL action", "non-interactive progress surface"], "forbidden": ["connection form", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
-        "printer:ui-network-progress-connect": {"description": "Foreground Wi-Fi connection progress.", "required": ["password handshake progress", "attempt counter", "single CANCEL action"], "forbidden": ["scan-results rows", "overlapping controls", "clipped important content"], "allowed_variations": ["attempt number", "theme colors"]},
-        "printer:ui-network-progress-external": {"description": "Externally-owned network operation progress.", "required": ["current network progress", "KEEP WAITING action", "CANCEL action"], "forbidden": ["missing ownership choice", "overlapping controls", "clipped important content"], "allowed_variations": ["progress wording", "theme colors"]},
-        "printer:ui-network-progress-cancel": {"description": "Network cancellation pending.", "required": ["Cancelling network operation state", "disabled cancellation action", "KEEP WAITING action"], "forbidden": ["second active cancel request", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
+        "printer:ui-network-progress-scan": {"description": "Standard status dialog for a foreground Wi-Fi scan.", "required": ["Scanning Wi-Fi title", "single CANCEL action"], "forbidden": ["connection form", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
+        "printer:ui-network-progress-connect": {"description": "Standard status dialog for a foreground Wi-Fi connection.", "required": ["password handshake title", "attempt counter below the title", "single CANCEL action"], "forbidden": ["scan-results rows", "overlapping controls", "clipped important content"], "allowed_variations": ["attempt number", "theme colors"]},
+        "printer:ui-network-progress-external": {"description": "Standard status dialog for an externally owned network operation.", "required": ["current network phase as title", "KEEP WAITING action", "CANCEL action"], "forbidden": ["missing ownership choice", "overlapping controls", "clipped important content"], "allowed_variations": ["progress wording", "theme colors"]},
+        "printer:ui-network-progress-cancel": {"description": "Standard status dialog for pending network cancellation.", "required": ["Cancelling network operation title", "inactive CANCELLING action", "KEEP WAITING action"], "forbidden": ["second active cancel request", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-message-ok": {"description": "Single-action Moonraker error message.", "required": ["Moonraker connection error message", "centered OK action with compact width and comfortable touch height"], "forbidden": ["full-width OK action", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-message-over-menu": {"description": "Message dialog over Main menu before navigation.", "required": ["MESSAGE DIALOG CHECK dialog with OK action", "MAIN MENU heading and visible portions of its tiles behind the dialog"], "forbidden": ["dialog hidden by the menu", "blank background", "clipped important content"], "allowed_variations": ["theme colors", "live status values"]},
         "printer:ui-message-background-held": {"description": "The message remains visible over the newly selected Control menu.", "required": ["MESSAGE DIALOG CHECK dialog with OK action", "CONTROL MENU heading visible behind the dialog"], "forbidden": ["dialog hidden by the page", "clipped important content"], "allowed_variations": ["theme colors", "live status values"]},
@@ -1514,9 +2569,9 @@
         },
         "printer:ui-operation-context": {"description": "Runtime operation-context state rendered on its owning Feather workflow surface.", "required": ["readable workflow title or operation stage", "screen appropriate to the active operation", "clear current progress or available action"], "forbidden": ["blank frame", "stale unrelated workflow", "overlapping controls", "clipped important content"], "allowed_variations": ["operation and stage text", "progress state", "available safe controls", "theme colors"]},
         "printer:ui-context-coverage-complete": {"description": "Idle home page proving the complete operation-context visual sequence finished.", "required": ["complete idle home dashboard", "main navigation and persistent footer"], "forbidden": ["operation progress left open", "blank frame", "overlapping controls", "clipped important content"], "allowed_variations": ["live status values", "theme colors"]},
-        "printer:ui-cancel-normal": {"description": "Normal cooperative cancellation page.", "required": ["Cancel Bed mesh question", "safe-point explanation", "GO BACK and CANCEL actions", "full page background"], "forbidden": ["dimmed dialog background", "pending progress state", "overlapping controls", "clipped important content"], "allowed_variations": ["operation name", "theme colors"]},
-        "printer:ui-cancel-pending": {"description": "Cooperative cancellation page waiting for a safe point.", "required": ["CANCELLING BED MESH title", "next-safe-step progress", "continue and emergency abort actions", "full page background"], "forbidden": ["dimmed dialog background", "initial confirmation question", "overlapping controls", "clipped important content"], "allowed_variations": ["progress phase", "theme colors"]},
-        "printer:ui-cancel-not-cancelable": {"description": "Operation with no safe cancellation point.", "required": ["CANNOT CANCEL SAFELY page title", "safe-cancel explanation clearly separated from the title", "M112 consequence warning clearly separated from the explanation and actions", "CONTINUE and ABORT NOW actions", "full page background"], "forbidden": ["dimmed dialog background", "ordinary safe cancel claim", "overlapping text or controls", "clipped important content"], "allowed_variations": ["theme colors"]},
+        "printer:ui-cancel-normal": {"description": "Normal cooperative cancellation page.", "required": ["Cancel Bed mesh question", "safe-point explanation", "GO BACK and CANCEL actions with matching label sizes", "full page background"], "forbidden": ["dimmed dialog background", "pending progress state", "overlapping controls", "clipped important content"], "allowed_variations": ["operation name", "theme colors"]},
+        "printer:ui-cancel-pending": {"description": "Cooperative cancellation page waiting for a safe point.", "required": ["CANCELLING BED MESH title", "next-safe-step progress", "continue and emergency abort actions with matching label sizes", "full page background"], "forbidden": ["dimmed dialog background", "initial confirmation question", "overlapping controls", "clipped important content"], "allowed_variations": ["progress phase", "theme colors"]},
+        "printer:ui-cancel-not-cancelable": {"description": "Operation with no safe cancellation point.", "required": ["CANNOT CANCEL SAFELY page title", "safe-cancel explanation clearly separated from the title", "M112 consequence warning clearly separated from the explanation and actions", "CONTINUE and ABORT NOW actions with matching label sizes", "full page background"], "forbidden": ["dimmed dialog background", "ordinary safe cancel claim", "overlapping text or controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-recovery-cleanup": {"description": "Power-loss recovery cleanup confirmation.", "required": ["cleanup permanence warning", "CLEANUP danger action", "back navigation"], "forbidden": ["RESTORE confirmation label", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-error-restart": {"description": "Recoverable Klipper host error.", "required": ["KLIPPER ERROR dialog", "configuration failure message", "centered RESTART danger action with compact width and comfortable touch height"], "forbidden": ["firmware restart action", "full-width restart action", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
         "printer:ui-error-firmware-restart": {"description": "MCU shutdown requiring firmware restart.", "required": ["MCU RESTART REQUIRED dialog", "shutdown reason", "centered FIRMWARE RESTART danger action with compact width and comfortable touch height"], "forbidden": ["ordinary restart action", "full-width firmware restart action", "overlapping controls", "clipped important content"], "allowed_variations": ["theme colors"]},
@@ -1533,8 +2588,8 @@
         "printer:ui-toast": {"description": "Transient toast over the home page.", "required": ["complete home page", "SETTINGS UPDATED toast", "persistent footer"], "forbidden": ["toast covering primary navigation", "blank underlying page", "clipped important content"], "allowed_variations": ["live home values", "theme colors"]},
         "default-model-preview": {"description": "Default model-preview benchmark with no model loaded. Geometry is preparing; the displayed controls are authoring defaults.", "required": ["MODEL PREVIEW BENCHMARK title and BACK control", "PREPARING... inside the square preview", "SOLID, STACKED, POINTS, EDGES, LINES and FILE controls", "LINES and CACHE ON use the selected accent", "YAW, TILT, LYR and SCALE adjustment pairs", "SCALE 100%, AUTO TURN and AUTO BUILD"], "forbidden": ["invented model geometry", "overlapping controls", "clipped important labels"], "allowed_variations": ["theme colors", "font rasterization"]},
         "default-print-preview": {"description": "Default print preview with no loaded model or progress. Geometry is preparing and print telemetry uses its declared unknown or zero values.", "required": ["PRINT PREVIEW title and BACK control", "PREPARING... inside the large central preview", "PROGRESS 0%, unknown elapsed and remaining times, unknown layer and HEIGHT 0.00 MM", "SOLID, STACKED, POINTS, EDGES and selected LINES controls", "vertical TILT and horizontal ROTATE sliders", "SCALE minus and plus controls"], "forbidden": ["invented model geometry", "overlapping controls", "clipped important labels"], "allowed_variations": ["theme colors", "font rasterization"]},
-        "default-print-more": {"description": "Reusable 308 x 168 popup authoring preview. Content is an arbitrary component root. Two 64 px controls with 16 px outer space and an 8 px vertical gap; 3 px frame. No full print background is expected in this standalone component case.", "required": ["one popup panel with a thicker 3 px primary frame", "Change Filament and Exclude Model controls, fully readable", "balanced 16 px outer spacing and 8 px gap between controls"], "forbidden": ["extra empty dialog title", "overlapping controls", "clipped labels", "duplicate popup borders"], "allowed_variations": ["theme colors", "font rasterization"]},
-        "print-more-open": {"description": "Reusable 308 x 168 popup authoring preview. Content is an arbitrary component root. Two 64 px controls with 16 px outer space and an 8 px vertical gap; 3 px frame. No full print background is expected in this standalone component case.", "required": ["one popup panel with a thicker 3 px primary frame", "Change Filament and Exclude Model controls, fully readable", "balanced 16 px outer spacing and 8 px gap between controls"], "forbidden": ["extra empty dialog title", "overlapping controls", "clipped labels", "duplicate popup borders"], "allowed_variations": ["theme colors", "font rasterization"]},
+        "default-print-more": {"description": "Reusable 308 x 240 popup authoring preview. Content is an arbitrary component root. Three 64 px controls with 16 px outer space and an 8 px vertical gap; 3 px frame. No full print background is expected in this standalone component case.", "required": ["one popup panel with a thicker 3 px primary frame", "three vertically stacked controls in order: Change Filament, Exclude Model, Heating / Fan, all fully readable", "balanced 16 px outer spacing and 8 px gap between controls"], "forbidden": ["extra empty dialog title", "overlapping controls", "clipped labels", "duplicate popup borders"], "allowed_variations": ["theme colors", "font rasterization"]},
+        "print-more-open": {"description": "Reusable 308 x 240 popup authoring preview. Content is an arbitrary component root. Three 64 px controls with 16 px outer space and an 8 px vertical gap; 3 px frame. No full print background is expected in this standalone component case.", "required": ["one popup panel with a thicker 3 px primary frame", "three vertically stacked controls in order: Change Filament, Exclude Model, Heating / Fan, all fully readable", "balanced 16 px outer spacing and 8 px gap between controls"], "forbidden": ["extra empty dialog title", "overlapping controls", "clipped labels", "duplicate popup borders"], "allowed_variations": ["theme colors", "font rasterization"]},
         "default-exclude-model": {"description": "Authoring view of the empty runtime collection. Designer displays the explicit Sample_Model template gallery for editing; samples are not actual job objects. Runtime COMPONENT captures have an empty bed/list instead of sample nodes.", "required": ["EXCLUDE MODEL title and BACK control", "OBJECTS count 0", "square bed preview with balanced upper and lower space", "disabled EXCLUDE SELECTED action"], "forbidden": ["clipped or overlapping captions", "red excluded-object styling", "Polygon bounds legend"], "allowed_variations": ["theme colors", "Designer-only sample template card and footprint"]},
         "exclude-model-selected": {"description": "Synthetic visual model: 220 x 220 mm bed; Bracket_Main bounds (25,35)-(85,105), Gear_Cover (115,125)-(165,170), Cable_Clip (150,40)-(190,65) already excluded. Optional Tiny_Pin is 11 x 11 mm, requiring a smaller map label. Supplied bounds only; no STL or toolpath is inferred. View: selected. Selection is visual only; this snapshot issues no G-code.", "required": ["EXCLUDE MODEL title and BACK control", "350 px square bed with balanced 18 px top and bottom space", "centered card caption groups with clear space beneath status lines", "unselected Bracket Main uses the primary theme color (cyan in DEFAULT)", "selected object uses the secondary accent (violet in DEFAULT)", "excluded Cable Clip uses dim gray styling and remains represented by number 3 only", "Gear Cover selected in both the map and list", "EXCLUDE SELECTED action enabled"], "forbidden": ["X or cross markers appended to object numbers", "violet styling on unselected active objects", "red styling for excluded cards or footprints", "Polygon bounds legend", "overlapping labels or clipped important content"], "allowed_variations": ["theme colors", "font rasterization"]},
         "printer:ui-exclude-model-selected": {"description": "Synthetic visual model: 220 x 220 mm bed; Bracket_Main bounds (25,35)-(85,105), Gear_Cover (115,125)-(165,170), Cable_Clip (150,40)-(190,65) already excluded. Optional Tiny_Pin is 11 x 11 mm, requiring a smaller map label. Supplied bounds only; no STL or toolpath is inferred. View: selected. Selection is visual only; this snapshot issues no G-code.", "required": ["persistent status footer", "EXCLUDE MODEL title and BACK control", "350 px square bed with balanced 18 px top and bottom space", "centered card caption groups with clear space beneath status lines", "unselected Bracket Main uses the primary theme color (cyan in DEFAULT)", "selected object uses the secondary accent (violet in DEFAULT)", "excluded Cable Clip uses dim gray styling and remains represented by number 3 only", "Gear Cover selected in both the map and list", "EXCLUDE SELECTED action enabled"], "forbidden": ["X or cross markers appended to object numbers", "violet styling on unselected active objects", "red styling for excluded cards or footprints", "Polygon bounds legend", "overlapping labels or clipped important content"], "allowed_variations": ["theme colors", "font rasterization"]},
@@ -1548,6 +2603,43 @@
         "printer:ui-exclude-model-no-geometry": {"description": "Synthetic job on a 220 x 220 mm bed containing only Unknown_Size with center (50,60) and no polygon. A center does not establish size: the bed has no footprint, while the list contains one selectable card. No selection or G-code effect.", "required": ["persistent status footer", "EXCLUDE MODEL title and BACK control", "350 px square bed with balanced 18 px top and bottom space", "centered card caption groups with clear space beneath status lines", "Geometry unavailable in the map", "Unknown Size remains a selectable list card", "TAP TO SELECT / NO GEOMETRY status", "EXCLUDE SELECTED disabled until an object is selected"], "forbidden": ["X or cross markers appended to object numbers", "violet styling on unselected active objects", "red styling for excluded cards or footprints", "Polygon bounds legend", "overlapping labels or clipped important content", "sample object footprints or Sample Model cards in this explicit state"], "allowed_variations": ["theme colors", "font rasterization"]},
         "exclude-model-paginated": {"description": "Synthetic visual model: 220 x 220 mm bed; Bracket_Main bounds (25,35)-(85,105), Gear_Cover (115,125)-(165,170), Cable_Clip (150,40)-(190,65) already excluded. Optional Tiny_Pin is 11 x 11 mm, requiring a smaller map label. Supplied bounds only; no STL or toolpath is inferred. View: paginated. Selection is visual only; this snapshot issues no G-code.", "required": ["EXCLUDE MODEL title and BACK control", "350 px square bed with balanced 18 px top and bottom space", "centered card caption groups with clear space beneath status lines", "unselected Bracket Main uses the primary theme color (cyan in DEFAULT)", "selected object uses the secondary accent (violet in DEFAULT)", "excluded Cable Clip uses dim gray styling and remains represented by number 3 only", "Tiny Pin shown on page 2 / 2 with SELECTED status", "PREV enabled and NEXT disabled", "tiny selected number 4 in the secondary accent with a smaller fitting font"], "forbidden": ["X or cross markers appended to object numbers", "violet styling on unselected active objects", "red styling for excluded cards or footprints", "Polygon bounds legend", "overlapping labels or clipped important content"], "allowed_variations": ["theme colors", "font rasterization"]},
         "printer:ui-exclude-model-paginated": {"description": "Synthetic visual model: 220 x 220 mm bed; Bracket_Main bounds (25,35)-(85,105), Gear_Cover (115,125)-(165,170), Cable_Clip (150,40)-(190,65) already excluded. Optional Tiny_Pin is 11 x 11 mm, requiring a smaller map label. Supplied bounds only; no STL or toolpath is inferred. View: paginated. Selection is visual only; this snapshot issues no G-code.", "required": ["persistent status footer", "EXCLUDE MODEL title and BACK control", "350 px square bed with balanced 18 px top and bottom space", "centered card caption groups with clear space beneath status lines", "unselected Bracket Main uses the primary theme color (cyan in DEFAULT)", "selected object uses the secondary accent (violet in DEFAULT)", "excluded Cable Clip uses dim gray styling and remains represented by number 3 only", "Tiny Pin shown on page 2 / 2 with SELECTED status", "PREV enabled and NEXT disabled", "tiny selected number 4 in the secondary accent with a smaller fitting font"], "forbidden": ["X or cross markers appended to object numbers", "violet styling on unselected active objects", "red styling for excluded cards or footprints", "Polygon bounds legend", "overlapping labels or clipped important content"], "allowed_variations": ["theme colors", "font rasterization"]},
-        "printer:ui-print-more-open": {"description": "Reusable MORE popup over a synthetic active PRINTING screen. The unchanged print page remains visible outside the frame. Outside taps dismiss it; ABORT remains available. This snapshot performs no printer commands.", "required": ["one popup panel with a thicker 3 px primary frame", "Change Filament and Exclude Model controls, fully readable", "balanced 16 px outer spacing and 8 px gap between controls", "PRINTING background with HOME and ABORT in the header", "PAUSE, Z ADJUST, MORE and CANCEL bottom row", "persistent status footer", "no full-screen dimming scrim"], "forbidden": ["extra empty dialog title", "overlapping controls", "clipped labels", "duplicate popup borders", "background print labels bleeding through the popup panel"], "allowed_variations": ["theme colors", "font rasterization"]}
+        "printer:ui-print-more-open": {"description": "Reusable 308 x 240 MORE popup over a synthetic active PRINTING screen. The unchanged print page remains visible outside the frame. Outside taps dismiss it; ABORT remains available. This snapshot performs no printer commands.", "required": ["one popup panel with a thicker 3 px primary frame", "three vertically stacked controls in order: Change Filament, Exclude Model, Heating / Fan, all fully readable", "balanced 16 px outer spacing and 8 px gap between controls", "PRINTING background with HOME and ABORT in the header", "PAUSE, Z ADJUST, MORE and CANCEL bottom row", "persistent status footer", "no full-screen dimming scrim"], "forbidden": ["extra empty dialog title", "overlapping controls", "clipped labels", "duplicate popup borders", "background print labels bleeding through the popup panel"], "allowed_variations": ["theme colors", "font rasterization"]},
+        "printer:ui-setup-welcome": {"description": "The introductory screen before any setup decisions.", "required": ["WELCOME TO FORGE-X title", "A prominent first-print headline centered above the shorter setup and calibration explanation", "Two aligned footer actions, I'LL SET IT UP MYSELF and emphasized START SETUP"], "forbidden": ["Back button", "Printer Setup checklist on the welcome screen", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-skip": {"description": "Confirmation before skipping initial setup.", "required": ["SKIP INITIAL SETUP? warning over the dimmed welcome screen", "Readable recommendation to calibrate before the first print and measure a fresh bed mesh after installing Forge-X", "Path back through Setup Wizard in Settings", "Separate CONTINUE SETUP and SKIP SETUP buttons with CONTINUE SETUP emphasized"], "forbidden": ["Unobscured background competing with the dialog", "Printer damage alarm", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-network-offline": {"description": "Wizard network step with an available connection service and no link.", "required": ["NETWORK title and Back", "NOT CONNECTED in a separate status panel", "Aligned WI-FI and ETHERNET cards with secondary captions", "CONTINUE OFFLINE emphasized on its own footer row"], "forbidden": ["Connected address", "Unavailable-service warning", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-network-connected": {"description": "Wizard network step with Ethernet already connected.", "required": ["NETWORK title and Back", "CONNECTED and Ethernet with the example IP address", "Two aligned connection cards with Ethernet disabled and Wi-Fi available", "CONTINUE emphasized on its own footer row"], "forbidden": ["CONTINUE OFFLINE", "Second enabled Ethernet connection action", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-theme": {"description": "Wizard theme chooser at its first page with the default palette selected.", "required": ["COLOR THEME title and Back", "A selected DEFAULT choice and other readable theme names", "A distinct palette preview with sample controls and status tokens", "Pagination and emphasized CONTINUE"], "forbidden": ["CANCEL or APPLY replacing the wizard's CONTINUE", "Preview swatches covering the choice list", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-hub": {"description": "Printer Setup with no saved bed mesh and no staged changes.", "required": ["PRINTER SETUP heading", "Four aligned rows for Time Zone, Essential Options, Additional Options and Calibration", "Calibration marked REQUIRED with a message to save a bed mesh", "I'LL SET IT UP MYSELF and disabled NOT FINISHED"], "forbidden": ["Enabled finish action", "Network replacing one of the four rows", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "local time"]},
+        "printer:ui-setup-hub-pending": {"description": "Printer Setup with a single staged tuning change.", "required": ["Four Printer Setup rows", "Essential Options marked PENDING with one change awaiting restart", "Calibration still marked REQUIRED", "APPLY & RESTART as the emphasized footer action"], "forbidden": ["FINISH SETUP", "Missing pending marker", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "local time"]},
+        "printer:ui-setup-timezone": {"description": "The wizard's time-zone region picker.", "required": ["TIME ZONE title and Back", "Current time zone and UTC offset grouped beneath the region grid", "Readable three-column region choices", "FIXED UTC OFFSET footer action"], "forbidden": ["City offsets shown in the region grid", "Region controls overlapping the current-zone details", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "available time-zone regions"]},
+        "printer:ui-setup-timezone-letters": {"description": "Alphabetical ranges for a region with too many cities for one screen.", "required": ["TIME ZONE - AMERICA and Back", "Current time zone and UTC offset beneath the letter ranges", "An aligned grid of readable letter ranges such as A - A and D - F"], "forbidden": ["City rows or FIXED UTC OFFSET replacing the letter ranges", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "range boundaries from the installed timezone data"]},
+        "printer:ui-setup-timezone-cities": {"description": "A filtered list of European cities with their UTC offsets.", "required": ["TIME ZONE - EUROPE and Back", "Current time zone and UTC offset beneath the city choices", "TALLINN visibly selected", "City labels and offsets form separate lines in each populated cell"], "forbidden": ["Clickable blanks in the unused grid cells", "Offsets clipped by button edges", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "other matching cities and their seasonal offsets"]},
+        "printer:ui-setup-timezone-fixed": {"description": "Single-page fixed UTC offset picker.", "required": ["FIXED UTC OFFSET title and Back", "Current zone below the grid", "Six compact rows with evenly spaced buttons in seven columns", "UTC centered in the middle column", "Offsets in ascending order using signed HH:MM, including -02:30 and +13:45"], "forbidden": ["Pagination", "Region or city buttons", "Clipped sign or offset digits", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-essentials": {"description": "Four essential settings at the start of the options flow.", "required": ["ESSENTIAL OPTIONS title and Back", "Rows for Klipper tuning, firmware tuning, saved Z offset and MD5 verification", "Aligned switches and individual question-mark help buttons", "ADDITIONAL OPTIONS footer action"], "forbidden": ["Additional category cards mixed into the option list", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-groups-first": {"description": "First page of Additional Options.", "required": ["ADDITIONAL OPTIONS title and Back", "Protection, Bed Mesh Use, Print Preparation and Peripherals cards with short subtitles", "Pager showing 1 / 2 with a disabled up arrow and an enabled down arrow", "REVIEW CALIBRATION footer action beside the pager"], "forbidden": ["An extra fifth category spilling into the footer", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-groups-second": {"description": "Second page of Additional Options.", "required": ["Four aligned cards for Timelapse, Display, Print Finishing and Feather", "Pager showing 2 / 2 with an enabled up arrow and a disabled down arrow", "REVIEW CALIBRATION footer action beside the pager"], "forbidden": ["First-page categories repeated", "FEATHER INTERFACE replacing FEATHER", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-protection": {"description": "Protection options with sensor and recovery controls.", "required": ["PROTECTION title and Back", "Readable power-loss recovery, filament switch and bed collision rows", "Aligned switches and help controls", "NEXT"], "forbidden": ["Values running into help controls", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-mesh": {"description": "Bed Mesh Use options with advanced validation disabled.", "required": ["BED MESH USE title and Back", "Mesh Bed Before Printing, Use KAMP and Bed Mesh Validation rows", "Three switches and separate help controls", "NEXT"], "forbidden": ["Validation action or Z-offset mode shown while validation is off", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-preparation": {"description": "Print Preparation with conventional priming available.", "required": ["PRINT PREPARATION title and Back", "Nozzle Priming Before Print switch", "Purge Algorithm set to ORCA and a numeric nozzle cooldown setting", "Aligned help controls and NEXT"], "forbidden": ["Purge algorithm hidden while conventional priming is enabled", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-peripherals": {"description": "Peripherals with a detected camera.", "required": ["PERIPHERALS title and Back", "Camera first with detection status and Screen Mirroring second", "Separate chamber light brightness and mode rows", "Readable values, help controls and NEXT"], "forbidden": ["An alternate camera label", "Missing or clipped fourth row", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-timelapse": {"description": "Enabled Timelapse with its second page available.", "required": ["TIMELAPSE title and Back", "Timelapse, Park for Photos, Final Photo and Timelapse Interval rows", "LAYER as the selected interval", "Pager with up and down arrows separate from the NEXT group action"], "forbidden": ["Prompt to enable the camera", "Paging buttons crowding NEXT", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-display": {"description": "Display options with ECO enabled.", "required": ["DISPLAY title and Back", "Separate normal brightness and ECO brightness values", "ECO mode as a switch", "Aligned help controls and NEXT"], "forbidden": ["Missing ECO brightness field", "Overlapping brightness values", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-finishing": {"description": "Print Finishing options with numeric positions and automatic motor shutdown.", "required": ["PRINT FINISHING title and Back", "Separate Pause Minimum Z and Parking Offset numeric values", "DISABLE MOTORS toggle, help buttons and NEXT"], "forbidden": ["An ambiguous MOTORS-only label", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-feather": {"description": "The final Feather settings group.", "required": ["FEATHER title and Back", "Theme, status bar, update check and update interval rows", "Last row and all help controls fully visible", "DONE in the footer"], "forbidden": ["FEATHER INTERFACE title", "NEXT replacing DONE", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-calibration-required": {"description": "Calibration checklist while a bed mesh is required.", "required": ["CALIBRATION title and Back", "Safe Z marked RECOMMENDED, Bed Mesh marked REQUIRED and Input Shaper marked OPTIONAL", "No saved mesh detail", "Visibly disabled NOT FINISHED action"], "forbidden": ["Enabled finish action", "A success marker on Bed Mesh", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-calibration-done": {"description": "Required and recommended calibrations have been completed.", "required": ["Same three calibration cards with DONE on Safe Z and Bed Mesh", "Saved profile auto and an OPTIONAL Input Shaper", "Enabled FINISH SETUP action"], "forbidden": ["REQUIRED on the saved mesh", "Disabled finish action", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "printer:ui-setup-calibration-incomplete": {"description": "Exit confirmation with one calibration left after saving the mesh.", "required": ["CALIBRATION INCOMPLETE dialog over a dimmed background", "Location Control > Calibration", "A standalone bullet for Calibrate Safe Z", "KEEP SETTING UP and EXIT WIZARD with visible space between the body and both actions"], "forbidden": ["An entry for the already saved bed mesh", "Finish Setup label on the exit action", "Cramped single-item dialog", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values"]},
+        "default-setup-welcome": {"description": "Designer default for the first-run welcome page.", "required": ["Large first-print headline centered above a short setup and calibration explanation", "Aligned I'LL SET IT UP MYSELF and START SETUP footer actions"], "forbidden": ["Settings checklist or network cards in the welcome body", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]},
+        "default-network-home": {"description": "Designer default for the wizard network page with no connection.", "required": ["NOT CONNECTED status and short explanation in a framed area", "Aligned WI-FI and ETHERNET cards with subtitles", "Distinct CONTINUE OFFLINE footer button"], "forbidden": ["Connected network address", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]},
+        "setup-network-connected": {"description": "Designer scenario with an active Ethernet connection.", "required": ["CONNECTED status and example Ethernet address", "WI-FI available and Ethernet disabled", "CONTINUE in the footer"], "forbidden": ["CONTINUE OFFLINE", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]},
+        "default-wifi-scan": {"description": "Designer example of the Wi-Fi chooser shared by Setup and Network.", "required": ["Separate Workshop and Home Wi-Fi rows", "Readable band and signal with Saved on Workshop", "RESCAN below the list"], "forbidden": ["Empty-state message", "Pagination on a single page", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]},
+        "setup-wifi-empty": {"description": "Designer example of the shared Wi-Fi chooser with no results.", "required": ["A readable no supported Wi-Fi networks message", "RESCAN remains available below the empty area"], "forbidden": ["Phantom network rows or pagination", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]},
+        "default-setup": {"description": "Designer default Printer Setup checklist with incomplete calibration.", "required": ["Time Zone, Essential Options, Additional Options and Calibration as four aligned rows", "REQUIRED on Calibration and disabled NOT FINISHED"], "forbidden": ["Enabled finish action", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title", "example time"]},
+        "default-setup-options": {"description": "Designer example of the Essential Options group.", "required": ["Four readable option rows with aligned switches and question-mark help controls", "A visible SUGGEST ON marker and ADDITIONAL OPTIONS footer action"], "forbidden": ["Suggestions covering labels or help buttons", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title", "example setting labels"]},
+        "default-setup-option-groups": {"description": "Designer default Additional Options category list.", "required": ["Four aligned cards for Protection, Bed Mesh Use, Print Preparation and Peripherals with subtitles", "REVIEW CALIBRATION footer action"], "forbidden": ["Clipped last card", "Pager for the single-page default fixture", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]},
+        "setup-groups-second": {"description": "Designer example of the second Additional Options page.", "required": ["Timelapse, Display, Print Finishing and Feather cards with subtitles", "Pager showing 2 / 2 with an enabled up arrow and a disabled down arrow beside REVIEW CALIBRATION"], "forbidden": ["First-page cards", "FEATHER INTERFACE label", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]},
+        "default-setup-timezone": {"description": "Designer example of the time-zone region picker.", "required": ["The current region, city and UTC offset below the region grid", "Aligned three-column region buttons with EUROPE selected", "FIXED UTC OFFSET footer action"], "forbidden": ["City or offset rows mixed with the region buttons", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]},
+        "default-setup-calibration": {"description": "Designer default calibration checklist requiring a bed mesh.", "required": ["Safe Z, Bed Mesh and Input Shaper cards with distinct RECOMMENDED, REQUIRED and OPTIONAL badges", "No saved mesh and a disabled NOT FINISHED action"], "forbidden": ["Enabled finish action", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]},
+        "setup-calibration-done": {"description": "Designer example with Safe Z and Bed Mesh completed.", "required": ["Safe Z and Bed Mesh marked DONE", "Saved profile auto and Input Shaper still OPTIONAL", "Enabled FINISH SETUP action"], "forbidden": ["REQUIRED on the saved mesh", "clipped important text", "overlapping controls"], "allowed_variations": ["theme colors", "live printer status strip values", "Designer preview header title"]}
     }
 }

@@ -15,8 +15,7 @@ from ui.components import (
     Metric, Panel, Section, Text,
 )
 from ui.layout import (
-    FLEX, Column, Equal, Grid, Overlay, PageTree as Page, Row, Spacer,
-    WrapPanel,
+    Column, Equal, Flex, Grid, Overlay, PageTree as Page, Rect, Row, Spacer,
 )
 from ...keys import AppPage
 from ..actions import (
@@ -146,9 +145,9 @@ def _xy_pad():
         SliderKnob(
             "xy", position=bind(MoveState.CURSOR),
             active_action=JOYSTICK_XY,
-            surface_ref=JoystickRef.XY_GRID,
             glyph="cross", track="grid",
-        ).ref(JoystickRef.XY_KNOB),
+        ).margin(left=40, top=24, right=40, bottom=24)
+        .ref(JoystickRef.XY_KNOB),
         Hitbox(JOYSTICK_XY, continuous=True)
         .ref(JoystickRef.XY_HITBOX),
         caution_overlay(),
@@ -176,13 +175,12 @@ def _xy_panel():
 
 
 def _status_panel():
-    home_buttons = compact(WrapPanel(
-        Button(HOME_ALL, "HOME ALL").ref(JoystickRef.HOME_ALL),
-        Button(HOME_XY, "HOME XY").ref(JoystickRef.HOME_XY),
-        Button(HOME_Z, "HOME Z").ref(JoystickRef.HOME_Z),
-        orientation="vertical", item_width=172, item_height=42,
-        vertical_gap=6,
-    )).height(138).ref(JoystickRef.HOME_BUTTONS)
+    home_buttons = compact(Column(
+        Button(HOME_ALL, "HOME ALL").height(44).ref(JoystickRef.HOME_ALL),
+        Button(HOME_XY, "HOME XY").height(44).ref(JoystickRef.HOME_XY),
+        Button(HOME_Z, "HOME Z").height(44).ref(JoystickRef.HOME_Z),
+        gap=6,
+    )).height(144).ref(JoystickRef.HOME_BUTTONS)
     cards = Column(
         _position_card().height(92),
         _inertia_card().height(48),
@@ -193,7 +191,7 @@ def _status_panel():
         Spacer().ref(JoystickRef.STATUS_SPACER),
         home_buttons,
         gap=7,
-    ).padding(left=14, top=32, right=14, bottom=28) \
+    ).padding(left=14, top=32, right=14, bottom=20) \
      .ref(JoystickRef.STATUS_LAYOUT)
     return Overlay(
         Section("POSITION").ref(JoystickRef.STATUS_SECTION),
@@ -214,17 +212,31 @@ def _content():
             ).ref(JoystickRef.Z_PANEL).repaint_boundary(),
             _status_panel(),
         ),),
-        columns=(FLEX, 100, 200),
+        columns=(Flex(57), 100, Flex(25)),
         rows=Equal(1), gap=(10, 0),
-    ).ref(JoystickRef.ROOT)
+    ).padding(left=12, right=12).ref(JoystickRef.ROOT)
 
 
-PAGE = Page(content=_content(), bounds=MOVE_CONTENT, page_id=PAGE_ID)
+def create_page():
+    return Page(content=_content(), bounds=MOVE_CONTENT, page_id=PAGE_ID)
 
 
-def render(renderer, values):
-    return PAGE.draw(renderer, values)
+PAGE = create_page()
 
 
-def update(renderer, values):
-    return PAGE.update(renderer, values)
+def touch_geometry(page, axis, region):
+    bounds = Rect(*region)
+    if axis == "xy":
+        # Preserve the travel needed for full XY speed.
+        return bounds.center, 138
+
+    slider = next(node for node in page.root.walk() if node.key == JoystickRef.Z_PANEL)
+    # The touch region is inset from the arranged bounds by both padding and touch insets.
+    padding = slider.layout_options.padding
+    left, top, right, bottom = slider.touch_insets
+    left, top = left + padding.left, top + padding.top
+    right, bottom = right + padding.right, bottom + padding.bottom
+    panel = Rect(bounds.x - left, bounds.y - top,
+                 bounds.width + left + right, bounds.height + top + bottom)
+    track = slider.track_bounds(panel)
+    return track.center, max(1, (track.height - 3) // 2)

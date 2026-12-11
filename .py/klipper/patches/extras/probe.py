@@ -377,7 +377,8 @@ class ProbePointsHelper:
         if default_points is None or config.get('points', None) is not None:
             self.probe_points = config.getlists('points', seps=(',', '\n'),
                                                 parser=float, count=2)
-        self.horizontal_move_z = config.getfloat('horizontal_move_z', 5.)
+        self.default_horizontal_move_z = config.getfloat('horizontal_move_z', 5.)
+        self.horizontal_move_z = self.default_horizontal_move_z
         self.speed = config.getfloat('speed', 50., above=0.)
         self.use_offsets = False
         # Internal probing state
@@ -419,6 +420,11 @@ class ProbePointsHelper:
         return False
     def start_probe(self, gcmd):
         manual_probe.verify_no_manual_probe(self.printer)
+        # A command-specific height must not leak into later probing runs.
+        self.horizontal_move_z = gcmd.get_float(
+            'HORIZONTAL_MOVE_Z', self.default_horizontal_move_z)
+        if not float('-inf') < self.horizontal_move_z < float('inf'):
+            raise gcmd.error('HORIZONTAL_MOVE_Z must be finite')
         # Lookup objects
         probe = self.printer.lookup_object('probe', None)
         method = gcmd.get('METHOD', 'automatic').lower()

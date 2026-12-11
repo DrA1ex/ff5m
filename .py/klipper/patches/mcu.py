@@ -16,8 +16,7 @@
 #   periodic TRSYNC reports are not logged.
 # - Adapted Klipper commit 2b4c55f to the legacy direct PWM API: track the
 #   current software-PWM state and expose cycle-aligned scheduling for servos.
-# - Read optional TRSYNC timeout tuning from mod_data/variables.cfg without
-#   modifying this repository-backed file at runtime.
+# - Read tune_klipper once at startup for TRSYNC and lookahead tuning.
 # - Python-only patch; no MCU firmware or host binary rebuild is required.
 import sys, os, zlib, logging, math
 import serialhdl, msgproto, pins, chelper, clocksync
@@ -148,36 +147,31 @@ class MCU_trsync:
             s.note_homing_end()
         return params['trigger_reason']
 
-def _load_trsync_timeout(
+def _load_tune_klipper(
         variables_path="/opt/config/mod_data/variables.cfg"):
-    default_timeout = 0.025
     in_variables = False
 
     try:
         with open(variables_path, 'r') as variables:
-            for raw_line in variables:
-                line = raw_line.strip()
+            for line in variables:
+                line = line.strip()
                 if not line or line.startswith(('#', ';')):
                     continue
                 if line.startswith('[') and line.endswith(']'):
-                    in_variables = (
-                        line[1:-1].strip().lower() == 'variables')
+                    in_variables = line[1:-1].strip().lower() == 'variables'
                     continue
-                if not in_variables or '=' not in line:
-                    continue
-
-                key, value = line.split('=', 1)
-                if key.strip().lower() == 'tune_klipper':
-                    if value.strip() == '1':
-                        return 0.05
-                    return default_timeout
-    except (IOError, OSError):
+                if in_variables and '=' in line:
+                    key, value = line.split('=', 1)
+                    if key.strip().lower() == 'tune_klipper':
+                        return value.strip() != '0'
+    except OSError:
         pass
 
-    return default_timeout
+    return True
 
 
-TRSYNC_TIMEOUT = _load_trsync_timeout()
+TUNE_KLIPPER = _load_tune_klipper()
+TRSYNC_TIMEOUT = 0.05 if TUNE_KLIPPER else 0.025
 TRSYNC_SINGLE_MCU_TIMEOUT = 0.250
 
 class MCU_endstop:

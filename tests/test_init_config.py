@@ -64,6 +64,11 @@ class LegacyRestoreTest(unittest.TestCase):
             result = subprocess.run(
                 ['bash', '-e', '-c', '''
                     source() { return 0; }
+                    load_common() {
+                        local MOD SCRIPTS PY CMDS BINS MOD_DATA VAR_PATH PATH
+                        builtin source "$1"
+                    }
+                    load_common "$2"
                     builtin source "$1"
                     prepare_init_move() { return 1; }
                     sync() { :; }
@@ -73,8 +78,8 @@ class LegacyRestoreTest(unittest.TestCase):
                         printf 'call\n' >> "$TEST_CALLS"
                         "$TEST_PYTHON" "$@"
                     }
-                    fix_config
-                ''', 'config-repair-test', str(candidate)],
+                    required fix_config
+                ''', 'config-repair-test', str(candidate), str(ROOT / '.shell/common.sh')],
                 env=environment, text=True, capture_output=True)
             restored = configparser.RawConfigParser()
             restored.read(config / 'printer.base.cfg')

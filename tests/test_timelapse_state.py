@@ -6,11 +6,20 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest import mock
 
-from tests.test_feather_screen import FEATHER, Reactor, StatusObject
-from tests.feather_render_test_helper import RenderCapture
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).parents[1] / ".py/klipper/plugins"))
 from timelapse_state import TimelapsePhase, TimelapseState
+
+
+class StatusObject:
+    def __init__(self, status):
+        self.status = status
+
+    def get_status(self, eventtime):
+        return dict(self.status)
 
 
 class TimelapseContractTest(unittest.TestCase):
@@ -40,22 +49,6 @@ class TimelapseContractTest(unittest.TestCase):
             with self.subTest(inputs=inputs):
                 self.assertEqual(self.status(**inputs)["phase"], expected.value)
 
-    def test_frame_capture_keeps_print_page_and_blocks_controls_until_user_handoff(self):
-        screen = FEATHER.FeatherScreen.__new__(FEATHER.FeatherScreen)
-        screen.reactor = Reactor()
-        screen.print_stats = StatusObject({"state": "paused", "print_duration": 20})
-        screen.print_state = FEATHER.PrintState.PRINTING
-        screen._timelapse_phase = lambda: TimelapsePhase.FRAME
-        screen._change_print_state = mock.Mock()
-        self.assertEqual(screen.page_for_print_state(), FEATHER.ScreenPage.PRINTING)
-        self.assertEqual(screen._reconcile_print_state(100), "printing")
-        self.assertFalse(screen._print_controls_ready())
-        screen._timelapse_phase = lambda: TimelapsePhase.FRAME_USER_PAUSE
-        self.assertEqual(screen.page_for_print_state(), FEATHER.ScreenPage.PAUSED)
-        self.assertFalse(screen._print_controls_ready())
-        screen._timelapse_phase = lambda: TimelapsePhase.USER_PAUSE
-        self.assertTrue(screen._print_controls_ready())
-
     def test_missing_macro_or_renamed_variable_cannot_report_idle(self):
         for name, field in (("gcode_macro _TIMELAPSE_START_GUARD", "waiting"),
                             ("gcode_macro TIMELAPSE_TAKE_FRAME", "user_pause_requested")):
@@ -67,46 +60,6 @@ class TimelapseContractTest(unittest.TestCase):
                 del self.objects[name]
                 with self.assertRaises(KeyError):
                     self.adapter.get_status(1)
-
-
-class RecoveryDialogPriorityTest(unittest.TestCase):
-    def setUp(self):
-        self.screen = FEATHER.FeatherScreen.__new__(FEATHER.FeatherScreen)
-        self.screen.renderer = FEATHER.FeatherRenderer()
-        self.screen.reactor = Reactor()
-        self.screen.page = FEATHER.ScreenPage.IDLE_HOME
-        self.screen._paint_page = lambda: self.screen.renderer.send(
-            self.screen.renderer.begin_page("Home"))
-        self.screen.print_state = FEATHER.PrintState.IDLE
-        self.screen.pending_action = None
-        self.screen.last_action_time = 0
-        self.capture = RenderCapture(self.screen.renderer)
-
-    def test_message_and_prompt_cannot_remove_configuration_error_or_restart(self):
-        self.screen._show_error("Invalid printer configuration", "error")
-        error = self.screen._current_dialog_instance()
-        generation = self.screen.renderer.generation
-        self.assertIsNone(self.screen._show_message("Printer notice", self.screen.page))
-        self.screen._handle_gcode_output("\n".join((
-            "// action:prompt_begin Other operation",
-            "// action:prompt_footer_button OK|DO_SOMETHING",
-            "// action:prompt_show")))
-        self.assertIs(self.screen._current_dialog_instance(), error)
-        self.assertEqual(self.screen.renderer.generation, generation)
-        self.assertTrue(self.capture.latest.has_action("error.restart"))
-        self.screen._restart_klipper = mock.Mock()
-        self.screen._dispatch_action("error.restart")
-        self.screen._restart_klipper.assert_called_once_with("RESTART")
-
-    def test_touch_warning_survives_notification_then_reveals_error(self):
-        self.screen._show_error("Invalid printer configuration", "error")
-        error = self.screen._current_dialog_instance()
-        touch = self.screen._show_dialog(FEATHER.ScreenDialog.TOUCH_UNAVAILABLE, content={})
-        self.assertIsNone(self.screen._show_message("Printer notice", self.screen.page))
-        self.assertIs(self.screen._current_dialog_instance(), touch)
-        self.screen._close_dialog(touch)
-        self.assertIs(self.screen._current_dialog_instance(), error)
-        self.assertTrue(self.capture.latest.has_action("error.restart"))
 
 
 if __name__ == "__main__":

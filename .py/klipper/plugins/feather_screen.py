@@ -13,7 +13,7 @@ import signal
 import sys
 import struct
 import time
-from typing import Callable, NamedTuple
+from typing import NamedTuple, Optional
 
 # Klipper loads this entry point as ``extras.feather_screen``, while
 # Feather UI is intentionally shared with the standalone Designer under
@@ -31,18 +31,22 @@ if not sys.path or sys.path[0] != _PLUGIN_ROOT:
 from timelapse_state import TimelapsePhase
 
 from ui import (
-    Command, DismissToast, ThemeColor,
-    normalize_theme_name, parse_render_receipt,
+    ButtonEvent, Command, DismissToast, RenderReceipt, TapEvent, ThemeColor,
+    TouchDeviceEvent, TouchEvent, normalize_theme_name,
 )
+from ui.actions import state_action_values
+from feather.screen import prompt_titles
+from ff5m_ui import dialogs as dialog_ui
+from ff5m_ui import state_screens as state_ui
+from ff5m_ui.dialogs import DialogRoute
 from ff5m_ui.screen import ScreenDialog, ScreenPage
 from ff5m_ui.keys import AppPage
-from ff5m_ui.move import runtime as move_ui
 from ff5m_ui.printing import runtime as printing_ui
 from ff5m_ui.print_state import PrintState
 from ff5m_ui.status_bar import PrinterRenderer as FeatherRenderer, footer_values
-from feather.cpu_usage import CpuUsageSampler
+from feather.system_usage import SystemUsageSampler
 from feather.screen.model_preview import ModelPreviewEntryMixin
-from feather.screen.pages import FeatherPagesMixin, FILE_ROWS
+from feather.screen.pages import FeatherPagesMixin
 from feather.files import (
         DEFAULT_HISTORY_PATH, FileWorker, PrintHistory,
         UsbStorageMonitor)
@@ -50,14 +54,11 @@ from feather.previews import (
         DEFAULT_PREVIEW_CACHE_KB, MIN_PREVIEW_CACHE_KB, PreviewCache)
 from feather.screen.controls import (
         FeatherControlsMixin,
-        joystick_ui, joystick_motion, preview_actions,
-        JOYSTICK_XY_CENTER, JOYSTICK_XY_RADIUS,
-        JOYSTICK_Z_CENTER, JOYSTICK_Z_RADIUS)
+        joystick_ui, keyboard_ui, move_ui, preview_actions)
 from feather.materials import load_material_catalog
 from feather.features.manager import (
         FeatureLoadError, FeatureSpec, LazyFeatureManager)
 from feather.safety import SafetyRegistry
-from feather.screen.keyboard import is_keyboard_action
 from feather.update_notification import ForgeXUpdateNotification
 
 
@@ -67,7 +68,6 @@ REFRESH_TIME = 1.0
 ACTION_DEBOUNCE = 0.08
 STARTUP_ANIMATION_PERIOD = 0.16
 FORGE_X_SCREEN_BUSY_PATH = "/tmp/forge_x_screen_busy"
-MAX_TOUCH_EVENT = 256
 
 
 EXACT_ACTIONS = {
@@ -98,9 +98,9 @@ EXACT_ACTIONS = {
     ScreenPage.CONTROL_MOVE: ("nav.back",),
     ScreenPage.CONTROL_HEAT: ("nav.back",),
     ScreenPage.NETWORK_HOME: ("nav.back", "net.scan", "net.ethernet"),
+    ScreenPage.SETUP_NETWORK: ("nav.back",),
     ScreenPage.WIFI_SCAN: ("nav.back", "net.prev", "net.next", "net.rescan"),
     ScreenPage.WIFI_PASSWORD: ("nav.back", "net.connect", "net.password.toggle"),
-    ScreenPage.NETWORK_PROGRESS: ("net.cancel", "net.keep"),
     ScreenPage.RECOVERY_PROMPT: (
         "recovery.restore", "recovery.cleanup", "recovery.later"),
     ScreenPage.RECOVERY_CONFIRM: ("nav.back", "recovery.confirm"),
@@ -109,15 +109,19 @@ EXACT_ACTIONS = {
         "update.reset", "update.reset.back", "update.reset.confirm"),
 }
 
+class StateScreen(NamedTuple):
+    """A page that covers every other: its tree, its header's title (None: no header) and its values now."""
+    page: object
+    title: Optional[str]
+    values: dict
+
+
 class DialogSpec(NamedTuple):
     """Product policy for one dialog kind."""
 
-    # Method name, bound when an instance is accepted.
-    painter: str
-    # Navigation actions available to every instance of the kind.
-    actions: tuple
-    # Actions declared by the accepted content itself.
-    content_actions: Callable
+    # Method name returning, for the accepted content, the declarative page
+    # the screen draws as the layer.
+    page: str
     # A lower-priority dialog cannot replace or hide a higher one; only
     # recovery dialogs stay visible above operation pages.
     priority: int
@@ -128,34 +132,40 @@ class DialogSpec(NamedTuple):
     # Dialogs accepted later open beneath it: it explains why input is
     # unavailable, which stays true whatever content arrives.
     stays_on_top: bool
+    # The screen dims under the layer.
+    backdrop: bool = True
 
 
 RECOVERY_DIALOG_PRIORITY = 1
 DIALOGS = {
     ScreenDialog.PRINT_MORE: DialogSpec(
-        "_render_print_more", ("more.close", "more.filament", "more.exclude"),
-        lambda content: (), 0, frozenset(), False, False),
+        "_print_more_page", 0, frozenset(), False, False, backdrop=False),
     ScreenDialog.ACTION_PROMPT: DialogSpec(
-        "_render_action_prompt", ("prompt.prev", "prompt.next", "coldpull.cancel"),
-        lambda content: content["buttons"], 0, frozenset(), False, False),
+        "_action_prompt_page", 0, frozenset(), False, False),
     ScreenDialog.MESSAGE: DialogSpec(
-        "_render_message", ("message.prev", "message.next"),
-        lambda content: (action for action, _label, _state in content["actions"]),
-        0, frozenset((ScreenDialog.ACTION_PROMPT,)), False, False),
+        "_message_page", 0, frozenset((ScreenDialog.ACTION_PROMPT, ScreenDialog.NUMERIC_INPUT)), False, False),
+    ScreenDialog.NETWORK_PROGRESS: DialogSpec(
+        "_network_progress_dialog_page", 0, frozenset(), False, False),
+    ScreenDialog.HEAT_TARGET: DialogSpec(
+        "_heat_target_page", 0, frozenset(), False, False),
+    ScreenDialog.NUMERIC_INPUT: DialogSpec(
+        "_numeric_input_page", 0, frozenset(), False, False),
+    ScreenDialog.RENDER_ERROR: DialogSpec(
+        "_message_page", 0, frozenset(), False, False, backdrop=False),
     ScreenDialog.ERROR: DialogSpec(
-        "_render_error", ("error.prev", "error.next", "error.restart", "error.firmware_restart"),
-        lambda content: (), RECOVERY_DIALOG_PRIORITY, frozenset(), True, False),
+        "_error_page", RECOVERY_DIALOG_PRIORITY, frozenset(), True, False),
     ScreenDialog.TOUCH_UNAVAILABLE: DialogSpec(
-        "_render_touch_unavailable", (), lambda content: (),
-        RECOVERY_DIALOG_PRIORITY, frozenset(ScreenDialog), False, True),
+        "_touch_unavailable_page", RECOVERY_DIALOG_PRIORITY, frozenset(ScreenDialog), False, True),
 }
+
+NETWORK_SELECTION_PAGES = (ScreenPage.NETWORK_HOME, ScreenPage.SETUP_NETWORK, ScreenPage.WIFI_SCAN)
 
 ACTIVE_PRINT_STATES = frozenset((
     PrintState.PREPARING, PrintState.PRINTING, PrintState.PAUSED,
 ))
 
 IDLE_ONLY_NAVIGATION_ACTIONS = frozenset((
-    "nav.files", "nav.control", "nav.move", "nav.heat", "nav.filament",
+    "nav.files", "nav.control", "nav.move", "nav.filament",
     "nav.calibration", "nav.settings", "home.last_job",
 ))
 
@@ -175,10 +185,13 @@ def _feature_module(name):
 
 
 FEATURE_SPECS = (
+    FeatureSpec("setup", _feature_module("setup"), "SetupFeature",
+                (ScreenPage.SETUP, ScreenPage.SETUP_OPTIONS, ScreenPage.SETUP_CALIBRATION,
+                 ScreenPage.SETUP_TIMEZONE, ScreenPage.SETUP_WELCOME)),
     FeatureSpec("model_preview", "feather.screen.pages.model_preview",
                 "ModelPreviewFeature"),
     FeatureSpec("ui_test", _feature_module("ui_test"),
-                "UITestFeature"),
+                "UITestFeature", (ScreenPage.UI_TEST_PREVIEW,)),
     FeatureSpec("filament", _feature_module("filament"),
                 "FilamentFeature", (
                     ScreenPage.FILAMENT_MATERIAL, ScreenPage.FILAMENT_ACTION)),
@@ -219,6 +232,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         if self.raster_acceleration not in ("scalar", "neon"):
             raise config.error(
                 "feather_screen raster_acceleration must be scalar or neon")
+        self.ram_composition = config.getboolean("ram_composition", False)
         self.dim_timeout = config.getfloat("dim_timeout", 60.0, minval=10.0)
         self.z_offset_limit = config.getfloat("z_offset_limit", 2.0, minval=0.1)
         # Parse the retired option so existing user configs keep loading. The
@@ -249,7 +263,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.cold_pull_profiles = {}
         self.renderer = FeatherRenderer(
             self.debug, blending=self.blending,
-            raster_acceleration=self.raster_acceleration)
+            raster_acceleration=self.raster_acceleration,
+            ram_composition=self.ram_composition)
         # Construct the print page during configuration, before a print can
         # need reactor time for its first preview geometry lookup.
         printing_ui.get_page()
@@ -260,11 +275,12 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 "feather_screen requires reactor.register_async_callback")
         self.file_worker_schedule_async = register_async
         self.renderer.configure_worker(
-            register_async, self._renderer_event_fd_changed,
-            self._renderer_restarted, self._redraw_after_dropped_frame)
+            self._renderer_event_fd_changed, self._renderer_restarted)
+        self.renderer.set_sent_handler(self._renderer_sent)
+        self.renderer.set_screen_error_handler(self._renderer_screen_failed)
+        # While Forge-X's boot screen owns the panel the renderer is not
+        # started: its frames are admitted without being written.
         self.boot_screen_held = os.path.exists(FORGE_X_SCREEN_BUSY_PATH)
-        if self.boot_screen_held:
-            self.renderer.hold_output()
         self.file_worker = FileWorker(register_async)
         self.feature_manager = LazyFeatureManager(self, FEATURE_SPECS)
         self.safety = self._build_safety_registry()
@@ -279,7 +295,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.startup_timer = None
         self.startup_phase = 0
         self.event_handle = None
-        self.event_partial = ""
         self.touch_available = None
         self.last_touch_time = self.reactor.monotonic()
         self.last_action_time = -1.0
@@ -295,7 +310,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.operation_cancel_request_id = None
         self.operation_cancel_target_name = None
         self.operation_cancel_target_mode = None
-        self._last_cancel_label = None
         self.operation_context = None
         self._last_operation_revision = -1
         self._observed_external_frame_id = None
@@ -306,7 +320,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.toast_message = ""
 
         self.file_page = 0
-        self.file_view = "list"
+        self.file_view = "tiles"
         self.file_entries = []
         self.file_entry_cache = {}
         self.file_entry_loaded_at = {}
@@ -347,8 +361,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
 
         self._init_network_ui()
         self.filament_material = "n/a"
-        self.filament_from_pause = False
-        self.filament_original_target = 0.0
         self._filament_request_token = 0
         self._last_filament_heat = None
         self.recovery_action = None
@@ -363,18 +375,17 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.restart_pending = False
         self.startup_restarting = False
 
-        self._last_progress = None
         self._progress_floor = 0.0
         self._progress_source = None
         self._progress_start = (0.0, 0.0)
         self._m73_start_expiry = 0.0
         self._m73_active = False
-        self._last_time = None
         self._last_filename = None
         self._last_heat = None
+        # A render or a page timer asked the next paint to write the page's values.
+        self._page_values_due = False
         self.heat_return_page = ScreenPage.CONTROL_HOME
         self.move_return_page = ScreenPage.CONTROL_HOME
-        self.filament_return_page = ScreenPage.MAIN_MENU
         self._last_dashboard = None
         self.last_job_path = self.print_history.latest_path()
         self.last_job_name = (os.path.basename(self.last_job_path)
@@ -390,6 +401,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.printer.register_event_handler(
             "mod_params:changed", self.update_notification.on_mod_params_changed)
         self.printer.register_event_handler("mod_params:changed", self._refresh_status_bar)
+        self.printer.register_event_handler("system_time:timezone_changed", self._handle_timezone_changed)
         self.gcode.register_command(
             "FEATHER_ABORT", self.cmd_FEATHER_ABORT,
             desc=self.cmd_FEATHER_ABORT_help)
@@ -411,16 +423,17 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 or os.path.exists(FORGE_X_SCREEN_BUSY_PATH)):
             return False
         self.boot_screen_held = False
-        self.renderer.release_output()
-        renderer_started = self._ensure_renderer_started()
-        if not renderer_started:
-            self.renderer.clear_display("boot-handoff")
-        if self.renderer.output_frozen:
-            return True
+        # Starting clears the whole panel and thaws the output, so the current
+        # screen is drawn whole; a safety screen frozen during the hold stays
+        # the display's only owner.
+        frozen = self.renderer.output_frozen
+        self._ensure_renderer_started()
         if self.print_state == PrintState.INACTIVE and self._find_dialog(ScreenDialog.ERROR) is None:
-            self._render_startup_modal()
+            self._render_screen()
         else:
             self._show_page(self.page)
+        if frozen:
+            self.renderer.freeze_output()
         return True
 
     def _lookup_mod_params_before_ready(self):
@@ -456,7 +469,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                     "[feather_screen] unable to unregister old touch FIFO")
                 raise
             self.event_handle = None
-        self.event_partial = ""
         if new_fd is not None:
             self.event_handle = self.reactor.register_fd(
                 new_fd, self._process_touch_events)
@@ -467,31 +479,44 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         if notify is not None:
             notify(hook, *args)
 
-    def _renderer_restarted(self):
-        if self.renderer.output_frozen:
-            return
-        self._notify_features("on_renderer_restarted")
-        try:
-            if self.print_state == PrintState.INACTIVE:
-                self._render_startup_modal()
-            else:
-                self._render_screen(force=True)
-        except Exception:
-            logging.exception(
-                "[feather_screen] unable to redraw after typer restart")
+    def _renderer_sent(self, token, eventtime):
+        self._notify_features("on_render_sent", token, eventtime)
 
-    def _redraw_after_dropped_frame(self):
-        if self.renderer.output_frozen:
+    def _renderer_restarted(self):
+        # The framework has already drawn the whole screen from its tree.
+        if not self.renderer.output_frozen:
+            self._notify_features("on_renderer_restarted")
+
+    def _renderer_screen_failed(self, message, generation, superseded):
+        current_generation = self.renderer.generation
+        if superseded or generation != current_generation:
+            logging.error("[feather_screen] superseded frame failed generation=%d current=%d: %s",
+                          generation, current_generation, message)
             return
-        if self.print_state == PrintState.INACTIVE:
-            self._render_startup_modal()
-        else:
-            self._render_screen(force=True)
+        page = self.page
+        previous = getattr(self, "previous_page", page)
+        logging.error("[feather_screen] UI frame failed page=%s previous=%s generation=%d: %s",
+                      page.name, previous.name, generation, message)
+        if (self.renderer.output_frozen or self.print_state == PrintState.DESTROYED
+                or self._state_screen() is not None
+                or self._find_dialog(ScreenDialog.ERROR) is not None
+                or self._find_dialog(ScreenDialog.TOUCH_UNAVAILABLE) is not None
+                or self._find_dialog(ScreenDialog.RENDER_ERROR) is not None):
+            return
+
+        try:
+            self.home_during_print = self.print_state in ACTIVE_PRINT_STATES
+            self._show_dialog(ScreenDialog.RENDER_ERROR, page=ScreenPage.IDLE_HOME, content={
+                "title": "Unable to display page",
+                "message": "Return to the home screen to continue.",
+                "tone": "warning",
+                "actions": ((dialog_ui.RENDER_HOME, "HOME", "enabled"),),
+            })
+        except Exception:
+            logging.exception("[feather_screen] unable to display UI recovery after frame failure")
 
     def _ensure_renderer_started(self):
-        if self.renderer.active:
-            return False
-        if getattr(self.renderer, "_worker", None) is not None:
+        if self.renderer.active or getattr(self, "boot_screen_held", False):
             return False
         if not hasattr(self.renderer, "start"):
             return False
@@ -508,7 +533,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             self._apply_configured_theme()
             self._enable_backlight()
             self._ensure_renderer_started()
-            self._render_startup_modal()
+            self._render_screen()
         except Exception:
             logging.exception("[feather_screen] unable to draw startup modal")
         if self.startup_timer is None:
@@ -531,26 +556,12 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             restarted = self._ensure_renderer_started()
             self.startup_phase = (self.startup_phase + 1) % 4
             if restarted:
-                self._render_startup_modal()
+                self._render_screen()
             else:
-                pulse = self.renderer.startup_pulse(self.startup_phase)
-                send_animation = getattr(
-                    self.renderer, "send_animation", None)
-                if send_animation is None:
-                    self.renderer.send(pulse)
-                else:
-                    send_animation(pulse, "startup-pulse")
+                self._ensure_screen_root().paint()
         except Exception:
             logging.exception("[feather_screen] startup animation failed")
         return eventtime + STARTUP_ANIMATION_PERIOD
-
-    def _render_startup_modal(self):
-        detail = ("RESTART IN PROGRESS - DISPLAY MAY PAUSE"
-                  if self.startup_restarting
-                  else "INITIALIZING PRINTER SERVICES")
-        self.renderer.startup_modal(
-            "INITIALIZING KLIPPER", detail, self.startup_phase,
-            critical=self.startup_restarting)
 
     def _stop_startup_animation(self):
         if self.startup_timer is None:
@@ -577,8 +588,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.file_view = self._configured_file_view()
         self.extruder = self.printer.lookup_object("extruder")
         self.heater_bed = self.printer.lookup_object("heater_bed")
-        self.system_stats = self.printer.lookup_object("system_stats", None)
-        self.cpu_usage = CpuUsageSampler(self.file_worker, sample_clock=self.reactor.monotonic)
+        self.system_usage = SystemUsageSampler(self.file_worker, sample_clock=self.reactor.monotonic)
         catalog = load_material_catalog(
             self.printer, self.extruder, self.heater_bed)
         self.heating_materials = catalog.heating_materials
@@ -626,13 +636,14 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             "led chamber_light", None)
         # FlashForge exposes the part-cooling fan as a named generic fan.
         self.fan = self.printer.lookup_object("fan_generic fanM106", None)
+        self.fan_speed_macro = self.printer.lookup_object("gcode_macro SET_FAN_SPEED", None)
         self.filament_sensor = self.printer.lookup_object(
             "filament_switch_sensor e0_sensor", None)
         self.resurrection = self.printer.lookup_object("resurrection", None)
         self.gcode.register_output_handler(self._handle_gcode_output)
         self._create_joystick_planner()
-        self.joystick_stream = joystick_motion.LowLatencyToolheadStream(
-            self.toolhead, self.input_shaper)
+        # Made with the first joystick move, for this ready's toolhead.
+        self.joystick_stream = None
         self.joystick_timer = self.reactor.register_timer(
             self._joystick_tick, self.reactor.NEVER)
 
@@ -648,6 +659,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             self._show_page(ScreenPage.IDLE_HOME)
         self.update_notification.start()
         self._initialize_network_monitoring()
+        self._setup_startup_pending = True
         self.timer = self.reactor.register_timer(self._update, self.reactor.NOW)
 
     def _shutdown(self):
@@ -669,14 +681,15 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             self._show_terminal_error(message, "shutdown", "firmware_restart")
 
     def _disconnect(self):
-        if (self.shutdown_active
+        if not (self.shutdown_active
                 or getattr(self, "system_shutdown_active", False)):
-            return
-        self._deactivate_components()
-        if self.restart_pending:
-            return
-        if self.renderer.active:
-            self._show_terminal_error("Klipper disconnected", "disconnect", None)
+            self._deactivate_components()
+            if not self.restart_pending and self.renderer.active:
+                self._show_terminal_error("Klipper disconnected", "disconnect", None)
+        # A Klipper restart builds the next screen in this process, and its
+        # frame loop takes Typer over. This one writes its final screen and
+        # ends, leaving Typer to show it until then.
+        self.renderer.stop()
 
     def _show_terminal_error(self, message, category, recovery):
         """Leave one final screen for a stopped Klipper until it restarts."""
@@ -717,8 +730,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self._cancel_gcode_preview()
         self._close_model_preview()
         file_worker = getattr(self, "file_worker", None)
-        self.cpu_usage = None
-        self.system_stats = None
+        self.system_usage = None
         if file_worker is not None:
             file_worker.stop()
             self.file_worker = None
@@ -733,8 +745,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.operation_cancel_target_name = None
         self.operation_cancel_target_mode = None
         self.busy_message = None
-        self.toast_until = 0.0
-        self.toast_message = ""
+        self._hide_toast(redraw=False)
         self._prompt_draft = None
         self._clear_dialogs()
         wait = getattr(self, "temperature_wait", None)
@@ -772,6 +783,9 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         ui_test = None if manager is None else manager.peek("ui_test")
         if ui_test is not None:
             status["ui_test"] = ui_test.get_status()
+        benchmark = None if manager is None else manager.peek("benchmark")
+        if benchmark is not None:
+            status["benchmark"] = benchmark.get_status()
         return status
 
     def cmd_FEATHER_UI_TEST(self, gcmd):
@@ -790,16 +804,30 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             else:
                 feature.abort(gcmd)
             return
-        if action != "RUN":
+        if action == "PROFILE_STOP":
+            if feature is None:
+                gcmd.respond_info("Feather CPU profile: idle")
+            else:
+                feature.stop_cpu_profile(gcmd)
+            return
+        if action not in ("RUN", "PROFILE_START", "MEMORY"):
             raise gcmd.error("Unknown Feather UI test ACTION=%s" % action)
         try:
             feature = self.feature_manager.get("ui_test")
+            if action == "PROFILE_START":
+                feature.start_cpu_profile(gcmd, gcmd.get("DURATION", "10"))
+                return
+            if action == "MEMORY":
+                feature.memory_report(gcmd, int(gcmd.get_int("TRIM", 1)) != 0,
+                                      int(gcmd.get_int("ATTRIBUTE", 0)) != 0)
+                return
             feature.run(
                 gcmd, str(gcmd.get("SUITE", "FULL")).strip().upper(),
                 str(gcmd.get("MATERIAL", "")).strip(),
                 int(gcmd.get_int("CONFIRM", 0)),
                 str(gcmd.get("CASES", "")).strip(),
-                str(gcmd.get("CAPTURE_INTERVAL", "0")).strip())
+                str(gcmd.get("CAPTURE_INTERVAL", "0")).strip(),
+                bool(gcmd.get_int("CAPTURE", 1)))
         except Exception as exc:
             raise gcmd.error(str(exc))
 
@@ -815,52 +843,25 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         gcmd.respond_info("Feather theme refreshed: %s" % name)
 
     def _process_touch_events(self, eventtime):
-        try:
-            data = os.read(self.renderer.event_fd, 4096).decode("ascii")
-        except OSError as exc:
-            logging.warning("[feather_screen] touch read failed: %s", exc)
-            return
-        except UnicodeDecodeError as exc:
-            logging.warning("[feather_screen] invalid touch event data: %s", exc)
-            return
-        lines = data.split("\n")
-        lines[0] = self.event_partial + lines[0]
-        self.event_partial = lines.pop()
-        if len(self.event_partial) > MAX_TOUCH_EVENT:
-            logging.warning("[feather_screen] oversized partial touch event discarded")
-            self.event_partial = ""
-        for line in self._coalesce_model_preview_moves(lines):
-            receipt = parse_render_receipt(line)
-            if receipt is not None:
-                self._model_preview_render_receipt(receipt)
-                self._notify_features(
-                    "on_render_receipt", receipt, eventtime)
-            elif line.startswith("render "):
-                logging.warning(
-                    "[feather_screen] invalid render receipt discarded: %r",
-                    line[:MAX_TOUCH_EVENT])
-            elif line == "touch-device connected":
-                self._handle_touch_device_status(True)
-            elif line == "touch-device unavailable":
-                self._handle_touch_device_status(False)
-            elif line.startswith("touch-device "):
-                logging.warning(
-                    "[feather_screen] invalid touch device status: %r",
-                    line[:MAX_TOUCH_EVENT])
-            elif line.startswith("touch "):
-                self._handle_continuous_touch(line)
-            elif line.startswith("button "):
-                self._handle_button_feedback(line)
-            elif line.startswith("tap "):
+        events = self.renderer.process_events(eventtime)
+        for event in self._coalesce_model_preview_moves(events):
+            if isinstance(event, RenderReceipt):
+                self._model_preview_render_receipt(event)
+                self._notify_features("on_render_receipt", event, eventtime)
+            elif isinstance(event, TouchDeviceEvent):
+                self._handle_touch_device_status(event.available)
+            elif isinstance(event, TouchEvent):
+                self._handle_continuous_touch(event)
+            elif isinstance(event, ButtonEvent):
+                self._handle_button_feedback(event)
+            elif isinstance(event, TapEvent):
                 now = self.reactor.monotonic()
                 idle_for = max(0.0, now - self.last_touch_time)
-                raw_action = line[4:].strip()
-                decode = getattr(self.renderer, "decode_action", lambda value: value)
-                action = decode(raw_action)
+                action = event.action
                 logging.info(
                     "[feather_screen] touch action=%s page=%s dimmed=%s "
                     "idle=%.1fs command_depth=%d pending=%s",
-                    action if action is not None else raw_action,
+                    action if action is not None else event.wire,
                     self.page.name, self.dimmed, idle_for,
                     getattr(self, "command_depth", 0), self.pending_action)
                 self.last_touch_time = now
@@ -871,13 +872,14 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 if action is not None:
                     self._handle_touch_action(action)
                 else:
-                    logging.info("[feather_screen] stale touch ignored: %s", raw_action)
+                    logging.info("[feather_screen] stale touch ignored: %s", event.wire)
 
     def _show_touch_unavailable(self):
         if (self.boot_screen_held
                 or self.touch_available is not False
                 or self._find_dialog(ScreenDialog.TOUCH_UNAVAILABLE) is not None
                 or self.system_shutdown_active
+                or self._state_screen() is not None
                 or not self.renderer.touch_warning_allowed):
             return False
         # The warning must also reach a frozen error screen. It then owns the
@@ -912,20 +914,13 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         # Klipper keeps its final screen as the only display owner.
         if error is not None and error.content["terminal"]:
             self.renderer.freeze_output()
+        else:
+            self._flush_recovery_result()
 
-    def _handle_continuous_touch(self, line):
-        fields = line.split()
-        if len(fields) != 5 or fields[2] not in ("begin", "move", "end"):
-            logging.warning("[feather_screen] invalid continuous touch event: %r",
-                            line[:MAX_TOUCH_EVENT])
-            return
-        raw_action, phase = fields[1], fields[2]
-        try:
-            x = max(0, min(799, int(fields[3])))
-            y = max(0, min(479, int(fields[4])))
-        except ValueError:
-            logging.warning("[feather_screen] invalid continuous coordinates")
-            return
+    def _handle_continuous_touch(self, event):
+        raw_action, phase, action = event.wire, event.phase, event.action
+        x = max(0, min(799, event.x))
+        y = max(0, min(479, event.y))
         now = self.reactor.monotonic()
         self.last_touch_time = now
 
@@ -933,8 +928,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             if phase == "end":
                 self.joystick_suppressed = None
             return
-        decode = getattr(self.renderer, "decode_action", lambda value: value)
-        action = decode(raw_action)
         semantic_action = (
             None if action is None else self._resolve_semantic_ui_action(action))
         if (self.page in (ScreenPage.MODEL_PREVIEW, ScreenPage.PRINT_PREVIEW)
@@ -974,6 +967,11 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 self.joystick_suppressed = raw_action
                 self._toast("HOME %s BEFORE MOVING" % required.upper())
                 return
+            region = self.renderer._shown_region(action)
+            if region is None:
+                self.joystick_suppressed = raw_action
+                return
+            self._joystick_geometry = move_ui.joystick_touch_geometry(self._move_page(), joystick_axis, region)
             self.joystick_action = action
         elif action is None or action != self.joystick_action:
             return
@@ -982,28 +980,24 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             logging.info("[feather_screen] continuous end action=%s", action)
             self.joystick.release()
             self.joystick_action = None
+            self._joystick_geometry = None
             self.joystick_cursor = None
-        elif joystick_axis == "xy":
-            self.joystick.set_xy(
-                x, y, now, JOYSTICK_XY_CENTER[0], JOYSTICK_XY_CENTER[1],
-                JOYSTICK_XY_RADIUS)
-            self.joystick_cursor = (action, x, y)
         else:
-            self.joystick.set_z(
-                y, now, JOYSTICK_Z_CENTER[1], JOYSTICK_Z_RADIUS)
-            self.joystick_cursor = (action, JOYSTICK_Z_CENTER[0], y)
+            (center_x, center_y), radius = self._joystick_geometry
+            if joystick_axis == "xy":
+                self.joystick.set_xy(x, y, now, center_x, center_y, radius)
+                self.joystick_cursor = (action, x, y)
+            else:
+                self.joystick.set_z(y, now, center_y, radius)
+                self.joystick_cursor = (action, center_x, y)
         self._start_joystick_timer()
         self._update_joystick_feedback(now, force=phase in ("begin", "end"))
 
-    def _handle_button_feedback(self, line):
-        fields = line.split()
-        if len(fields) != 3 or fields[2] not in ("down", "up"):
-            logging.warning("[feather_screen] invalid button event: %r", line[:MAX_TOUCH_EVENT])
-            return
-        action = self.renderer.decode_action(fields[1])
+    def _handle_button_feedback(self, event):
+        action = event.action
         if action is None:
             return
-        if fields[2] == "down":
+        if event.pressed:
             self.last_touch_time = self.reactor.monotonic()
             self._wake_if_dimmed()
             self.renderer.flash_button(action)
@@ -1141,8 +1135,12 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             return
         owner = None
         dialog = self._current_dialog()
+        network_content = (self._network_page_content(self.page)
+                           if dialog is None and self.page in NETWORK_SELECTION_PAGES else None)
         if dialog is not None:
-            semantic_action = None
+            semantic_action = self._current_dialog_instance().resolve_action(action)
+        elif network_content is not None:
+            semantic_action = network_content[0].resolve_action(action)
         elif manager is not None and manager.owner_name(self.page) is not None:
             try:
                 owner, semantic_action = manager.resolve_semantic_action(
@@ -1162,11 +1160,10 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 "timelapse.wait.cancel", "operation.cancel.confirm"):
             logging.info("[feather_screen] action already in progress=%s", action)
             return
-        allowed = (self._dialog_action_allowed(dialog, action)
-                   if dialog is not None else
-                   owner.allows_action(self.page, action)
-                   if owner is not None else
-                   self._action_allowed(self.page, action))
+        allowed = dialog is None and (
+            owner.allows_action(self.page, action)
+            if owner is not None else
+            self._action_allowed(self.page, action))
         if semantic_action is None and not allowed:
             logging.info("[feather_screen] ignored action=%s page=%s",
                          action, self.page.name)
@@ -1182,11 +1179,13 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                     action)
                 self._toast("UNAVAILABLE DURING PRINT")
                 return
-            if dialog is not None and action == "coldpull.cancel":
-                self._open_operation_cancel(self.page)
-            elif semantic_action is not None:
-                if owner is not None:
+            if semantic_action is not None:
+                if dialog == ScreenDialog.NUMERIC_INPUT:
+                    self._current_dialog_instance().content["handle"](semantic_action.wire_id)
+                elif owner is not None:
                     owner.handle_semantic_action(self.page, semantic_action)
+                elif network_content is not None:
+                    self._handle_network_ui_action(semantic_action)
                 else:
                     self._dispatch_semantic_ui_action(semantic_action)
             elif action == "nav.back":
@@ -1216,9 +1215,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 self._cancel_delayed_tasks()
                 self._show_page(ScreenPage.CONTROL_MOVE)
             elif action == "nav.heat":
-                self.heat_return_page = self.page
-                self._cancel_delayed_tasks()
-                self._show_page(ScreenPage.CONTROL_HEAT)
+                self._open_heat()
             elif action == "nav.filament":
                 self._open_filament(False)
             elif action == "nav.calibration":
@@ -1254,42 +1251,16 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 self._handle_operation_cancel_action(action)
             elif action.startswith("print."):
                 self._handle_print_action(action)
-            elif action.startswith("more."):
-                self._handle_more_action(action)
             elif action.startswith("exclude."):
                 self._handle_exclude_action(action)
-            elif action.startswith("heat."):
-                self._handle_heat_action(action)
             elif action.startswith("recovery."):
                 self._handle_recovery_action(action)
-            elif action.startswith("prompt."):
-                self._handle_action_prompt_action(action)
-            elif action in ("message.prev", "message.next"):
-                current = self._current_dialog_instance()
-                if current is not None:
-                    current.page = max(0, current.page
-                                       + (-1 if action.endswith("prev") else 1))
-                self._render_dialog()
-            elif action.startswith("error."):
-                self._handle_error_action(action)
             elif action.startswith("update."):
                 self.update_notification.handle_action(action)
             elif (action.startswith("net.")
                   or (self.page == ScreenPage.WIFI_PASSWORD
-                      and is_keyboard_action(action))):
+                      and keyboard_ui.is_keyboard_action(action))):
                 self._handle_network_action(action)
-            elif action in ("shaper.save.confirm", "shaper.leave.confirm") and dialog == ScreenDialog.MESSAGE:
-                self.feature_manager.get("calibration").confirm_shaper_action(action.split(".")[1])
-            elif action == "mesh.save":
-                self._require_idle()
-                mesh_status = (self.bed_mesh.get_status(now)
-                               if getattr(self, "bed_mesh", None) is not None
-                               else {})
-                if mesh_status.get("profile_name") != "auto":
-                    raise RuntimeError("The auto bed mesh is no longer active")
-                self._restart_klipper("SAVE_CONFIG")
-            elif action == "message.ok":
-                self._close_dialog(ScreenDialog.MESSAGE)
             elif action.startswith("timelapse."):
                 self._handle_timelapse_action(action)
         except Exception as exc:
@@ -1302,9 +1273,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 self._run_script(
                     "_TIMELAPSE_START_CONTINUE", show_notice=False)
                 self._sync_timelapse_wait_page()
-        elif action == "timelapse.wait.cancel":
-            self._close_dialog(ScreenDialog.MESSAGE)
-            self._request_print_cancel(confirmed=True)
 
     def _action_allowed(self, page, action):
         if action in EXACT_ACTIONS.get(page, ()):
@@ -1312,28 +1280,115 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         return ((page == ScreenPage.FILE_BROWSER and action.startswith("file.item"))
                 or (page == ScreenPage.EXCLUDE_MODEL and action.startswith("exclude.select."))
                 or (page == ScreenPage.WIFI_SCAN and action.startswith("net.item"))
-                or (page == ScreenPage.WIFI_PASSWORD and is_keyboard_action(action)))
+                or (page == ScreenPage.WIFI_PASSWORD and keyboard_ui.is_keyboard_action(action)))
 
     def _new_page_surface(self):
         from feather.screen.composition import PaintSurface
 
-        return PaintSurface(self._paint_page, accepts_deltas=lambda:
-            not self._blocking_operation_active()
-            and not getattr(self, "system_shutdown_active", False)
-            and not getattr(self, "restart_pending", False)
-            and getattr(self, "print_state", None) != PrintState.INACTIVE
-            and not (getattr(self, "file_scan_loading", False)
-                     and self.page == ScreenPage.FILE_BROWSER))
+        return PaintSurface(self._paint_page, accepts_deltas=True)
 
     def _ensure_screen_root(self):
         root = getattr(self, "_screen_root", None)
         if root is None:
             from ui import Rect, ScreenRoot
 
+            self._page_surface = self._new_page_surface()
             root = self._screen_root = ScreenRoot(
-                self.renderer, self._new_page_surface(),
-                Rect(0, 0, 800, 480), AppPage.SCREEN_ROOT, chrome=False)
+                self.renderer, self._page_surface,
+                Rect(0, 0, 800, 480), AppPage.SCREEN_ROOT,
+                select_content=self._screen_content, write_content=self._write_page_values)
         return root
+
+    def _screen_content(self):
+        """Return what the screen shows now, with its title and back button.
+
+        The screen root asks before every paint, as the page painter decided
+        at paint time. A state screen and a declarative page are the content
+        themselves, a feature's page when it has one; the painter surface draws
+        the other feature pages and imperative pages.
+        """
+        if self.page == ScreenPage.FILE_BROWSER:
+            self._ensure_file_entries()
+        state_screen = self._state_screen()
+        if state_screen is not None:
+            return state_screen.page, state_screen.title, False
+        if self.page in NETWORK_SELECTION_PAGES:
+            return self._network_page_content(self.page)
+        manager = getattr(self, "feature_manager", None)
+        if manager is not None and manager.owner_name(self.page) is not None:
+            content = manager.get_for_page(self.page).page_content(self.page)
+            if content is not None:
+                return content
+        elif self.page == ScreenPage.IDLE_HOME:
+            if self._find_dialog(ScreenDialog.RENDER_ERROR) is not None:
+                return state_ui.render_error_background(), None, False
+            return self._home_content()
+        elif self.page == ScreenPage.CONTROL_HEAT:
+            return self._heat_content()
+        elif self.page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
+            return self._print_content()
+        elif self._model_preview_shown():
+            return self._model_preview_content()
+        elif self.page == ScreenPage.OPERATION_CANCEL:
+            return self._cancel_content()
+        elif self.page in (ScreenPage.RECOVERY_PROMPT, ScreenPage.RECOVERY_CONFIRM):
+            return self._recovery_content()
+        elif self.page == ScreenPage.FILE_CONFIRM:
+            return self._file_confirm_content()
+        elif self.page == ScreenPage.FILE_BROWSER:
+            return self._file_browser_content()
+        elif self.page == ScreenPage.EXCLUDE_MODEL:
+            return self._exclude_content()
+        elif self.page == ScreenPage.CONTROL_MOVE:
+            return self._move_content()
+        return self._page_surface, None, False
+
+    def _model_preview_shown(self):
+        return (self.page in (ScreenPage.MODEL_PREVIEW, ScreenPage.PRINT_PREVIEW)
+                and getattr(self, "model_preview", None) is not None)
+
+    def _write_page_values(self):
+        """Inside the screen root's paint (its write_content): write the current
+        values of the declarative page the screen shows, when a render or a page
+        timer asked for them. A frame loop may take the screen's tree between
+        transactions, so the page's state changes only inside one."""
+        due, self._page_values_due = getattr(self, "_page_values_due", False), False
+        state_screen = self._state_screen()
+        if state_screen is not None:
+            state_screen.page.state.update(state_screen.values)
+            return
+        manager = getattr(self, "feature_manager", None)
+        if manager is not None and manager.owner_name(self.page) is not None:
+            if due:
+                manager.get_for_page(self.page).write_page_values(self.page)
+            return
+        if self.page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
+            # The printing page's loader turns between due writes.
+            self._write_print_values(self.reactor.monotonic(), due)
+        elif self._model_preview_shown():
+            self._write_model_preview_values(due)
+        elif self.page == ScreenPage.EXCLUDE_MODEL:
+            # What a dialog over the page changed shows when it closes, with no render of the page.
+            self._write_exclude_values()
+        elif not due:
+            return
+        elif self.page in NETWORK_SELECTION_PAGES:
+            self._write_network_page(self.page)
+        elif self.page == ScreenPage.IDLE_HOME:
+            if self._find_dialog(ScreenDialog.RENDER_ERROR) is None:
+                self._write_dashboard(self.reactor.monotonic())
+        elif self.page == ScreenPage.CONTROL_HEAT:
+            self._write_heat_values(self.reactor.monotonic())
+        elif self.page == ScreenPage.OPERATION_CANCEL:
+            self._write_cancel_values()
+        elif self.page == ScreenPage.RECOVERY_PROMPT:
+            self._write_recovery_values()
+        elif self.page == ScreenPage.FILE_CONFIRM:
+            self._write_file_confirm_values()
+        elif self.page == ScreenPage.FILE_BROWSER:
+            self._write_file_browser_values()
+        elif self.page == ScreenPage.CONTROL_MOVE:
+            self._write_move_values()
 
     def _current_dialog_instance(self):
         root = getattr(self, "_screen_root", None)
@@ -1367,7 +1422,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         for layer in tuple(root.layers):
             root.close(layer, paint=False)
 
-    def _show_dialog(self, dialog, page=None, *, content):
+    def _show_dialog(self, dialog, page=None, *, content, paint=True):
         if not isinstance(dialog, ScreenDialog):
             raise TypeError("screen dialog must be a ScreenDialog member")
         spec = DIALOGS[dialog]
@@ -1382,9 +1437,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         from feather.screen.composition import DialogInstance
 
         instance = DialogInstance(
-            dialog, content, self._paint_dialog, getattr(self, spec.painter),
-            set(spec.actions).union(spec.content_actions(content)), spec.priority,
-            paint_key=self._dialog_paint_key(dialog, content))
+            dialog, content, spec.priority, getattr(self, spec.page)(content), backdrop=spec.backdrop)
         # Covered instances return when the new dialog closes; replaced
         # instances are closed and cannot return.
         on_top = next((layer for layer in root.layers if DIALOGS[layer.kind].stays_on_top), None)
@@ -1401,41 +1454,32 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         if page is not None and page != self.page:
             self._show_page(page)
         self._sync_dialog_layers()
-        if not instance.suspended:
+        if paint and not instance.suspended:
             root.paint()
         return instance
 
-    def _close_dialog(self, dialog):
+    def _close_dialog(self, dialog, *, paint=True):
         root = self._ensure_screen_root()
         instance = (next((layer for layer in reversed(root.layers)
                           if layer.kind == dialog), None)
                     if isinstance(dialog, ScreenDialog) else dialog)
         was_visible = instance in root.visible_layers
         if instance is not None and root.close(instance, paint=False):
+            if paint and self.page == ScreenPage.NETWORK_PROGRESS:
+                self._render_network_progress(paint=False)
             self._sync_dialog_layers()
-            if was_visible or self.page != ScreenPage.OPERATION_CANCEL:
+            if paint and (was_visible or self.page != ScreenPage.OPERATION_CANCEL):
                 root.paint()
 
     def _render_dialog(self):
-        root = self._ensure_screen_root()
-        current = self._current_dialog_instance()
-        if current is not None:
-            if current.node.paint_key is None:
-                root.invalidate(current.node)
-            root.paint()
+        if self._current_dialog_instance() is not None:
+            self._ensure_screen_root().paint()
 
-    def _paint_dialog(self, instance):
-        if not self.renderer.retaining_background and instance.kind != ScreenDialog.PRINT_MORE:
-            self.renderer.invalidate_footer()
-            self.renderer.send((self.renderer.modal_scrim(),))
-        instance.painter(instance)
+    def _numeric_input_page(self, content):
+        return content["page"]
 
-    def _render_touch_unavailable(self, instance):
-        self.renderer.touch_unavailable_modal()
-
-    def _dialog_action_allowed(self, dialog, action):
-        instance = self._current_dialog_instance()
-        return instance is not None and instance.kind == dialog and action in instance.actions
+    def _touch_unavailable_page(self, content):
+        return dialog_ui.touch_unavailable_page()
 
     def _show_page(self, page):
         if not isinstance(page, ScreenPage):
@@ -1443,11 +1487,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         if getattr(getattr(self, "renderer", None), "output_frozen", False):
             return
         self._cancel_file_preview()
-        # A complete surface repaint removes every visual toast and commits a
-        # cleared overlay hitbox layer, so its controller state must not outlive
-        # that surface generation.
-        self.toast_until = 0.0
-        self.toast_message = ""
+        # A toast belongs to the page it was shown over; the page's paint below draws the screen without it.
+        self._hide_toast(redraw=False)
         manager = getattr(self, "feature_manager", None)
         feature = None
         if manager is not None and manager.owner_name(page) is not None:
@@ -1484,32 +1525,59 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.page = page
         root = getattr(self, "_screen_root", None)
         if root is not None and old_page != page:
-            root.replace_content(self._new_page_surface())
+            numeric = next((layer for layer in root.layers if layer.kind == ScreenDialog.NUMERIC_INPUT), None)
+            if numeric is not None:
+                self._close_dialog(numeric, paint=False)
+            if old_page == ScreenPage.NETWORK_PROGRESS:
+                self._close_dialog(ScreenDialog.NETWORK_PROGRESS, paint=False)
+            elif old_page == ScreenPage.CONTROL_HEAT:
+                self._close_dialog(ScreenDialog.HEAT_TARGET, paint=False)
+            self._page_surface = self._new_page_surface()
         self._notify_features("on_page_changed", old_page, page)
-        self._render_screen(feature=feature)
+        if page == ScreenPage.FILE_BROWSER:
+            self._render_file_browser()
+        else:
+            self._render_screen(feature=feature)
         update_notification = getattr(self, "update_notification", None)
         if update_notification is not None:
             update_notification.on_page_changed(old_page, page)
 
+    def _paint_page_values(self, receipt=None, receipt_phase="presented"):
+        """Paint the shown page with its current values: the paint writes them
+        inside the screen's transaction."""
+        self._page_values_due = True
+        return self._ensure_screen_root().paint(receipt=receipt, receipt_phase=receipt_phase)
+
     def _render_screen(self, feature=None, force=False):
         root = self._ensure_screen_root()
+        self._page_values_due = True
+        if self.page == ScreenPage.NETWORK_PROGRESS:
+            self._render_network_progress(paint=False)
         self._sync_dialog_layers()
         root.invalidate()
         accepted = root.paint(force=force)
         self._show_touch_unavailable()
         return accepted
 
-    def _paint_page(self, feature=None):
+    def _state_screen(self):
+        """The state screen that covers the page now, with its values, or None."""
         if getattr(self, "system_shutdown_active", False):
-            self.renderer.startup_modal("FORGE-X", "SHUTTING DOWN", critical=True)
-            return
+            return StateScreen(state_ui.startup_page(), None, state_ui.startup_values("FORGE-X", "SHUTTING DOWN"))
         if getattr(self, "busy_message", None):
-            self.renderer.loader(self.busy_message, getattr(self, "busy_phase", 0))
-            return
+            return StateScreen(state_ui.loader_page(), state_ui.LOADER_TITLE,
+                               state_ui.loader_values(self.busy_message, getattr(self, "busy_phase", 0)))
         if (getattr(self, "print_state", None) == PrintState.INACTIVE
                 or getattr(self, "restart_pending", False)):
-            self._render_startup_modal()
-            return
+            detail = ("RESTART IN PROGRESS - DISPLAY MAY PAUSE" if getattr(self, "startup_restarting", False)
+                      else "INITIALIZING PRINTER SERVICES")
+            return StateScreen(state_ui.startup_page(), None, state_ui.startup_values(
+                "INITIALIZING KLIPPER", detail, getattr(self, "startup_phase", 0)))
+        if self._file_scan_shown():
+            return StateScreen(state_ui.loader_page(), state_ui.LOADER_TITLE,
+                               state_ui.loader_values(self._file_loading_label(), self.file_scan_phase))
+        return None
+
+    def _paint_page(self, feature=None):
         page = self.page
         if feature is None:
             manager = getattr(self, "feature_manager", None)
@@ -1517,46 +1585,23 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 feature = manager.get_for_page(page)
         if feature is not None:
             feature.render(page)
-        elif page == ScreenPage.IDLE_HOME:
-            self._render_home()
         elif page == ScreenPage.MAIN_MENU:
             self._render_main_menu()
         elif page == ScreenPage.CONTROL_HOME:
             self._render_control_home()
-        elif page == ScreenPage.FILE_BROWSER:
-            self._render_file_browser()
-        elif page in (ScreenPage.MODEL_PREVIEW, ScreenPage.PRINT_PREVIEW):
-            self._render_model_preview()
-        elif page == ScreenPage.FILE_CONFIRM:
-            self._render_file_confirm()
-        elif page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
-            self._render_print_page()
-        elif page == ScreenPage.EXCLUDE_MODEL:
-            self._render_exclude_model()
         elif page == ScreenPage.TIMELAPSE_WAIT:
             self._render_timelapse_wait()
-        elif page == ScreenPage.CONTROL_MOVE:
-            self._render_move()
-        elif page == ScreenPage.CONTROL_HEAT:
-            self._render_heat()
-        elif page == ScreenPage.NETWORK_HOME:
-            self._render_network_home()
-        elif page == ScreenPage.WIFI_SCAN:
-            self._render_wifi_scan()
         elif page == ScreenPage.WIFI_PASSWORD:
             self._render_keyboard()
         elif page == ScreenPage.NETWORK_PROGRESS:
-            self._render_network_progress()
-        elif page == ScreenPage.RECOVERY_PROMPT:
-            self._render_recovery_prompt()
-        elif page == ScreenPage.RECOVERY_CONFIRM:
-            self._render_recovery_confirm()
-        elif page == ScreenPage.OPERATION_CANCEL:
-            self._render_cancel_confirm()
+            self.renderer.send(self.renderer.begin_page("Network"))
         elif page == ScreenPage.UPDATE_NOTIFICATION:
             self.update_notification.render()
 
     def _go_back(self):
+        if self._current_dialog() == ScreenDialog.HEAT_TARGET:
+            self._close_dialog(ScreenDialog.HEAT_TARGET)
+            return
         if self.page == ScreenPage.EXCLUDE_MODEL:
             self._show_page(self.page_for_print_state())
             return
@@ -1599,18 +1644,22 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         elif self.page == ScreenPage.NETWORK_HOME:
             self._show_page(getattr(
                 self, "network_parent_page", ScreenPage.MAIN_MENU))
+        elif self.page == ScreenPage.SETUP_NETWORK:
+            self.feature_manager.get("setup").go_to_intro("welcome")
         elif self.page == ScreenPage.MAIN_MENU:
             self._show_page(ScreenPage.IDLE_HOME)
         elif self.page == ScreenPage.CONTROL_HEAT:
-            self._show_page(getattr(
-                self, "heat_return_page", ScreenPage.CONTROL_HOME))
+            return_page = getattr(self, "heat_return_page", ScreenPage.CONTROL_HOME)
+            if return_page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
+                return_page = self.page_for_print_state()
+            self._show_page(return_page)
         elif self.page == ScreenPage.CONTROL_MOVE:
             self._show_page(getattr(
                 self, "move_return_page", ScreenPage.CONTROL_HOME))
         elif self.page == ScreenPage.RECOVERY_CONFIRM:
             self._show_page(ScreenPage.RECOVERY_PROMPT)
         elif self.page in (ScreenPage.WIFI_SCAN, ScreenPage.WIFI_PASSWORD):
-            self._show_page(ScreenPage.NETWORK_HOME if self.page == ScreenPage.WIFI_SCAN
+            self._show_page(self._network_home_page() if self.page == ScreenPage.WIFI_SCAN
                             else ScreenPage.WIFI_SCAN)
         else:
             self._show_page(ScreenPage.IDLE_HOME)
@@ -1692,7 +1741,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
 
     def _adopt_external_operation(self, frame_id, context_type):
         kinds = {
-            "bed_screws": "screws", "auto_bed_level": "mesh",
+            "bed_screws": "screws", "bed_screws_cooldown": "screws",
+            "bed_screws_repeat": "screws", "auto_bed_level": "mesh",
             "bed_level": "mesh", "pid_bed": "pid_bed",
             "pid_extruder": "pid_extruder", "input_shaper": "shaper",
             "z_offset": "z", "recovery": "recovery",
@@ -1720,6 +1770,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                        and self.page in (ScreenPage.CALIBRATION_CONFIRM, ScreenPage.CALIBRATION_RESULT))
         recovery_page = (kind == "recovery" and self.page in (
             ScreenPage.RECOVERY_PROMPT, ScreenPage.RECOVERY_CONFIRM))
+        # A local recovery already owns CALIBRATION_PROGRESS and finishes
+        # through _run_recovery. Adopt only genuinely external operations.
         if self.page not in pages and not (shaper_page or recovery_page):
             return
         try:
@@ -1730,7 +1782,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                     or self.feature_manager.input_blocked):
                 return
             self.feature_manager.get("calibration").begin_external(
-                frame_id, kind)
+                frame_id, kind, context_type)
         except Exception:
             # A display failure must never abort the externally run macro.
             logging.exception("[feather_screen] unable to show external operation")
@@ -1796,7 +1848,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             "revision": int(status.get("revision", 0)),
         }
 
-    def _operation_context_text(self, eventtime=None, status=None):
+    def _operation_context_parts(self, eventtime=None, status=None):
         if status is None:
             status = self._operation_context_status(eventtime)
         parts = [str(name).strip().upper()
@@ -1804,20 +1856,24 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         state = status["current_state"]
         if state is not None and str(state).strip():
             parts.append(str(state).strip().upper())
-        return " -> ".join(parts)
+        return tuple(parts)
 
-    def _display_status_text(self, eventtime=None, status=None):
+    def _operation_context_text(self, eventtime=None, status=None):
+        return " -> ".join(self._operation_context_parts(eventtime, status))
+
+    def _display_status_parts(self, eventtime=None, status=None):
+        # The printing pages show the print's operation path, else its state.
         if status is None:
             status = self._operation_context_status(eventtime)
         if "print" in status["context_types"]:
-            operation = self._operation_context_text(status=status)
+            operation = self._operation_context_parts(status=status)
             if operation:
                 return operation
-        return {
+        return ({
             PrintState.PREPARING: "PREPARING",
             PrintState.PAUSED: "PAUSED",
             PrintState.PRINTING: "PRINTING",
-        }.get(getattr(self, "print_state", None), "PRINTING")
+        }.get(getattr(self, "print_state", None), "PRINTING"),)
 
     def _build_safety_registry(self):
         registry = SafetyRegistry(excluded_routes=(ScreenPage.IDLE_HOME,))
@@ -2047,8 +2103,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         return bool(getattr(self, "busy_message", None))
 
     def _page_paint_allowed(self, *pages):
-        """Filter page subscriptions; the screen root owns output visibility."""
-        return self.page in pages
+        """A loader replaces the page; only its own tick should paint it."""
+        return self.page in pages and not self._blocking_operation_active()
 
     def _run_blocking_gcode(self, command, message, next_page=None):
         """Run a command behind the loader.
@@ -2089,34 +2145,25 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                     self._show_page(page)
 
     def _hide_toast(self, redraw=True):
+        """Hide the toast: the screen draws what lies beneath it, or, without
+        redraw, the caller's next paint does. The renderer's screen owns whether
+        one shows (a UI test shows one with no expiry), so it is always asked."""
         active = bool(self.toast_until or self.toast_message)
         self.toast_until = 0.0
         self.toast_message = ""
-        if not active:
-            return False
-
-        if (redraw
-                and getattr(self, "print_state", None) != PrintState.DESTROYED
-                and getattr(self, "page", None) is not None):
-            # TODO: Render toasts as transient visual overlays and restore only
-            # their dirty rectangle from the base backbuffer instead of
-            # redrawing the page.
-            self._show_page(self.page)
-        else:
-            clear_hitbox = getattr(
-                getattr(self, "renderer", None), "clear_toast_hitbox", None)
-            if clear_hitbox is not None:
-                clear_hitbox()
-        return True
+        renderer = getattr(self, "renderer", None)
+        if renderer is None:
+            return active
+        paint = redraw and getattr(self, "print_state", None) != PrintState.DESTROYED
+        return renderer.hide_toast(paint=paint) or active
 
     def _toast(self, message):
-        if self.toast_until or self.toast_message:
-            self._hide_toast()
+        # The screen shows the new toast in place of the old one.
         self.toast_until = self.reactor.monotonic() + 2.0
         self.toast_message = str(message)
         self.renderer.toast(self.toast_message)
 
-    def _show_message(self, message, return_page, actions=None, title=None):
+    def _show_message(self, message, return_page, actions=None, title=None, *, tone="info", min_height=None):
         recovery = self._classify_error(message)
         if recovery is not None:
             self._show_error(message, "runtime", recovery)
@@ -2124,8 +2171,10 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         return self._show_dialog(ScreenDialog.MESSAGE, page=return_page, content={
             "message": str(message),
             "title": None if title is None else str(title),
+            "tone": tone,
+            "min_height": min_height,
             "actions": tuple(actions) if actions is not None
-                       else (("message.ok", "OK", "enabled"),),
+                       else ((dialog_ui.OK, "OK", "enabled"),),
         })
 
     def _show_print_result(self, message, title):
@@ -2134,22 +2183,17 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             dialog.content["print_result"] = True
         return dialog
 
-    def _render_message(self, instance):
-        content = instance.content
+    def _message_page(self, content):
         message, actions = content["message"], content["actions"]
         save_mesh = any(
-            action == "mesh.save"
+            action == dialog_ui.SAVE_MESH
             for action, _label, _state in actions)
         title = (content["title"] or
                  ("Save bed mesh?" if save_mesh else "Message"))
-        title_only = not message
-        commands = self.renderer.dialog(
+        height = content.get("min_height") or (220 if message else 194)
+        return dialog_ui.dialog_page(
             title, (message,) if message else (), actions,
-            x=90, y=143 if title_only else 130, width=620,
-            height=194 if title_only else 220, tone="info",
-            page=instance.page,
-            page_actions=("message.prev", "message.next"))
-        self.renderer.send(commands)
+            width=620 if message else 480, height=height, tone=content.get("tone", "info"))
 
     @staticmethod
     def _classify_error(message, category=""):
@@ -2182,14 +2226,13 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             "terminal": terminal,
         })
 
-    def _render_error(self, instance):
-        content = instance.content
+    def _error_page(self, content):
         message = " ".join(content["message"].split())
         lines = None
         dialog_width = 480
         if content["recovery"] == "firmware_restart":
             advice = "Check the printer, then restart the MCU."
-            buttons = (("error.firmware_restart",
+            buttons = ((dialog_ui.FIRMWARE_RESTART,
                         "FIRMWARE RESTART", "danger"),)
             title = "MCU RESTART REQUIRED"
             if content.get("category") == "shutdown":
@@ -2227,7 +2270,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                               "firmware.")
         elif content["recovery"] == "restart":
             advice = "Correct the issue, then restart Klipper."
-            buttons = (("error.restart", "RESTART", "danger"),)
+            buttons = ((dialog_ui.RESTART, "RESTART", "danger"),)
             title = "KLIPPER ERROR"
         else:
             advice = "Waiting for Klipper to reconnect."
@@ -2235,35 +2278,54 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             title = "KLIPPER IS NOT READY"
         if lines is None:
             lines = (message, advice)
-        commands = self.renderer.dialog(
-            title, lines, buttons,
-            x=160, y=130, width=dialog_width, height=220, tone="danger",
-            page=instance.page,
-            page_actions=("error.prev", "error.next"))
-        self.renderer.prioritize_next_batch("critical", "error-screen")
-        self.renderer.send(commands)
+        return dialog_ui.dialog_page(
+            title, lines, buttons, width=dialog_width, tone="danger")
 
-    def _handle_error_action(self, action):
-        if action in ("error.prev", "error.next"):
-            current = self._current_dialog_instance()
-            if current is not None:
-                current.page = max(0, current.page
-                                   + (-1 if action.endswith("prev") else 1))
-            was_frozen = self.renderer.output_frozen
-            if was_frozen:
-                self.renderer.thaw_output()
-            self._render_dialog()
-            if was_frozen:
+    def _turn_dialog_page(self, action):
+        instance = self._current_dialog_instance()
+        # A frozen error screen still turns its pages: the thaw admits this one paint.
+        frozen = self.renderer.output_frozen
+        if frozen:
+            self.renderer.thaw_output()
+        try:
+            self._ensure_screen_root().write_layer(instance, state_action_values(instance.node.state, action))
+        finally:
+            if frozen:
                 self.renderer.freeze_output()
-            return
-        commands = {
-            "error.restart": "RESTART",
-            "error.firmware_restart": "FIRMWARE_RESTART",
-        }
-        command = commands.get(action)
-        if command is None:
-            return
-        self._restart_klipper(command)
+
+    def _handle_dialog_action(self, route):
+        if route == DialogRoute.OK:
+            self._close_dialog(ScreenDialog.MESSAGE)
+        elif route == DialogRoute.RENDER_HOME:
+            self._page_values_due = True
+            self._close_dialog(ScreenDialog.RENDER_ERROR)
+        elif route == DialogRoute.RESTART:
+            self._restart_klipper("RESTART")
+        elif route == DialogRoute.FIRMWARE_RESTART:
+            self._restart_klipper("FIRMWARE_RESTART")
+        elif route == DialogRoute.SAVE_MESH:
+            self._require_idle()
+            mesh_status = (self.bed_mesh.get_status(self.reactor.monotonic())
+                           if getattr(self, "bed_mesh", None) is not None
+                           else {})
+            if mesh_status.get("profile_name") != "auto":
+                raise RuntimeError("The auto bed mesh is no longer active")
+            self._restart_klipper("SAVE_CONFIG")
+        elif route == DialogRoute.EXCLUDE_MODELS:
+            self._exclude_confirmed_models()
+        elif route == DialogRoute.CANCEL_HELD_PRINT:
+            self._close_dialog(ScreenDialog.MESSAGE)
+            self._request_print_cancel(confirmed=True)
+        elif route in (DialogRoute.RESET_WIFI_PASSWORD, DialogRoute.KEEP_WAITING_FOR_NETWORK,
+                       DialogRoute.CANCEL_NETWORK):
+            self._handle_network_action(route.value)
+        elif route == DialogRoute.CANCEL_COLD_PULL:
+            self._open_operation_cancel(self.page)
+        elif route in (DialogRoute.SETUP_APPLY, DialogRoute.SETUP_FINISH, DialogRoute.SETUP_SKIP):
+            self.feature_manager.get("setup").confirm_dialog(route)
+        else:
+            self.feature_manager.get("calibration").confirm_shaper_action(
+                "save" if route == DialogRoute.SAVE_SHAPER else "leave")
 
     def _restart_klipper(self, command):
         if not self._begin_restart_ui():
@@ -2285,6 +2347,17 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 pass
             self.timer = None
         self._start_pre_ready_ui(restarting=True)
+        return True
+
+    def _cancel_restart_ui(self):
+        """Restore normal screen updates when a requested restart did not happen."""
+        if not self.restart_pending:
+            return False
+        self.restart_pending = False
+        self.startup_restarting = False
+        self._stop_startup_animation()
+        if self.timer is None:
+            self.timer = self.reactor.register_timer(self._update, self.reactor.NOW)
         return True
 
     def _begin_system_shutdown(self):
@@ -2352,52 +2425,66 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             return eventtime + REFRESH_TIME
         self._sync_timelapse_wait_page()
         self._poll_usb_storage(eventtime)
+        self._release_stale_file_entries()
         self._update_operation_context(eventtime)
+        if getattr(self, "_setup_startup_pending", False):
+            self._setup_startup_pending = False
+            if (self.page == ScreenPage.IDLE_HOME and not self._safety_print_active(eventtime)
+                    and not self._operation_context_status(eventtime).get("contexts")
+                    and self._current_dialog() is None):
+                self.feature_manager.get("setup").startup()
         if manager is not None:
             manager.update(eventtime)
         emergency_refreshed = self._refresh_emergency_stop(eventtime)
         self._reconcile_pending_action(eventtime, state, virtual_sd_active)
-        if self._current_dialog() == ScreenDialog.ACTION_PROMPT:
-            if self._action_prompt_has_temperature_status() and not emergency_refreshed:
-                self._render_dialog()
-        # Keep polling printer state, but defer hidden page preparation.
-        if self._current_dialog() is None:
-            if self.page == ScreenPage.OPERATION_CANCEL:
-                if getattr(self, "cancel_mode", None) == "pending":
-                    self._update_cancel_progress()
-            elif self.page == ScreenPage.TIMELAPSE_WAIT:
-                self._update_timelapse_wait()
-            elif (getattr(self, "file_scan_loading", False)
-                    and self.page == ScreenPage.FILE_BROWSER):
-                self.file_scan_phase = (self.file_scan_phase + 1) % 5
-                self._paint_file_loading(self.file_scan_source)
-            elif self.busy_message is not None:
-                self.busy_phase = (self.busy_phase + 1) % 5
-                self.renderer.loader(self.busy_message, self.busy_phase)
-            elif self.page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
-                self._update_print_progress(eventtime)
-            elif self.page == ScreenPage.PRINT_PREVIEW:
-                self._update_print_model_preview(eventtime)
-            elif self.page == ScreenPage.EXCLUDE_MODEL:
-                self._render_screen()
-            elif self.page == ScreenPage.IDLE_HOME:
-                self._update_dashboard(eventtime)
-            elif self.page == ScreenPage.CONTROL_MOVE:
-                self._update_move_status(eventtime)
-            elif self.page == ScreenPage.CONTROL_HEAT:
-                self._update_heat_status(eventtime)
-        if self.filament_sensor is not None:
-            sensor = self.filament_sensor.get_status(eventtime)
-            present = sensor.get("filament_detected")
-            if (self._filament_present is True and present is False and
-                    self.print_state == PrintState.PAUSED and
-                    self.page not in (ScreenPage.FILAMENT_MATERIAL, ScreenPage.FILAMENT_ACTION)):
-                self._open_filament(True)
-            self._filament_present = present
+        prompt = self._find_dialog(ScreenDialog.ACTION_PROMPT)
+        if (prompt is not None and prompt_titles.has_temperature_status(prompt.content)
+                and not emergency_refreshed):
+            self._refresh_status_prompt(prompt)
+        # The page's update, the status bar and the toast show in one frame:
+        # one transaction of the screen (none of them runs G-code, so nothing
+        # yields to the reactor while it is open).
+        with self._ensure_screen_root().transaction():
+            if manager is not None:
+                manager.update_view(eventtime)
 
-        self._refresh_status_bar(eventtime, state=state)
-        if self.toast_until and eventtime >= self.toast_until:
-            self._hide_toast()
+            # Keep polling printer state, but defer hidden page preparation.
+            if self._current_dialog() is None:
+                if self.page == ScreenPage.OPERATION_CANCEL:
+                    if getattr(self, "cancel_mode", None) == "pending":
+                        self._update_cancel_progress()
+                elif self.page == ScreenPage.TIMELAPSE_WAIT:
+                    self._update_timelapse_wait()
+                elif self.busy_message is not None:
+                    self.busy_phase = (self.busy_phase + 1) % state_ui.LOADER_STEPS
+                    self._ensure_screen_root().paint()
+                elif self._file_scan_shown():
+                    self.file_scan_phase = (self.file_scan_phase + 1) % state_ui.LOADER_STEPS
+                    self._ensure_screen_root().paint()
+                elif self.page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
+                    self._update_print_progress(eventtime)
+                elif self.page == ScreenPage.PRINT_PREVIEW:
+                    self._update_print_model_preview(eventtime)
+                elif self.page == ScreenPage.EXCLUDE_MODEL:
+                    self._render_screen()
+                elif self.page == ScreenPage.IDLE_HOME:
+                    self._update_dashboard(eventtime)
+                elif self.page == ScreenPage.CONTROL_MOVE:
+                    self._update_move_status(eventtime)
+                elif self.page == ScreenPage.CONTROL_HEAT:
+                    self._update_heat_status(eventtime)
+            if self.filament_sensor is not None:
+                sensor = self.filament_sensor.get_status(eventtime)
+                present = sensor.get("filament_detected")
+                if (self._filament_present is True and present is False and
+                        self.print_state == PrintState.PAUSED and
+                        self.page not in (ScreenPage.FILAMENT_MATERIAL, ScreenPage.FILAMENT_ACTION)):
+                    self._open_filament(True)
+                self._filament_present = present
+
+            self._refresh_status_bar(eventtime, state=state)
+            if self.toast_until and eventtime >= self.toast_until:
+                self._hide_toast()
         return eventtime + REFRESH_TIME
 
     def _refresh_status_bar(self, eventtime=None, *, state=None, style=None):
@@ -2415,13 +2502,9 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         extruder = self.extruder.get_status(eventtime)
         bed = self.heater_bed.get_status(eventtime)
         network = self.network_status.get("ip") or "Offline"
-        sampler = getattr(self, "cpu_usage", None)
-        cpu = sampler.get_percent(eventtime) if sampler is not None else None
-        system_stats = getattr(self, "system_stats", None)
-        memory = (system_stats.get_status(eventtime).get("mem_free_cache")
-                  if system_stats is not None else None)
-        self.renderer.footer(*footer_values(extruder, bed, cpu, memory, network, state, style),
-                             paint=self._current_dialog() is None)
+        sampler = getattr(self, "system_usage", None)
+        cpu, memory = sampler.get_usage(eventtime) if sampler is not None else (None, None)
+        self.renderer.footer(*footer_values(extruder, bed, cpu, memory, network, state, style))
 
     def _observed_print_state(self, eventtime, stats=None):
         if stats is None:
@@ -2504,10 +2587,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         monitor.resume(eventtime)
         if not monitor.tick(eventtime):
             return
-        self._invalidate_file_entries()
-        self.file_scan_token = getattr(self, "file_scan_token", 0) + 1
-        self.file_scan_loading = False
-        self.file_scan_source = None
+        self._drop_file_entries()
         if (not monitor.available
                 and getattr(self, "file_source", "internal") == "usb"):
             self.file_source = "internal"
@@ -2577,6 +2657,9 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 and self.page not in (ScreenPage.TIMELAPSE_WAIT,
                                       ScreenPage.OPERATION_CANCEL)):
             self._show_page(ScreenPage.TIMELAPSE_WAIT)
+        elif (old_state in ACTIVE_PRINT_STATES and new_state in ACTIVE_PRINT_STATES
+              and self.page == ScreenPage.CONTROL_HEAT):
+            pass
         elif new_state in (PrintState.PREPARING, PrintState.PRINTING):
             if (self.page not in (
                     ScreenPage.PRINTING, ScreenPage.TIMELAPSE_WAIT,
@@ -2648,8 +2731,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                         "THE NEW AUTO BED MESH IS ACTIVE FOR THIS SESSION. "
                         "SAVE IT TO PRINTER.CFG? KLIPPER WILL RESTART.",
                         ScreenPage.IDLE_HOME,
-                        actions=(("mesh.save", "SAVE & RESTART", "enabled"),
-                                 ("message.ok", "LATER", "enabled")))
+                        actions=((dialog_ui.SAVE_MESH, "SAVE & RESTART", "enabled"),
+                                 (dialog_ui.OK, "LATER", "enabled")))
                 else:
                     self._show_print_result(message, title)
             elif old_state == PrintState.INACTIVE:

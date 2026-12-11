@@ -22,7 +22,7 @@ Managed operations such as `START_PRINT`, `CLEAR_NOZZLE`, bed-mesh validation, f
   - **Parameters**:
     - `EXTRUDER_TEMP` (float, default: 230): Target extruder temperature used by `CLEAR_NOZZLE` (°C).
     - `BED_TEMP` (float, default: 80): Target bed temperature used by `CLEAR_NOZZLE` (°C).
-    - `CLEAN` (int, default: 1): Run `CLEAR_NOZZLE` before probing. With `CLEAN=0`, the macro skips cleaning, ignores `EXTRUDER_TEMP` and `BED_TEMP`, leaves the existing bed temperature target unchanged, homes the printer, and heats only the nozzle to `clear_cooldown_temp` (120°C by default).
+    - `CLEAN` (int, default: 1): Run `CLEAR_NOZZLE` before probing. With `CLEAN=0`, the macro skips cleaning, ignores `EXTRUDER_TEMP` and `BED_TEMP`, leaves the existing bed temperature target unchanged, homes the printer, and heats only the nozzle to `clear_cooldown_temp` (150°C by default).
   - **Defaults**: Clears the active bed mesh, prepares the printer, then calls `BED_LEVEL_SCREWS_PROBE`.
 
 - **BED_LEVEL_SCREWS_PROBE**
@@ -49,16 +49,17 @@ Managed operations such as `START_PRINT`, `CLEAR_NOZZLE`, bed-mesh validation, f
 
 - **FORGE_SHAPER**
   - **Description**: Calibrates input shapers, selects recommended settings, and generates PNG graphs. Run while the printer is idle.
-  - **Parameters**: `AXIS=x|y|xy` (default: `xy`); `MAX_SMOOTHING` (default: resonance tester setting). Optional sweep parameters: `FREQ_START`, `FREQ_END`, `HZ_PER_SEC`, `INPUT_SHAPING`.
+  - **Parameters**: `AXIS=x|y|xy` (default: `xy`); `MAX_SMOOTHING` (default: resonance tester setting). Optional test parameters: `FREQ_START`, `FREQ_END`, `HZ_PER_SEC`, `INPUT_SHAPING`.
+  - `SWEEP=0` (default) uses standard vibrations, the Klipper 0.11 method. `SWEEP=1` uses sweeping vibrations, the newer Klipper 0.13 method.
   - **Saving**: Review the results, then run `SAVE_CONFIG` to save the settings and restart Klipper.
 
 - **FORGE_SHAPER_CALIBRATE**
-  - **Description**: Measures input shapers for manual review and selection. Used by Feather.
+  - **Description**: Calibrates input shapers, like Klipper's `SHAPER_CALIBRATE`.
   - **Parameters**: Same as `FORGE_SHAPER`.
 
 - **FORGE_SHAPER_RESULTS**
-  - **Description**: Displays a saved measurement. Add `PLOT=1` to generate PNG graphs.
-  - **Parameters**: `RESULT=<id>` (optional); `AXIS=x|y|xy` (default: all measured axes); `PLOT=0|1` (default: `0`).
+  - **Description**: Displays a saved measurement. Add `PLOT=1` to generate PNG graphs or `CSV=1` to export Klipper-format spectra to **Configuration → mod_data → shaper → csv**.
+  - **Parameters**: `RESULT=<id>` (optional); `AXIS=x|y|xy` (default: all measured axes); `PLOT=0|1`, `CSV=0|1` (both default: `0`).
 
 - **FORGE_SHAPER_HISTORY**
   - **Description**: Lists up to five saved measurements and their IDs for use with RESULTS or APPLY.
@@ -308,12 +309,12 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
   - **Defaults**: Sets `SKIP_MOD_SOFT` flag and reboots.
 
 - **STOP_MOD**
-  - **Description**: Stops Fluidd/Mainsail and Moonraker services.
+  - **Description**: Stops Forge-X chroot services, including Moonraker and the web interfaces, without stopping the touch-input interface. Klipper and Feather remain active.
   - **Parameters**: None.
-  - **Defaults**: Runs `S99root stop` command.
+  - **Behavior**: Use `START_MOD` to start the services again.
 
 - **START_MOD**
-  - **Description**: Starts Fluidd/Mainsail and Moonraker services.
+  - **Description**: Starts Forge-X chroot services after `STOP_MOD`.
   - **Parameters**: None.
   - **Defaults**: Runs `S99root start` command.
 
@@ -411,7 +412,6 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
     - `SKIP_ZOFFSET` (int, default: 0): Do not apply a Z offset at print start (1 = yes).
     - `Z_OFFSET` (float, default: 0.0): Z offset (mm). Ignored when `load_zoffset` is enabled.
     - `MESH` (string, default: ""): Bed mesh profile name.
-    - `TIMELAPSE` (`0` or `1`, default: 1): Set `0` to skip timelapse photos for this print.
   - **Defaults**: Validates parameters and calls `_START_PRINT`.
 
 - **END_PRINT (stock.cfg)**
@@ -469,11 +469,6 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
     - `TIME` (float, default: 1): Pause duration (ms).
   - **Defaults**: Waits 1 ms if no time is specified.
 
-- **SHELL**
-  - **Description**: Runs a shell command via bash.
-  - **Parameters**:
-    - `CMD` (string, required): Command to execute.
-  - **Defaults**: Executes command in bash.
 
 - **M108**
   - **Description**: Cancels an active heating wait created by the mod.
@@ -550,12 +545,21 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
   - **Defaults**: Sets to default if no value provided.
 
 - **SET_TIMEZONE**
-  - **Description**: Validates and changes the printer timezone.
+  - **Description**: Shows or changes the printer timezone. Run `SET_TIMEZONE` without parameters to see the current timezone, local date/time, and usage examples. This does not change the setting.
   - **Parameters**:
-    - `ZONE` (string, default: "Europe/Moscow"): Timezone (e.g., "Asia/Yekaterinburg").
-  - **Defaults**: Sets to Europe/Moscow if unspecified.
-  - Invalid timezone names are rejected without changing the current setting.
-  - Feather notices the change automatically; restarting Klipper is not required for the dashboard clock.
+    - `ZONE` (optional string): A name from the printer's timezone database or a fixed UTC offset. There is no default zone.
+  - **Examples**:
+    - `SET_TIMEZONE ZONE=Europe/Berlin` — follows Berlin's winter/summer time rules.
+    - `SET_TIMEZONE ZONE=Europe/Moscow` — uses Moscow's timezone rules.
+    - `SET_TIMEZONE ZONE="America/Los_Angeles"` — follows Los Angeles's winter/summer time rules. Quotes are optional.
+    - `SET_TIMEZONE ZONE=Asia/Tokyo` — uses Tokyo's timezone rules.
+    - `SET_TIMEZONE ZONE=UTC` — UTC with no offset.
+    - `SET_TIMEZONE ZONE=UTC+3` — always three hours ahead of UTC.
+    - `SET_TIMEZONE ZONE=UTC-8` — always eight hours behind UTC.
+    - `SET_TIMEZONE ZONE=UTC+5:30` or `ZONE=UTC-3:30` — fixed offsets including minutes.
+  - Fixed offsets accept `UTC+H`, `UTC-H`, `UTC+H:MM`, and `UTC-H:MM`, with one or two hour digits and exactly two minute digits. The supported range is -23:59 through +23:59. Fixed offsets never switch for daylight saving time; use a named zone for automatic seasonal changes.
+  - Zone names are case-sensitive. Any timezone data entry installed on the printer is accepted; unknown names and invalid offsets leave the current setting unchanged.
+  - Feather updates its dashboard clock immediately. Restarting Klipper is not required. Changing a timezone does not change the underlying system time.
 
 - **CAMERA_RELOAD**
   - **Description**: Rereads image controls from `camera.conf` and applies them without restarting the camera HTTP service.
@@ -588,7 +592,7 @@ Material workflow macros and defaults live in `config/material.cfg`; see [Materi
 
 ### Layer Pauses
 
-Available with Feather, Guppy, and Headless. They need the layer information from the slicer (see [Slicing → Timelapse](SLICING.md#timelapse)).
+Available with Feather, Guppy, and Headless. They need the layer information from the slicer (see [Slicing → Layer tracking](SLICING.md#layer-tracking)).
 
 - **SET_PAUSE_AT_LAYER**
   - **Description**: Pauses the print when the given layer is reached.
