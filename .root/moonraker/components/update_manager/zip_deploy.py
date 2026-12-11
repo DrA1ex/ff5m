@@ -272,9 +272,15 @@ class ZipDeploy(AppDeploy):
         result = await self._fetch_github_version()
         if not result:
             return
-        version_key = 'tag_name' if self.asset_name is not None else 'name'
-        self.remote_version = result.get(version_key, "?")
+        version_key = 'name'
+        if self.asset_name is not None:
+            version_key = 'tag_name'
+            # A rejected release must not leave an older download available.
+            self.remote_version = "?"
+            self.dl_info = ("?", "?", 0)
+            self._is_prerelease = False
         release_asset = self._select_release_asset(result)
+        self.remote_version = result.get(version_key, "?")
         dl_url: str = release_asset.get('browser_download_url', "?")
         content_type: str = release_asset.get('content_type', "?")
         size: int = release_asset.get('size', 0)

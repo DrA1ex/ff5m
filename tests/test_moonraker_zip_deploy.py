@@ -85,6 +85,20 @@ class ZipDeployExtractionTest(unittest.TestCase):
         self.assertEqual(self.deployer.remote_version, 'v0.3.0')
         self.assertEqual(self.deployer.dl_info, ('https://example.invalid/arm.zip', 'application/zip', 42))
 
+    def test_missing_named_asset_invalidates_previous_download(self):
+        self.deployer.asset_name = 'phobos-arm-linux-musleabihf.zip'
+        self.deployer.remote_version = 'v0.3.0'
+        self.deployer.dl_info = ('https://example.invalid/old.zip', 'application/zip', 42)
+        self.deployer._is_prerelease = True
+        self.deployer._fetch_github_version = AsyncMock(return_value={
+            'tag_name': 'v0.4.0', 'assets': [{'name': 'wrong-architecture'}]})
+
+        with self.assertRaisesRegex(RuntimeError, 'found 0'):
+            asyncio.run(self.deployer._get_remote_version())
+        self.assertEqual(self.deployer.remote_version, '?')
+        self.assertEqual(self.deployer.dl_info, ('?', '?', 0))
+        self.assertFalse(self.deployer._is_prerelease)
+
     def test_rollback_uses_same_named_asset_selector(self):
         self.deployer.asset_name = 'phobos-arm-linux-musleabihf.zip'
         self.deployer.rollback_version = 'v0.3.0'
