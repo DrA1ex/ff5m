@@ -78,7 +78,7 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 ### Screen and interfaces
 
 - **[Feather](/docs/FEATHER.md)** — lightweight touchscreen with Setup Wizard.
-- **Fluidd**, **Mainsail**, and **Moonraker**.
+- **Fluidd** and **Mainsail** with Feather-styled [web themes](/web-themes/README.md), and **Moonraker**.
 - Local and USB printing with model previews.
 - [Remote screen mirroring and control](/docs/CAMERA.md#viewing-the-printer-screen).
 
