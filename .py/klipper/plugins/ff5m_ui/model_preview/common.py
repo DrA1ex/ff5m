@@ -11,6 +11,8 @@ from ui.bindings import bind, derived, state
 from ui.components import Image
 from ui.identity import StateKey
 
+from .actions import STYLE_LABELS
+
 
 FONT = "JetBrainsMono 8pt"
 BUTTON_FONT = "JetBrainsMono Bold 8pt"
@@ -22,7 +24,7 @@ class PreviewState(StateKey):
     BANDS = state(tuple, default=())
     PLACEHOLDER = state(str, default="PREPARING...")
     ERROR = state(str, default="")
-    STYLE = state(int, default=4, minimum=0, maximum=4)
+    STYLE = state(int, default=4, minimum=0, maximum=len(STYLE_LABELS) - 1)
     CACHE = state(bool, default=True)
     ROTATION = state(bool, default=False)
     BUILD = state(bool, default=False)

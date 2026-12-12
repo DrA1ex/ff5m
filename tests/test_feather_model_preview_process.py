@@ -50,12 +50,18 @@ for request in sys.stdin:
     if mode == "stop":
         sys.stderr.write("fixture process stopped\\n")
         break
-    palette_size = 16 if mode == "shaded" and request.split()[-1] == "0" else 8
-    size = 0 if mode == "invalid" else 20 + 4 * palette_size + 128
+    palette_size, bpp, payload = (67, 8, 256) if sys.argv[3] == "0" else (8, 4, 128)
+    size = 0 if mode == "invalid" else 20 + 4 * palette_size + payload
+    if mode == "oversized":
+        sys.stdout.buffer.write(struct.pack("<II", 1234, 0xffffffff))
+        sys.stdout.buffer.flush()
+        continue
     sys.stdout.buffer.write(struct.pack("<II", 1234, size))
     if size:
-        sys.stdout.buffer.write(struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, palette_size, 4, 16, 16, 128, 128))
-        sys.stdout.buffer.write(struct.pack("<%dI" % palette_size, *([0xff123456] * palette_size)) + bytes(128))
+        if mode == "bad-depth":
+            bpp = 4
+        sys.stdout.buffer.write(struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, palette_size, bpp, 16, 16, payload, payload))
+        sys.stdout.buffer.write(struct.pack("<%dI" % palette_size, *([0xff123456] * palette_size)) + bytes(payload))
     sys.stdout.buffer.flush()
 ''')
         self.executable.chmod(0o755)
@@ -79,7 +85,7 @@ for request in sys.stdin:
         self.assertIs(session.process, process)
         self.assertEqual(session.layers, 3)
         self.assertAlmostEqual(session.last_render_ms, 1.234)
-        self.assertEqual(decode_fxi1(first)["width"], 16)
+        self.assertEqual(decode_fxi1(first[0][2])["width"], 16)
         self.assertEqual(len(self.source.with_suffix(".starts").read_text().splitlines()), 1)
         session.close()
         self.assertIsNone(session.process)
@@ -106,7 +112,7 @@ for request in sys.stdin:
         self.assertIs(session.process, process)
 
     def test_layer_clipping_is_per_frame_and_surface_modes_share_cache(self):
-        for style in (0, 3, 4, 1, 2):
+        for style in (0, 3, 4, 1, 2, 5):
             session = self.session()
             session.settings = (style,) + session.settings[1:]
             session.render(45, 1, "123456", "654321", "111111", hide_pending=True)
@@ -115,18 +121,26 @@ for request in sys.stdin:
             self.assertIs(session.process, process)
             session.close()
         requests = [line.split() for line in self.source.with_suffix(".requests").read_text().splitlines()]
-        self.assertEqual([(int(r[2]), int(r[8])) for r in requests], [(1, 1), (3, 0)] * 5)
+        self.assertEqual([(int(r[2]), int(r[8])) for r in requests], [(1, 1), (3, 0)] * 6)
         caches = self.source.with_suffix(".starts").read_text().splitlines()
         self.assertEqual(len(set(caches[:3])), 1)
-        self.assertEqual(len(set(caches)), 3)
+        self.assertEqual(len(set(caches)), 4)
 
-    def test_shaded_pending_frames_can_change_palette_without_restarting(self):
-        self.source.write_text("shaded")
+    def test_solid_keeps_both_ramps_when_clipping_changes(self):
         session = self.session()
-        for hide, expected in ((True, 8), (False, 16), (True, 8)):
+        session.settings = (0,) + session.settings[1:]
+        for hide in (True, False, True):
             blob = session.render(45, 1, "123456", "654321", "111111", hide_pending=hide)
-            self.assertEqual(len(decode_fxi1(blob)["palette"]), expected)
+            self.assertEqual(len(decode_fxi1(blob[0][2])["palette"]), 67)
             self.assertEqual(len(self.source.with_suffix(".starts").read_text().splitlines()), 1)
+
+    def test_invalid_solid_depth_reaps_the_helper(self):
+        self.source.write_text("bad-depth")
+        session = self.session()
+        session.settings = (0,) + session.settings[1:]
+        with self.assertRaisesRegex(RuntimeError, "invalid frame header"):
+            self.render(session)
+        self.assertIsNone(session.process)
 
     def test_density_is_forwarded_to_native_preparation_and_separates_caches(self):
         for density in (5, 100):
@@ -135,7 +149,7 @@ for request in sys.stdin:
             self.render(session)
             session.close()
         arguments = self.source.with_suffix(".arguments").read_text().splitlines()
-        self.assertEqual([line.split()[-1] for line in arguments], ["5", "100"])
+        self.assertEqual([line.split()[-2:] for line in arguments], [["5", "--bands"], ["100", "--bands"]])
         caches = self.source.with_suffix(".starts").read_text().splitlines()
         self.assertNotEqual(caches[0], caches[1])
 
@@ -173,7 +187,8 @@ for request in sys.stdin:
         self.assertIsNone(session.process)
 
     def test_invalid_frame_and_process_exit_reap_helper_and_clean_scratch(self):
-        for mode, diagnostic in (("invalid", "invalid frame size: 0 B, expected 180 or 212 B"),
+        for mode, diagnostic in (("invalid", "invalid frame size: 0 B"),
+                                 ("oversized", "invalid frame size"),
                                  ("stop", "fixture process stopped")):
             with self.subTest(mode=mode):
                 self.source.write_text(mode)

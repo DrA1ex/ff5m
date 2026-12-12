@@ -178,7 +178,8 @@ class ParameterControlsTest(unittest.TestCase):
     def test_enum_and_theme_choices_fit_different_viewports(self):
         for size in self.SIZES:
             bounds = self.bounds(size)
-            for key in ("feather_preview_grid", "feather_preview_fit", "feather_preview_type",
+            for key in ("feather_preview_grid", "feather_preview_voxel_grid", "feather_preview_fit",
+                        "feather_preview_type",
                         "feather_print_model_preview_animation"):
                 with self.subTest(size=size, parameter=key):
                     param = self.manager.params_map[key]

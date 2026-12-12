@@ -608,11 +608,15 @@ class PrintPreviewLifecycleTest(unittest.TestCase):
         from feather import model_preview
         from feather.files import FileTaskSuperseded
         width, height = PAGES._gcode_preview_image_rect()[2:]
-        packed = bytes((width * height + 1) // 2)
-        blob = (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 16, 4, width, height,
-                            len(packed), len(packed)) + struct.pack("<16I", *range(16)) + packed)
         session = mock.Mock()
-        session.render.return_value = blob
+        bands = []
+        for y in range(0, height, 32):
+            rows = min(32, height - y)
+            size = rows * width
+            blob = (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 67, 8, width, rows, size, size)
+                    + struct.pack("<67I", *range(67)) + bytes(size))
+            bands.append((0, y, blob))
+        session.render.return_value = tuple(bands)
 
         with mock.patch.object(model_preview, "ModelPreview", return_value=session) as factory, \
                 mock.patch.object(PAGES, "_render_gcode_preview") as old:
@@ -676,6 +680,69 @@ class PrintPreviewLifecycleTest(unittest.TestCase):
             old.assert_called_once()
             self.assertEqual(controller._gcode_preview["status"], "ready")
 
+    def test_model_failure_switches_to_filtered_mask_through_pause_resume_and_next_file(self):
+        worker = DeferredPreviewWorker()
+        worker.submit_write = mock.Mock(return_value=True)
+        controller = _controller("/data/model.gcode", worker)
+        controller._setting = lambda key, default=None: default
+        controller.print_stats.status["info"] = {"current_layer": 1, "total_layer": 3}
+        with PreviewHelper(), mock.patch("feather.model_preview.ModelPreview.render",
+                                         side_effect=RuntimeError("invalid geometry")) as render:
+            controller._render_screen()
+            controller.reactor.flush_callbacks()
+            preview = controller._gcode_preview
+            timer = preview["animation_timer"][0]
+            worker.finish(0)
+            self.assertEqual(preview["status"], "loading")
+            self.assertEqual(timer(101), controller.reactor.NEVER)
+            controller.print_state, controller.page = PrintState.PAUSED, ScreenPage.PAUSED
+            controller._render_screen()
+            worker.finish(1)
+            self.assertEqual(preview["status"], "ready")
+            bands = controller._gcode_preview_values(preview)[printing_ui.PrintingState.PREVIEW_BANDS]
+            self.assertEqual(len(bands), 2)
+            self.assertEqual(_foreground_rows(bands[-1][2]), {20})
+            # Changing filament while paused must not restart the failed 3D helper.
+            with mock.patch.multiple(controller, _render_screen=mock.DEFAULT, _hide_toast=mock.DEFAULT,
+                                     _apply_safety_visibility=mock.DEFAULT, _notify_features=mock.DEFAULT):
+                controller._show_page(ScreenPage.FILAMENT_MATERIAL)
+                controller._show_page(ScreenPage.PAUSED)
+            self.assertIs(controller._prepare_gcode_preview(), preview)
+            controller.print_state, controller.page = PrintState.PRINTING, ScreenPage.PRINTING
+            controller.print_stats.status["info"]["current_layer"] = 2
+            controller.reactor.now = 110
+            controller._render_screen()
+            controller._update_print_progress(110)
+            worker.finish(2)
+            self.assertIs(controller._gcode_preview, preview)
+            self.assertEqual(_foreground_rows(preview["render_blobs"][-1]), {19, 20})
+            render.assert_called_once()
+            controller.virtual_sdcard.path = "/data/no-preview.gcode"
+            controller._render_screen()
+            controller.reactor.flush_callbacks()
+            worker.finish(3)
+            worker.finish(4)
+            self.assertEqual(render.call_count, 2)
+            self.assertEqual(controller._gcode_preview["status"], "failed")
+            self.assertFalse(controller._gcode_preview["render_blobs"])
+
+    def test_fallback_completion_cannot_replace_a_new_print(self):
+        worker = DeferredPreviewWorker()
+        worker.submit_write = mock.Mock(return_value=True)
+        controller = _controller("/data/first.gcode", worker)
+        controller._setting = lambda key, default=None: default
+        with PreviewHelper(), mock.patch("feather.model_preview.ModelPreview.render", side_effect=OSError()):
+            controller._render_screen()
+            controller.reactor.flush_callbacks()
+            worker.finish(0)
+            task, ready = worker.submitted[1]
+            value = task()
+            controller.virtual_sdcard.path = "/data/second.gcode"
+            controller._render_screen()
+            ready(value, None)
+            self.assertEqual(controller._gcode_preview["status"], "loading")
+            self.assertFalse(controller._gcode_preview["render_blobs"])
+
     def test_print_animation_defaults(self):
         controller = _controller("/data/model.gcode", DeferredPreviewWorker())
         controller._setting = lambda key, default=None: default
@@ -692,8 +759,8 @@ class PrintPreviewLifecycleTest(unittest.TestCase):
         controller._setting = lambda key, default=None: settings.get(key, default)
         controller._request_print_values = mock.Mock()
         session = mock.Mock()
-        with mock.patch.object(model_preview, "ModelPreview", return_value=session), \
-                mock.patch.object(model_preview, "model_frame_bands", return_value=()):
+        session.render.return_value = ()
+        with mock.patch.object(model_preview, "ModelPreview", return_value=session):
             preview = controller._prepare_gcode_preview()
             controller.reactor.flush_callbacks()
             worker.finish(0)
@@ -745,8 +812,8 @@ class PrintPreviewLifecycleTest(unittest.TestCase):
                 controller.print_state = PrintState.PREPARING
                 controller._request_print_values = mock.Mock()
                 session = mock.Mock()
-                with mock.patch.object(model_preview, "ModelPreview", return_value=session), \
-                        mock.patch.object(model_preview, "model_frame_bands", return_value=()):
+                session.render.return_value = ()
+                with mock.patch.object(model_preview, "ModelPreview", return_value=session):
                     preview = controller._prepare_gcode_preview()
                     controller.reactor.flush_callbacks()
                     self.assertEqual(len(worker.submitted), 1)

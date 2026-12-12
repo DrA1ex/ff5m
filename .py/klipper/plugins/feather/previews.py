@@ -142,10 +142,10 @@ def decode_fxi1(blob):
     if version != 1:
         raise RuntimeError("preview helper returned unsupported FXI1 version")
 
-    if palette_size < 1 or palette_size > 16:
+    if not palette_size:
         raise RuntimeError("preview helper returned invalid FXI1 palette size")
 
-    expected_bpp = 1 if palette_size <= 2 else 2 if palette_size <= 4 else 4
+    expected_bpp = 1 if palette_size <= 2 else 2 if palette_size <= 4 else 4 if palette_size <= 16 else 8
 
     if bpp != expected_bpp:
         raise RuntimeError(
@@ -250,12 +250,14 @@ def _mask_y_bounds(image):
     return None if first is None else (first, last)
 
 
-def _fxi1_mask_blob(image, color, first_row=0):
+def mask_rows(image, first_row):
     if image["bpp"] != 1:
         raise RuntimeError("preview helper returned a non-mask FXI1 image")
 
     width = image["width"]
     height = image["height"]
+    if not first_row:
+        return image["packed"]
     packed = bytearray(image["packed"])
     first_bit = max(0, min(height, int(first_row))) * width
     full_bytes, remaining_bits = divmod(first_bit, 8)
@@ -265,6 +267,12 @@ def _fxi1_mask_blob(image, color, first_row=0):
     if remaining_bits and full_bytes < len(packed):
         packed[full_bytes] &= (1 << (8 - remaining_bits)) - 1
 
+    return bytes(packed)
+
+
+def _fxi1_mask_blob(image, color, first_row=0):
+    width, height = image["width"], image["height"]
+    packed = mask_rows(image, first_row)
     compressed = _encode_packbits(packed)
     use_compression = len(compressed) < len(packed)
     payload = compressed if use_compression else bytes(packed)
@@ -287,6 +295,26 @@ def layer_progress(current, total):
     return current, total, ratio
 
 
+def preview_masks(image, layer_state, pending, printed):
+    """Return each mask's color and first visible row in paint order."""
+    bounds = image.get("bounds")
+    if bounds is None or layer_state is None:
+        return ((printed, 0),)
+
+    _current, _total, ratio = layer_state
+    first_y, last_y = bounds
+    row_count = last_y - first_y + 1
+    printed_rows = min(row_count, max(0, int(math.ceil(row_count * ratio))))
+
+    if printed_rows <= 0:
+        return ((pending, 0),)
+    if printed_rows >= row_count:
+        return ((printed, 0),)
+
+    cutoff = last_y + 1 - printed_rows
+    return (pending, 0), (printed, cutoff)
+
+
 def colorize_preview(image, layer_state, pending, printed):
     cache = image.setdefault("full_mask_blobs", {})
 
@@ -297,25 +325,8 @@ def colorize_preview(image, layer_state, pending, printed):
             cache[color] = blob
         return blob
 
-    bounds = image.get("bounds")
-    if bounds is None or layer_state is None:
-        return (full_mask(printed),)
-
-    _current, _total, ratio = layer_state
-    first_y, last_y = bounds
-    row_count = last_y - first_y + 1
-    printed_rows = min(row_count, max(0, int(math.ceil(row_count * ratio))))
-
-    if printed_rows <= 0:
-        return (full_mask(pending),)
-    if printed_rows >= row_count:
-        return (full_mask(printed),)
-
-    cutoff = last_y + 1 - printed_rows
-    return (
-        full_mask(pending),
-        _fxi1_mask_blob(image, printed, cutoff),
-    )
+    return tuple(_fxi1_mask_blob(image, color, row) if row else full_mask(color)
+                 for color, row in preview_masks(image, layer_state, pending, printed))
 
 
 def _decode_preview_mask(blob, width, height):

@@ -19,6 +19,7 @@ from ff5m_ui.printing import runtime as printing_ui
 from .printing import _progress_state
 from feather.files import FileEntry, FileTaskSuperseded
 from feather.features.manager import FeatureHostProxy
+from feather import previews
 from feather.previews import PreviewCancelled
 
 
@@ -166,7 +167,6 @@ class ModelPreviewPagesMixin:
         if self.print_state not in (PrintState.PREPARING, PrintState.PRINTING, PrintState.PAUSED) or not path:
             self._toast("NO ACTIVE PRINT FILE")
             return
-        self._cancel_gcode_preview()
         self._start_model_preview(FileEntry(os.path.basename(path), path), mode="print")
 
     def _model_preview_settings(self, mode):
@@ -350,6 +350,8 @@ class ModelPreviewPagesMixin:
                 or getattr(self, "command_depth", 0) > 0 or (manager is not None and manager.input_blocked)):
             state["touch_action"] = None
             return True
+        if state.get("thumbnail") is not None:
+            return True
         if phase != "begin" and state["touch_action"] != action:
             return True
         slider, bounds = state["places"][getattr(common_ui.PreviewRef, SLIDER_REFS[action])]
@@ -441,6 +443,7 @@ class ModelPreviewPagesMixin:
         state["cursor_redraw"] = not self._render_screen()
 
     def _restart_model_preview_session(self, state):
+        state.pop("thumbnail", None)
         state["generation"] += 1
         self._retire_model_preview_session(state)
         state["session"], state["pending"], state["error"] = None, False, None
@@ -465,6 +468,8 @@ class ModelPreviewPagesMixin:
                 # An accepted start can precede print_stats.note_start().
                 self._show_page(ScreenPage.PRINTING)
             return
+        if state.get("thumbnail") is not None and action in ("model.scale_down", "model.scale_up"):
+            return
         session = state.get("session")
         layers = session.layers if session is not None else 0
         if action == "model.file":
@@ -475,9 +480,8 @@ class ModelPreviewPagesMixin:
             if style not in range(len(model_runtime.MODEL_STYLES)):
                 return
             if style != state["settings"][0] or not state["use_cache"] or state["error"]:
-                density = (int(self._setting("feather_preview_stacked_density", 100)) if style == 1 else
-                           int(self._setting("feather_preview_points_density", 30)) if style == 2 else 0)
-                state["settings"] = (style,) + state["settings"][1:8] + (density,)
+                selected = model_runtime.model_settings(self._setting, model_runtime.MODEL_STYLES[style])
+                state["settings"] = selected[:2] + state["settings"][2:8] + selected[8:]
                 self._restart_model_preview_session(state)
                 self.params.set_value("feather_preview_type", model_runtime.MODEL_STYLES[style])
         elif action == "model.cache":
@@ -569,15 +573,19 @@ class ModelPreviewPagesMixin:
         else:
             elapsed = now - state["animation_at"]
             state["animation_at"] = now
+        thumbnail = state.get("thumbnail")
         session = state.get("session")
-        if session is None:
-            image = state["places"][common_ui.PreviewRef.IMAGE][1]
+        image = state["places"][common_ui.PreviewRef.IMAGE][1]
+        if session is None and thumbnail is None:
             width, height = image.width, image.height
             session = model_runtime.ModelPreview(state["path"], settings, width, height, threading.Event(),
                                    use_cache=state["use_cache"])
             state["session"] = session
-        layer_fraction = None
-        if state["mode"] != "lab" and state["selected_layer"] is not None:
+        layer_fraction = layer_state = None
+        if thumbnail is not None:
+            if state["mode"] == "print":
+                layer_state = self._gcode_preview_render_spec(self.print_stats.get_status(now))[1]
+        elif state["mode"] != "lab" and state["selected_layer"] is not None:
             printed = min(session.layers or state["layers"], state["selected_layer"])
         elif state["mode"] == "print":
             layer_state = self._gcode_preview_render_spec(self.print_stats.get_status(now))[1]
@@ -589,7 +597,7 @@ class ModelPreviewPagesMixin:
             printed = session.layers
         elif state["rotation"]:
             state["yaw"] = (state["yaw"] + elapsed * settings[5] + 180) % 360 - 180
-        if state["build"] and session.layers and state["layers"]:
+        if state["build"] and session is not None and session.layers and state["layers"]:
             # Advance every second animation tick, including skipped cached frames.
             state["build_tick"] = 1 - state["build_tick"]
             if state["build_tick"] == 0:
@@ -608,14 +616,35 @@ class ModelPreviewPagesMixin:
                 printed = session.layers
             else:
                 printed = state["printed"]
-        key = (state["yaw"], state["pitch"], printed, colors, state["scale"], settings[4], state["hide_pending"])
+        if thumbnail is None:
+            key = (state["yaw"], state["pitch"], printed, colors, state["scale"], settings[4], state["hide_pending"])
+            session.settings = (settings[0], settings[1], settings[2], state["pitch"]) + settings[4:]
+        else:
+            key = (layer_state, colors)
         if key == state["render_key"] and (state["use_cache"] or not state["build"]):
             return state["frame_at"]
         state["pending"] = True
-        session.settings = (settings[0], settings[1], settings[2], state["pitch"]) + settings[4:]
         generation = state["generation"]
 
-        def ready(blob, error):
+        def task():
+            mask = thumbnail
+            if mask is None:
+                try:
+                    frame = session.render(key[0], key[2], *colors, scale=key[4], layer_fraction=layer_fraction,
+                                           hide_pending=key[6])
+                    return frame, None
+                except (PreviewCancelled, FileTaskSuperseded):
+                    raise
+                except (OSError, RuntimeError) as error:
+                    if state["mode"] == "lab":
+                        raise
+                    logging.info("[feather_screen] trying embedded thumbnail: %s", error)
+                    mask = previews.load_preview(state["path"], image.width, image.height, cancel=state["cancel"])
+                    if mask is None:
+                        raise
+            return model_runtime.thumbnail_bands(mask, layer_state, *colors), mask
+
+        def ready(result, error):
             if getattr(self, "model_preview", None) is not state or state["generation"] != generation:
                 return
             state["pending"] = False
@@ -627,6 +656,14 @@ class ModelPreviewPagesMixin:
                 state["error"] = str(error)[:200]
                 self._retire_model_preview_session(state)
                 state["status_at"] = 0
+            elif result[1] is not None:
+                self._retire_model_preview_session(state)
+                state["blob"], state["thumbnail"] = result
+                state["render_key"] = (layer_state, colors)
+                state["selected_layer"] = state["touch_action"] = None
+                state["layers"] = state["printed"] = 0
+                if layer_state is not None and all(isinstance(v, int) for v in layer_state[:2]):
+                    state["printed"], state["layers"] = layer_state[:2]
             else:
                 if state["blob"] is None:
                     # Static previews have no later frame to publish loaded layers.
@@ -641,7 +678,7 @@ class ModelPreviewPagesMixin:
                         state["build_direction"] = -1
                 else:
                     state["render_key"] = key
-                state["blob"] = blob
+                state["blob"] = result[0]
                 state["frames"] += 1
                 state["render_ms"] = session.last_render_ms
             if self._model_preview_paint_allowed(*PREVIEW_PAGES):
@@ -652,10 +689,7 @@ class ModelPreviewPagesMixin:
                     state["render_key"] = None
                     state["status_at"] = 0
 
-        if self.file_worker is None or not self.file_worker.submit(
-                lambda: model_runtime.model_frame_bands(session.render(
-                    key[0], key[2], *colors, scale=key[4], layer_fraction=layer_fraction,
-                    hide_pending=key[6])), ready):
+        if self.file_worker is None or not self.file_worker.submit(task, ready):
             ready(None, RuntimeError("File worker unavailable"))
         return state["frame_at"]
 

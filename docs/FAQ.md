@@ -567,9 +567,9 @@ Here’s how to update your configuration (example for a 20mm longer nozzle):
 ## Community Contributions and Updates
 
 ### How do I get print previews (thumbnails) on the screen?
-Feather shows previews out of the box, in the tile view of the file list and on the print screen. No extra script is needed. The preview comes from the thumbnail that the slicer embeds in the G-code, so set the thumbnail size in your slicer profile as described in [Slicing → Print preview thumbnails](SLICING.md#print-preview-thumbnails) and slice the model again.
+Feather builds the interactive model from G-code. File tiles use the thumbnail embedded by the slicer. If the model preview fails, Feather also shows that thumbnail on the preview and print screens.
 
-The older community script from the support group is no longer needed.
+If the tiles are blank, enable [G-code thumbnails in your slicer profile](SLICING.md#print-preview-thumbnails) and slice the model again. No extra script is needed.
 
 ### How do I stay updated on new Forge-X releases?
 - Watch the [Forge-X GitHub releases page](https://github.com/DrA1ex/ff5m/releases) for new versions.

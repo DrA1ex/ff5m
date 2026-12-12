@@ -21,7 +21,7 @@ from feather.previews import PreviewCancelled
 from ff5m_ui.screen import ScreenPage
 from ui.render_receipts import RenderReceipt
 from ui import FeatherRenderer
-from tests.feather_render_test_helper import RenderCapture, refused_render
+from tests.feather_render_test_helper import RenderCapture, refused_render, tapped_action
 from tests.test_feather_print_preview import DeferredPreviewWorker, PreviewReactor
 
 
@@ -65,8 +65,9 @@ class Session:
         self.scales.append(scale)
         self.hide_pending.append(hide_pending)
         self.pitches.append(self.settings[3])
-        return (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4, 16, 16, 128, 128)
+        blob = (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4, 16, 16, 128, 128)
                 + struct.pack("<8I", *range(8)) + bytes(128))
+        return ((0, 0, blob),)
 
     def cancel(self):
         self.cancelled = True
@@ -358,6 +359,29 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.assertFalse(self.state["use_cache"])
         self.assertEqual(renderer.capture.latest.button("model.cache").label, "CACHE OFF")
 
+    def test_sixth_style_button_selects_and_renders_voxel(self):
+        capture = self.controller.renderer.capture
+        frame = capture.latest
+        lines = frame.button("model.style.4").bounds
+        voxel = frame.button("model.style.5")
+        self.assertEqual(voxel.label, "VOXEL")
+        self.assertEqual(voxel.bounds.y, lines.y)
+        self.assertGreater(voxel.bounds.x, lines.right)
+        self.assertFalse(frame.has_action("model.file"))
+
+        next_tick = self.tick(self.initial_tick)
+        previous_session = self.state["session"]
+        bounds = voxel.bounds
+        wire_id = tapped_action(frame.hitboxes, bounds.x + bounds.width // 2, bounds.y + bounds.height // 2)
+        self.controller._dispatch_semantic_ui_action(self.controller._resolve_semantic_ui_action(wire_id))
+
+        self.controller.params.set_value.assert_called_once_with("feather_preview_type", "VOXEL")
+        self.assertEqual(capture.latest.button(wire_id).state, "selected")
+        self.assertTrue(previous_session.cancelled)
+        self.tick(next_tick)
+        self.assertEqual(self.state["session"].settings[0], 5)
+        self.assertTrue(self.state["session"].frames)
+
     def test_frame_updates_keep_controls_and_only_paint_the_preview_and_status(self):
         renderer = self.controller.renderer
         buttons = dict(renderer._buttons)
@@ -454,10 +478,10 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.assertIsNone(self.state["error"])
         self.assertEqual(len(self.state["session"].frames), 1)
 
-    def test_band_conversion_failure_also_retires_the_resident_process(self):
+    def test_invalid_frame_also_retires_the_resident_process(self):
         self.tick(self.initial_tick, finish=False)
         session = self.state["session"]
-        with mock.patch("feather.model_preview.model_frame_bands", side_effect=RuntimeError("invalid palette")):
+        with mock.patch.object(session, "render", side_effect=RuntimeError("invalid palette")):
             self.controller.file_worker.finish(0)
         self.assertEqual(self.state["error"], "invalid palette")
         self.assertTrue(session.cancelled)

@@ -234,8 +234,9 @@ class PrintingPagesMixin:
         self._cancel_gcode_preview()
         preview = {
             "key": key,
+            # The requested settings stay in the key even after switching to a thumbnail.
+            "source": "model" if len(key) > 2 else "thumbnail",
             "cancel": threading.Event(),
-            "cache_key": self._gcode_preview_cache_key(path) if len(key) == 2 else None,
             "status": "loading",
             "image": None,
             "render_key": None,
@@ -261,13 +262,18 @@ class PrintingPagesMixin:
     def _submit_gcode_preview(self, preview):
         if getattr(self, "_gcode_preview", None) is not preview:
             return
-        path = preview["key"][0]
         print_stats = getattr(self, "print_stats", None)
         stats = (print_stats.get_status(self.reactor.monotonic())
                  if print_stats is not None else None)
-        if len(preview["key"]) > 2:
+        if preview["source"] == "model":
             self._request_print_model_frame(preview, stats, self.reactor.monotonic(), initial=True)
             return
+        self._submit_print_thumbnail(preview, stats)
+
+    def _submit_print_thumbnail(self, preview, stats):
+        path = preview["key"][0]
+        preview["source"] = "thumbnail"
+        preview["cache_key"] = self._gcode_preview_cache_key(path)
         render_spec = self._gcode_preview_render_spec(stats)
         render_key, layer_state, pending, printed = render_spec
         cached_image = self._cached_gcode_preview_image(
@@ -297,6 +303,9 @@ class PrintingPagesMixin:
                 preview, None, RuntimeError("File worker stopped"))
 
     def _retire_print_model(self, preview):
+        timer = preview.pop("animation_timer", None)
+        if timer is not None:
+            self.reactor.unregister_timer(timer)
         session = preview.pop("model", None)
         if session is not None:
             session.cancel()
@@ -309,9 +318,6 @@ class PrintingPagesMixin:
         preview = getattr(self, "_gcode_preview", None)
         self._gcode_preview = None
         if preview is not None:
-            timer = preview.pop("animation_timer", None)
-            if timer is not None:
-                self.reactor.unregister_timer(timer)
             preview["cancel"].set()
             self._retire_print_model(preview)
 
@@ -359,7 +365,7 @@ class PrintingPagesMixin:
         return key
 
     def _print_model_animation_tick(self, preview, eventtime):
-        if getattr(self, "_gcode_preview", None) is not preview:
+        if getattr(self, "_gcode_preview", None) is not preview or "model" not in preview:
             return self.reactor.NEVER
         if (self.page not in (ScreenPage.PRINTING, ScreenPage.PAUSED) or
                 self._current_dialog() is not None or
@@ -389,7 +395,7 @@ class PrintingPagesMixin:
             self._stop_gcode_preview_loader()
             self._request_print_values()
             return False
-        from feather.model_preview import ModelPreview, model_frame_bands
+        from feather.model_preview import ModelPreview
         path, rect, settings, use_cache, hide_pending, animation, interval, step, layer_interval = preview["key"]
         if "animation_timer" not in preview:
             preview["animation_timer"] = self.reactor.register_timer(
@@ -445,7 +451,8 @@ class PrintingPagesMixin:
         fraction = 1.0 if layer_state is None else layer_state[2]
         session = preview.get("model")
         if session is None:
-            session = ModelPreview(path, settings, rect[2], rect[3], preview["cancel"],
+            # A failed helper cancels its own event. The thumbnail can still run for this print.
+            session = ModelPreview(path, settings, rect[2], rect[3], threading.Event(),
                                    use_cache=use_cache, keep_resident=True)
             preview["model"] = session
         preview["recolor_pending"] = True
@@ -457,12 +464,12 @@ class PrintingPagesMixin:
         def task():
             # Includes helper startup, G-code parsing, cache I/O, rendering,
             # pipe reads and FXI1 band preparation; none runs on the reactor.
-            return model_frame_bands(session.render(
+            return session.render(
                 yaw, 0, printed, pending, panel, scale=settings[7],
-                layer_fraction=fraction, hide_pending=hide_pending))
+                layer_fraction=fraction, hide_pending=hide_pending)
 
         def ready(value, error):
-            if getattr(self, "_gcode_preview", None) is not preview:
+            if getattr(self, "_gcode_preview", None) is not preview or preview.get("model") is not session:
                 return
             preview["recolor_pending"] = False
             now = self.reactor.monotonic()
@@ -473,19 +480,24 @@ class PrintingPagesMixin:
                 preview["redraw_after"] = now + delay
             if sample_due:
                 preview["layer_after"] = now + layer_interval
-            if isinstance(error, FileTaskSuperseded):
+            if isinstance(error, (FileTaskSuperseded, PreviewCancelled)):
                 return
             if error is not None or value is None:
                 logging.info("[feather_screen] print model preview failed: %s", error)
-                preview["status"] = "failed"
-                preview["render_blobs"] = ()
                 self._retire_print_model(preview)
-            else:
-                preview["status"] = "ready"
-                preview["motion"] = motion
-                preview["layer_state"] = layer_state
-                preview["render_key"] = render_key
-                preview["render_blobs"] = value
+                if self._gcode_preview_key_for(self.virtual_sdcard.file_path()) != preview["key"]:
+                    return
+                preview["status"] = "loading"
+                preview["render_blobs"] = ()
+                self._start_gcode_preview_loader()
+                self._submit_print_thumbnail(preview, self.print_stats.get_status(now))
+                return
+
+            preview["status"] = "ready"
+            preview["motion"] = motion
+            preview["layer_state"] = layer_state
+            preview["render_key"] = render_key
+            preview["render_blobs"] = value
             timer = preview.get("animation_timer")
             if timer is not None:
                 self.reactor.update_timer(timer, self._print_model_animation_deadline(preview))
@@ -633,7 +645,7 @@ class PrintingPagesMixin:
             if preview["key"] != self._gcode_preview_key_for(self.virtual_sdcard.file_path()):
                 self._request_print_values()
                 return
-            if len(preview["key"]) > 2:
+            if "model" in preview:
                 if preview["status"] in ("ready", "loading"):
                     self._request_print_model_frame(preview, stats, eventtime)
             elif preview["status"] == "ready" and eventtime >= preview.get("redraw_after", 0.0):

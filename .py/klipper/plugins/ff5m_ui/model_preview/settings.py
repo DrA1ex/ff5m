@@ -18,7 +18,7 @@ def current_view_pitch(state, row_width):
 
 
 def parameter_keys(style, mode):
-    keys = ["type", "pending", "cache", "grid"]
+    keys = ["type", "pending", "cache", "voxel_grid" if style == "VOXEL" else "grid"]
     if style == "STACKED":
         keys.append("stacked_density")
     elif style == "POINTS":

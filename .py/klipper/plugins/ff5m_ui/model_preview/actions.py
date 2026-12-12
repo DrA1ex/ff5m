@@ -10,6 +10,9 @@ from enum import Enum
 from ui.actions import Action
 
 
+STYLE_LABELS = ("SOLID", "STACKED", "POINTS", "EDGES", "LINES", "VOXEL")
+
+
 class PreviewRoute(Enum):
     FILE = "file"
     PRINT = "print"
@@ -44,8 +47,8 @@ class PreviewAction(Action):
         if not isinstance(self.route, PreviewRoute):
             raise TypeError("PreviewAction requires a PreviewRoute")
         if self.route == PreviewRoute.STYLE:
-            if type(self.style) is not int or not 0 <= self.style < 5:
-                raise ValueError("Preview style must be between 0 and 4")
+            if type(self.style) is not int or not 0 <= self.style < len(STYLE_LABELS):
+                raise ValueError("Preview style must be between 0 and %d" % (len(STYLE_LABELS) - 1))
         elif self.style is not None:
             raise ValueError("Only a style action accepts a style index")
 

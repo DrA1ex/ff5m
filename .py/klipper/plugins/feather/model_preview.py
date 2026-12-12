@@ -12,25 +12,30 @@ import subprocess
 import tempfile
 import time
 
-from feather.previews import PreviewCancelled, decode_fxi1, _parse_argb
+from feather.previews import PreviewCancelled, mask_rows, preview_masks, _parse_argb
 
 
 MODEL_EXECUTABLE = "/opt/config/mod/.bin/exec/model_preview"
 MODEL_CACHE_DIR = "/data/.tmp/feather-model-preview"
-MODEL_STYLES = ("SOLID", "STACKED", "POINTS", "MODEL_EDGES", "LAYER_LINES")
+BAND_BYTES = 7168  # Leave room for the palette and command in an 8 KiB write.
+FXI_HEADER = struct.Struct("<4sBBBBHHII")
+SOLID_COLORS = 1 + 2 * 33  # Panel, printed and pending ramps.
+MODEL_STYLES = ("SOLID", "STACKED", "POINTS", "MODEL_EDGES", "LAYER_LINES", "VOXEL")
 
 
-def model_settings(setting):
-    style = str(setting("feather_preview_type", "LAYER_LINES")).upper()
+def model_settings(setting, style=None):
+    if style is None:
+        style = str(setting("feather_preview_type", "LAYER_LINES")).upper()
     if style not in MODEL_STYLES:
         return None
     yaw = float(setting("feather_preview_yaw", 0))
     if not -180 <= yaw <= 180:
         yaw = (yaw + 180) % 360 - 180
+    grid_key = "feather_preview_voxel_grid" if style == "VOXEL" else "feather_preview_grid"
     density_key = {"STACKED": "feather_preview_stacked_density", "POINTS": "feather_preview_points_density"}.get(style)
     return (
         MODEL_STYLES.index(style),
-        int(setting("feather_preview_grid", "192")),
+        int(setting(grid_key, "192")),
         yaw,
         float(setting("feather_preview_pitch", 30)),
         str(setting("feather_preview_fit", "TURN")).upper() == "VIEW",
@@ -41,23 +46,54 @@ def model_settings(setting):
     )
 
 
-def model_frame_bands(blob):
-    """Keep each image command below Typer's 8 KiB atomic transport limit."""
-    image = decode_fxi1(blob)
-    width, height = image["width"], image["height"]
-    palette_size = len(image["palette"])
-    if image["bpp"] != 4 or palette_size not in (8, 16):
-        raise RuntimeError("Model preview returned an invalid palette")
-    # Even row counts keep nibble alignment for odd viewport widths.
-    rows = max(2, (7168 * 2 // width) // 2 * 2)
-    palette = struct.pack("<%dI" % palette_size, *image["palette"])
+def model_frame_bands(blob, width, height, colors):
+    """Validate a complete frame on the worker. Typer decodes each FXI1 payload."""
+    bpp = 8 if colors == SOLID_COLORS else 4
+    base_rows = BAND_BYTES // width * (8 // bpp)
+    bands = []
+    offset = y = 0
+    while offset < len(blob):
+        if len(blob) - offset < FXI_HEADER.size:
+            raise RuntimeError("Model preview returned a truncated header")
+        magic, version, codec, count, depth, w, rows, raw, stored = FXI_HEADER.unpack_from(blob, offset)
+        end = offset + FXI_HEADER.size + 4 * colors + stored
+        if ((magic, version, count, depth, w) != (b"FXI1", 1, colors, bpp, width)
+                or not 0 < rows <= height - y or raw != (width * rows * bpp + 7) // 8
+                or rows > 4 * base_rows or (y + rows < height and rows % base_rows)
+                or not 0 < stored <= min(raw, BAND_BYTES)
+                or codec != int(stored < raw) or end > len(blob)):
+            raise RuntimeError("Model preview returned an invalid frame header")
+        bands.append((0, y, blob[offset:end]))
+        offset = end
+        y += rows
+    if y != height:
+        raise RuntimeError("Model preview returned an incomplete frame")
+    return tuple(bands)
+
+
+def thumbnail_bands(image, layer_state, primary, pending, panel):
+    bands = []
+    for color, row in preview_masks(image, layer_state, pending, primary):
+        mask = dict(image, packed=mask_rows(image, row))
+        # ModelFrame covers its bounds. Clear old pixels in the first pass only.
+        background = 0 if bands else _parse_argb(panel)
+        bands.extend(_image_bands(mask, (background, _parse_argb(color))))
+    return tuple(bands)
+
+
+def _image_bands(image, colors):
+    width, height, bpp = image["width"], image["height"], image["bpp"]
+    # Keep each band byte aligned even at odd widths.
+    align = 8 // bpp
+    rows = max(1, BAND_BYTES // width) * align
+    palette = struct.pack("<%dI" % len(colors), *colors)
     bands = []
     for y in range(0, height, rows):
         count = min(rows, height - y)
-        start = y * width // 2
-        size = (count * width + 1) // 2
+        start = y * width // align
+        size = (count * width + align - 1) // align
         payload = image["packed"][start:start + size]
-        header = struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, palette_size, 4, width, count, size, size)
+        header = FXI_HEADER.pack(b"FXI1", 1, 0, len(colors), bpp, width, count, size, size)
         bands.append((0, y, header + palette + payload))
     return tuple(bands)
 
@@ -148,7 +184,7 @@ class ModelPreview:
                 style, grid = self.settings[:2]
                 density = self.settings[8] if len(self.settings) > 8 else 0
                 if self.use_cache:
-                    # The surface modes share the native shell geometry.
+                    # Voxel keeps an exact grid. The other surface modes share a lit shell.
                     cache_style = 3 if style in (0, 3, 4) else style
                     identity = "%s\0%d\0%d\0rev2" % (self.path, cache_style, grid)
                     if density:
@@ -167,6 +203,7 @@ class ModelPreview:
                 ]
                 if density:
                     command.append(str(density))
+                command.append("--bands")
                 # A child of real-time Klipper must not inherit SCHED_RR/FIFO.
                 if (hasattr(os, "sched_getscheduler") and
                         os.sched_getscheduler(0) in (os.SCHED_RR, os.SCHED_FIFO)):
@@ -190,20 +227,17 @@ class ModelPreview:
             deadline = time.monotonic() + 5
             render_us, size = struct.unpack("<II", self._read(8, deadline))
             self.last_render_ms = render_us / 1000.0
-            packed_size = (self.width * self.height + 1) // 2
-            if size not in (52 + packed_size, 84 + packed_size):
-                raise RuntimeError(
-                    "Model preview returned an invalid frame size: %d B, expected %d or %d B (%dx%d)" %
-                    (size, 52 + packed_size, 84 + packed_size, self.width, self.height))
-            blob = self._read(size, deadline)
-            image = decode_fxi1(blob)
-            if image["bpp"] != 4 or len(image["palette"]) not in (8, 16):
-                raise RuntimeError("Model preview returned an invalid palette")
-            if (image["width"], image["height"]) != (self.width, self.height):
-                raise RuntimeError("Model preview returned an invalid viewport")
+            colors, bpp = (SOLID_COLORS, 8) if self.settings[0] == 0 else (8, 4)
+            packed_size = (self.width * self.height * bpp + 7) // 8
+            rows = BAND_BYTES // self.width * (8 // bpp)
+            max_bands = (self.height + rows - 1) // rows
+            overhead = FXI_HEADER.size + 4 * colors
+            if not overhead < size <= packed_size + max_bands * overhead:
+                raise RuntimeError("Model preview returned an invalid frame size: %d B" % size)
+            bands = model_frame_bands(self._read(size, deadline), self.width, self.height, colors)
             if not self.use_cache and not self.keep_resident:
                 self._close_process()
-            return blob
+            return bands
         except BaseException:
             self.close()
             raise

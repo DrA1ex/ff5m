@@ -206,7 +206,7 @@ class PreviewSettingsTest(unittest.TestCase):
     def test_parameter_descriptions_fit_without_truncation_for_every_style(self):
         feature = self.open_settings()
         for mode, style in ((mode, style) for mode in ("file", "lab")
-                            for style in ("SOLID", "STACKED", "POINTS", "MODEL_EDGES", "LAYER_LINES")):
+                            for style in self.manager.params_map["feather_preview_type"].type.__members__):
             self.state["mode"] = mode
             self.style(style)
             while feature.mod_page:
@@ -240,6 +240,29 @@ class PreviewSettingsTest(unittest.TestCase):
         self.assertNotIn("feather_preview_rotation_speed", keys)
         self.style("POINTS")
         self.assertIn("feather_preview_grid", {param.key for param in feature._mod_parameters()})
+
+    def test_voxel_density_is_persisted_independently_of_the_surface_grid(self):
+        feature = self.open_settings()
+        self.edit("grid")
+        self.option("256")
+        self.style("VOXEL")
+        self.assertEqual(self.state["settings"][:2], (5, 192))
+        self.assertNotIn("feather_preview_grid", {param.key for param in feature._mod_parameters()})
+        for grid in (128, 256, 160):
+            with self.subTest(grid=grid):
+                generation = self.state["generation"]
+                self.edit("voxel_grid")
+                self.option(str(grid))
+                self.assertGreater(self.state["generation"], generation)
+                self.assertEqual(self.state["settings"][:2], (5, grid))
+                self.assertEqual(self.state["settings"][8], 0)
+        self.manager._reload()
+        self.assertEqual(self.manager.variables["feather_preview_voxel_grid"], 160)
+        self.style("LAYER_LINES")
+        self.assertEqual(self.state["settings"][:2], (4, 256))
+        self.assertNotIn("feather_preview_voxel_grid", {param.key for param in feature._mod_parameters()})
+        self.style("VOXEL")
+        self.assertEqual(self.state["settings"][:2], (5, 160))
 
     def test_unprinted_layers_setting_is_persisted_without_reopening_geometry(self):
         self.load_frame()

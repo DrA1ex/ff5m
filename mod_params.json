@@ -113,7 +113,17 @@
         "STACKED": "STACKED",
         "POINTS": "POINTS",
         "MODEL_EDGES": "MODEL_EDGES",
-        "LAYER_LINES": "LAYER_LINES"
+        "LAYER_LINES": "LAYER_LINES",
+        "VOXEL": "VOXEL"
+      }
+    },
+    "FeatherVoxelGridEnum": {
+      "type": "int",
+      "values": {
+        "128": 128,
+        "160": 160,
+        "192": 192,
+        "256": 256
       }
     },
     "FeatherPreviewGridEnum": {
@@ -342,6 +352,7 @@
           "feather_preview_pending",
           "feather_preview_cache",
           "feather_preview_grid",
+          "feather_preview_voxel_grid",
           "feather_preview_yaw",
           "feather_preview_pitch",
           "feather_preview_scale",
@@ -1399,7 +1410,8 @@
         "STACKED": "Selected layers spread through the model",
         "POINTS": "Dots sampled from the print paths",
         "MODEL_EDGES": "Outer edges of the model",
-        "LAYER_LINES": "Layer outlines on the model surface"
+        "LAYER_LINES": "Layer outlines on the model surface",
+        "VOXEL": "Show individual voxel faces"
       },
       "order": 80000,
       "hidden": true
@@ -1415,6 +1427,21 @@
         "FADED": "Show unprinted layers in a secondary color"
       },
       "order": 80011,
+      "hidden": true
+    },
+    {
+      "key": "feather_preview_voxel_grid",
+      "type": "FeatherVoxelGridEnum",
+      "default": "192",
+      "label": "Voxel density",
+      "description": "Higher values use smaller voxels.",
+      "options": {
+        "128": "Largest blocks",
+        "160": "Larger blocks",
+        "192": "Standard blocks",
+        "256": "Smallest blocks, more detail"
+      },
+      "order": 80001,
       "hidden": true
     },
     {

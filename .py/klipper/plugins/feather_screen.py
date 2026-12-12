@@ -1549,7 +1549,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             if stop_preview_loader is not None:
                 stop_preview_loader()
             preview = getattr(self, "_gcode_preview", None)
-            if preview is not None and len(preview["key"]) > 2:
+            if preview is not None and preview.get("source") == "model":
                 self._cancel_gcode_preview()
         self.previous_page = old_page
         self.page = page

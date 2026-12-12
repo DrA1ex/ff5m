@@ -683,6 +683,29 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.assertEqual(self.state["yaw"], 0)
         self.assertIsNone(self.state["touch_action"])
 
+    def test_failed_live_model_uses_one_thumbnail_and_follows_progress_after_resume(self):
+        from feather.previews import decode_fxi1
+        from tests.test_feather_print_preview import _preview_fixture_blob
+
+        image = decode_fxi1(_preview_fixture_blob())
+        image["bounds"] = (18, 20)
+        with mock.patch.object(Session, "render", side_effect=RuntimeError("bad model")) as render, \
+                mock.patch("feather.previews.load_preview", return_value=image) as load:
+            self.tick(self.initial_tick)
+            first = self.state["blob"]
+            self.assertTrue(first)
+            self.assertIsNone(self.state["error"])
+            self.assertIsNone(self.state["session"])
+            self.controller._change_print_state(PrintState.PAUSED, "paused")
+            self.tick(self.initial_tick + 1)
+            self.controller._change_print_state(PrintState.PRINTING, "printing")
+            self.controller.print_stats.status["info"]["current_layer"] = 10
+            self.tick(self.initial_tick + 2)
+            self.assertNotEqual(first, self.state["blob"])
+            self.assertEqual(self.controller.page, ScreenPage.PRINT_PREVIEW)
+            render.assert_called_once()
+            load.assert_called_once()
+
     def test_pause_resume_keep_view_and_back_closes_it_for_current_print_state(self):
         self.tick(self.initial_tick)
         session = self.state["session"]
@@ -983,6 +1006,27 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
         self.controller.file_worker.finish(1)
         self.assertEqual(state["session"].settings[0], state["settings"][0])
 
+    def test_selected_file_falls_back_to_an_opaque_thumbnail_without_retrying_model(self):
+        from feather.previews import decode_fxi1
+        from tests.test_feather_print_preview import _preview_fixture_blob
+
+        state = self.open()
+        self.controller.file_worker.finish(0)
+        self.controller.reactor.now = state["frame_at"]
+        with mock.patch.object(Session, "render", side_effect=RuntimeError("invalid G-code")), \
+                mock.patch("feather.previews.load_preview", return_value=decode_fxi1(_preview_fixture_blob())):
+            self.controller._model_preview_frame_tick(state["frame_at"])
+            self.controller.file_worker.finish(1)
+        self.assertIsNone(state["error"])
+        self.assertTrue(state["blob"])
+        for x, y, blob in state["blob"]:
+            self.assertLess(len(blob), 8192)
+            self.assertEqual(decode_fxi1(blob)["palette"][0] >> 24, 255)
+        self.assertTrue(self.controller.renderer.capture.latest.has_action("model.print"))
+        self.controller.reactor.now += 1
+        self.controller._model_preview_frame_tick(self.controller.reactor.now)
+        self.assertEqual(len(self.controller.file_worker.submitted), 2)
+
     def test_file_render_failure_can_recover_by_reopening_the_selected_file(self):
         state = self.open()
         self.controller.file_worker.finish(0)
@@ -1230,6 +1274,15 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
         self.assertEqual(state["mode"], "file")
         self.assertFalse(state["cancel"].is_set())
         self.assertTrue(old["cancel"].is_set())
+
+    def test_benchmark_back_reopens_preview_file_selection(self):
+        self.controller.file_entry_cache = {}
+        self.controller._open_model_preview(self.entry)
+        self.controller._go_back()
+
+        self.assertEqual(self.controller.page, ScreenPage.FILE_BROWSER)
+        self.assertTrue(self.controller.model_preview_file_select)
+        self.assertIsNone(self.controller.model_preview)
 
 
 if __name__ == "__main__":

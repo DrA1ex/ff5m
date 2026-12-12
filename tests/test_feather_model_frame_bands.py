@@ -13,35 +13,37 @@ from tests.feather_render_test_helper import RenderCapture
 
 
 class ModelFrameBandsTest(unittest.TestCase):
-    def test_bands_preserve_pixels_palette_and_fit_the_atomic_transport(self):
+    def test_mixed_bands_reach_the_renderer_intact_in_one_transaction(self):
         renderer = FeatherRenderer()
         RenderCapture(renderer)
-        for width, height, palette_size in ((16, 16, 8), (189, 188, 16), (257, 255, 16),
-                                            (511, 511, 8), (512, 512, 16)):
-            with self.subTest(width=width, height=height, palette_size=palette_size):
-                count = width * height
-                packed = bytes((index % palette_size << 4) | ((index + 1) % palette_size)
-                               for index in range(0, count, 2))
-                palette = tuple(0xff000000 | index for index in range(palette_size))
-                blob = (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, palette_size, 4,
-                                    width, height, len(packed), len(packed))
-                        + struct.pack("<%dI" % palette_size, *palette) + packed)
-                bands = PREVIEW.model_frame_bands(blob)
-                output, rows = bytearray(), 0
-                commands = []
-                for _left, offset, band in bands:
-                    image = decode_fxi1(band)
-                    self.assertEqual(offset, rows)
-                    self.assertEqual(image["width"], width)
-                    self.assertEqual(image["palette"], palette)
-                    rows += image["height"]
-                    output.extend(image["packed"])
-                    commands.append(renderer.image(40, 118 + offset, band))
-                self.assertEqual(rows, height)
-                self.assertEqual(output, packed)
-                # Each band fits a frame; the whole raster, up to the 512x512
-                # cap, is one transaction.
-                self.assertTrue(renderer.send(commands, receipt="bands"))
+        palette = struct.pack("<67I", *range(67))
+        # Four 28-row bands containing only index 66, then one raw band.
+        packed = b"\x81\x42" * 224
+        first = struct.pack("<4sBBBBHHII", b"FXI1", 1, 1, 67, 8, 256, 112, 28672, len(packed)) + palette + packed
+        raw = bytes(range(64)) * 112
+        last = struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 67, 8, 256, 28, 7168, 7168) + palette + raw
+        bands = PREVIEW.model_frame_bands(first + last, 256, 140, 67)
+        self.assertEqual(bands, ((0, 0, first), (0, 112, last)))
+        self.assertEqual(decode_fxi1(bands[0][2])["packed"], b"\x42" * 28672)
+        commands = [renderer.image(40, 118 + y, data) for _, y, data in bands]
+        self.assertTrue(renderer.send(commands, receipt="bands"))
+
+    def test_odd_pixel_count_preserves_the_final_nibble(self):
+        raw = b"\x12" * 144 + b"\x30"
+        image = struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4, 17, 17, 145, 145) + bytes(32) + raw
+        self.assertEqual(PREVIEW.model_frame_bands(image, 17, 17, 8), ((0, 0, image),))
+
+    def test_bad_band_or_incomplete_coverage_rejects_the_entire_frame(self):
+        first = struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4, 256, 56, 7168, 7168) + bytes(32 + 7168)
+        oversized = struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4, 256, 57, 7296, 7296) + bytes(32 + 7296)
+        for tail in (b"", first[:-1], first + b"x", first + first,
+                     first[:5] + b"\x02" + first[6:], first[:8] + b"\xff" + first[9:]):
+            with self.subTest(length=len(tail)):
+                with self.assertRaises(RuntimeError):
+                    PREVIEW.model_frame_bands(first + tail, 256, 112, 8)
+        with self.assertRaises(RuntimeError):
+            PREVIEW.model_frame_bands(oversized, 256, 57, 8)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ from ui import Button, Column, Equal, FLEX, Grid, Overlay, PageTree, Panel, Rect
 from ui.bindings import bind, derived
 
 from ..keys import AppPage
-from .actions import PreviewAction, PreviewRoute
+from .actions import STYLE_LABELS, PreviewAction, PreviewRoute
 from .common import BUTTON_FONT, FONT, PreviewRef, PreviewState, _style_state, _selected, model_frame
 
 
@@ -37,10 +37,9 @@ def create_page(width=189, height=188):
     styles = tuple(
         Button(PreviewAction(PreviewRoute.STYLE, index), label, font=BUTTON_FONT,
                state=derived(partial(_style_state, index=index), bind(PreviewState.STYLE)))
-        for index, label in enumerate(("SOLID", "STACKED", "POINTS", "EDGES", "LINES")))
+        for index, label in enumerate(STYLE_LABELS))
     controls = Column(
-        Grid(matrix=(styles[:3], styles[3:] + (_button(PreviewRoute.FILE, "FILE"),)),
-             columns=Equal(3), rows=Equal(2), gap=8).height(100),
+        Grid(matrix=(styles[:3], styles[3:]), columns=Equal(3), rows=Equal(2), gap=8).height(100),
         Spacer().height(8),
         Text(bind(PreviewState.STATUS), color=ThemeColor.PRIMARY, font=FONT,
              horizontal="left", truncate=True).height(24).ref(PreviewRef.STATUS),
@@ -82,7 +81,8 @@ def create_page(width=189, height=188):
         gap=0,
     ).ref(PreviewRef.ROOT)
     page = PageTree(root, Rect(20, 66, 760, 376), page_id=AppPage.MODEL_PREVIEW,
-                    actions=(PreviewAction(PreviewRoute.RESET), PreviewAction(PreviewRoute.FULL)))
+                    actions=(PreviewAction(PreviewRoute.RESET), PreviewAction(PreviewRoute.FULL),
+                             PreviewAction(PreviewRoute.FILE)))
     page.title, page.show_back = TITLE, True
     return page
 
