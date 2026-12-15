@@ -20,9 +20,9 @@ source "$SCRIPTS/screen_policy.sh"
 
 # The entries are a convenience of the web interface: a failure is reported but never fails the caller.
 update_webcams() {
-    # Without Moonraker there is no web interface whose entries could be updated.
-    local moonraker_disabled=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_moonraker" "0")
-    if [ "$moonraker_disabled" = "1" ]; then
+    # Both built-in and user-defined servers use the compatible webcam API.
+    local api_mode=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api MOONRAKER)
+    if [ "$api_mode" = "DISABLED" ]; then
         return 0
     fi
 

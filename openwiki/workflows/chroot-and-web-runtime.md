@@ -43,7 +43,7 @@ It also links the vendored Moonraker application into the chroot Python environm
 |---|---|---|---|
 | Interactive screen support | [`.root/S35tslib`](../../.root/S35tslib), [`.root/S80guppyscreen`](../../.root/S80guppyscreen) | Touch/input support for Feather and Guppy, plus the optional Guppy screen process. | `S35tslib` is not part of `start.sh`/`stop.sh`: `S99root` starts it through `ztouch.sh apply` before `start.sh` (by default for `FEATHER` and `GUPPY`) and stops it in `S99root stop` and `restart`. `S80guppyscreen` starts after the core services only for `GUPPY`. |
 | NTP | [`.root/S45ntpd`](../../.root/S45ntpd) | BusyBox `ntpd` syncs time with `pool.ntp.org` and runs `fake-hwclock` after sync. | Always started by the runtime script. |
-| Moonraker | [`.root/S65moonraker`](../../.root/S65moonraker) | Printer API, WebSocket/API bridge to Klipper, file/history/update management. | Skipped only when `disable_moonraker=1`; startup waits up to roughly 30 seconds for `http://localhost:7125`. |
+| Moonraker | [`.root/S65moonraker`](../../.root/S65moonraker) | Printer API, WebSocket/API bridge to Klipper, file/history/update management. | Started only in `MOONRAKER` mode; startup waits for the compatible API at `http://127.0.0.1:7125/server/info`. |
 | Web server | [`.root/S70httpd`](../../.root/S70httpd) | BusyBox `httpd` serves static UI assets from `/root/www` on TCP port 80. | Skipped only when `disable_web=1`. |
 | User services | `/etc/init.d/S*` inside the chroot | Extension point for user-installed runtime service scripts. | Started after the core services; stop uses reverse lexical traversal. |
 
@@ -82,6 +82,12 @@ Moonraker in chroot — HTTP/WebSocket API :7125 — Unix socket /tmp/uds — st
 
 ### Moonraker
 
+The `moonraker_api` setting selects `MOONRAKER` (default), `USER_DEFINED`, or `DISABLED`. Existing `disable_moonraker=1` migrates to `DISABLED`; an explicit new setting takes precedence.
+
+`USER_DEFINED` does not install or manage an alternative daemon. The user must provide a Moonraker-compatible API on loopback port 7125, using the shared Moonraker-compatible SQLite database if Forge-X database migrations are to be used. Start it through a user init script in the chroot and make its stop action wait until the daemon has exited, so first-run database initialization and offline migrations are safe. Forge-X waits for the API and synchronizes its webcam entries in both active modes. Timelapse configuration/restarts and legacy camera configuration for a user-defined daemon are the user's responsibility.
+
+`DISABLED` skips API readiness, webcam synchronization and missing-database bootstrap, but preserves the existing offline migration behavior for an existing database. It does not disable arbitrary user init scripts or the separately controlled static HTTP server.
+
 [`.root/S65moonraker`](../../.root/S65moonraker) launches the vendored application using its virtual-environment Python interpreter and passes `-d /root/printer_data`. Before launch it clears `/root/printer_data/tmp`, sets `TMPDIR` there so temporary files do not consume the RAM-backed `/tmp`, and caps `MALLOC_ARENA_MAX=2` to reduce memory overhead on the constrained T113 platform. Its PID is recorded at `/run/moonraker.pid` inside the chroot.
 
 [`moonraker.conf`](../../moonraker.conf) binds Moonraker to **all interfaces** on `0.0.0.0:7125` and connects it to Klipper at `/tmp/uds`. The socket is shared because `/tmp` is mounted into the chroot from the stock environment. Moonraker’s `simple` machine provider uses scripts under `/opt/config/mod/.root/`; file-manager exclusions protect Forge-X implementation, logs, and database from normal file browsing. The configuration includes the mutable printer-side `mod_data/user.moonraker.conf` last, allowing operator extensions without changing tracked defaults.
@@ -103,7 +109,7 @@ The HTTP server listens on port 80 and Moonraker on port 7125 (`enable_api_key: 
 1. **Determine the boundary first.** Is the behavior stock-side (`.shell/`, stock Klipper) or chroot-side (`.root/`, Moonraker/UI)? Shared mounts can make a path look local to both.
 2. **Use the owning lifecycle script.** Change Moonraker in `S65moonraker`, static web delivery in `S70httpd`, and complete environment sequencing in `S99root`/`start.sh`; do not add a competing service manager.
 3. **Preserve startup/stop symmetry.** If adding a service, define its PID/lifecycle, decide its correct position relative to Moonraker and the web UI, and ensure `stop.sh`/`S99root` can wait for it when necessary.
-4. **Test setting gates and modes.** Check `disable_moonraker`, `disable_web`, `GUPPY`, normal stock mode, and relevant non-stock boot paths. Confirm first-run database initialization still works.
+4. **Test setting gates and modes.** Check all `moonraker_api` modes, `disable_web`, `GUPPY`, normal stock mode, and relevant non-stock boot paths. Confirm first-run database initialization still works.
 5. **Validate the full browser-to-printer path.** Confirm port 80 serves the expected UI, the UI reaches Moonraker on 7125, Moonraker reaches `/tmp/uds`, and a controlled Klipper operation succeeds. Also test clean stop/restart and reboot persistence.
 6. **Protect mutable state.** Do not overwrite `/opt/config/mod_data`, the Moonraker database, or `user.moonraker.conf` merely to test source changes.
 

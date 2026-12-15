@@ -85,11 +85,15 @@ case "$key" in
     ;;
 
     timelapse)
-        DISABLE_MOONRAKER=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_moonraker" "0")
-
-        if [ "$DISABLE_MOONRAKER" != "1" ]; then
-            chroot "$MOD" /opt/config/mod/.root/S65moonraker try-restart
-        fi
+        api_mode=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api MOONRAKER)
+        case "$api_mode" in
+            MOONRAKER)
+                chroot "$MOD" /opt/config/mod/.root/S65moonraker try-restart
+            ;;
+            USER_DEFINED)
+                message "Apply timelapse settings to your API server manually."
+            ;;
+        esac
     ;;
     
     user_plugins_override_patches)

@@ -180,7 +180,7 @@ class ParameterControlsTest(unittest.TestCase):
             bounds = self.bounds(size)
             for key in ("feather_preview_grid", "feather_preview_voxel_grid", "feather_preview_fit",
                         "feather_preview_type",
-                        "feather_print_model_preview_animation"):
+                        "feather_print_model_preview_animation", "moonraker_api"):
                 with self.subTest(size=size, parameter=key):
                     param = self.manager.params_map[key]
                     entries = [SimpleNamespace(value=name, label=name, description=mod.option_description(param, name), enabled=True)

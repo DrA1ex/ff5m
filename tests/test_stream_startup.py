@@ -70,7 +70,7 @@ printer_command() {{ echo "$*" >> {self.root}/prompts; }}
                 ('/etc/init.d', self.root / 'user-init.d'),
             ))
         self.command('chroot', '''case "$2" in
-    */S35tslib|*/guppyscreen) exec "${0%/*}/${2##*/}" "$3" ;;
+    */S35tslib|*/guppyscreen|*/S65moonraker) exec "${0%/*}/${2##*/}" "$3" ;;
     */stop.sh)
         echo 'stop services' >> "$TEST_EVENTS"
         # The host sh does not parse the stop script's process substitution.
@@ -253,6 +253,78 @@ echo migrate >> "$TEST_EVENTS"
         ))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), ['camera start'])
+
+    def test_shell_api_mode_matches_legacy_and_explicit_settings(self):
+        for settings, expected in (
+                ("", "MOONRAKER"),
+                ("disable_moonraker=0\n", "MOONRAKER"),
+                ("disable_moonraker=1\n", "DISABLED"),
+                ("disable_moonraker=1\nmoonraker_api='USER_DEFINED'\n", "USER_DEFINED"),
+                ("disable_moonraker=1\nmoonraker_api='MOONRAKER'\n", "MOONRAKER"),
+                ("disable_moonraker=0\nmoonraker_api='DISABLED'\n", "DISABLED"),
+                ("disable_moonraker=1\nmoonraker_api='INVALID'\n", "MOONRAKER")):
+            with self.subTest(settings=settings):
+                self.variables.write_text("[Variables]\n" + settings)
+                result = self.invoke(ROOT / '.shell/commands/zconf.sh',
+                                     [str(self.variables), '--get', 'moonraker_api'])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+    def test_user_defined_api_syncs_entries_without_a_port_probe(self):
+        self.variables.write_text("[Variables]\ndisplay='FEATHER'\ncamera=1\nmoonraker_api='USER_DEFINED'\n")
+        directory = self.root / 'user-init.d'
+        directory.mkdir()
+        service = directory / 'S90custom'
+        service.write_text('#!/bin/sh\necho "user api $1" >> "$TEST_EVENTS"\n')
+        service.chmod(0o755)
+        self.command('S65moonraker', 'echo "moonraker $*" >> "$TEST_EVENTS"\n')
+        self.command('curl', 'echo "api ready" >> "$TEST_EVENTS"\n')
+        result = self.run_s99(TEST_LISTENING='')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls()
+        webcams, = (call for call in calls if call.startswith('webcams '))
+        self.assertLess(calls.index('user api start'), calls.index('api ready'))
+        self.assertLess(calls.index('api ready'), calls.index(webcams))
+        self.assertFalse(any(call.startswith('moonraker ') for call in calls))
+        self.assertEqual(self.webcam_flags(webcams), {'--camera': '1', '--screen': '1', '--wait': '10'})
+
+        self.events.unlink()
+        camera = self.command('camera', 'echo "camera $*" >> "$TEST_EVENTS"\n')
+        result = self.run_script(ROOT / '.shell/commands/zchanges.sh', ['camera', '1'], (
+            ('/etc/init.d/S98camera', camera),
+        ), TEST_LISTENING='')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        camera_call, webcams = self.calls()
+        self.assertEqual(camera_call, 'camera start')
+        self.assertEqual(self.webcam_flags(webcams), {'--camera': '1', '--screen': '1'})
+
+    def test_disabled_api_skips_database_bootstrap_and_webcam_sync(self):
+        self.variables.write_text("[Variables]\nmoonraker_api='DISABLED'\n")
+        result = self.run_s99(migration_needed=True,
+                              TEST_LISTENING='tcp LISTEN 0 128 0.0.0.0:7125 0.0.0.0:*')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ['touch start', 'services'])
+
+    def test_user_defined_api_bootstraps_shared_database(self):
+        self.variables.write_text("[Variables]\nmoonraker_api='USER_DEFINED'\n")
+        result = self.run_s99(migration_needed=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls()
+        self.assertEqual([call for call in calls if call in
+                          ('services', 'stop services', 'migrate', 'restore OTA')],
+                         ['services', 'stop services', 'migrate', 'restore OTA', 'services'])
+        self.assertEqual(sum(call.startswith('webcams ') for call in calls), 1)
+
+    def test_timelapse_only_restarts_the_built_in_moonraker(self):
+        self.command('S65moonraker', 'echo "moonraker $*" >> "$TEST_EVENTS"\n')
+        for mode, expected in (('MOONRAKER', ['moonraker try-restart']),
+                               ('USER_DEFINED', []), ('DISABLED', [])):
+            with self.subTest(mode=mode):
+                self.events.unlink(missing_ok=True)
+                self.variables.write_text(f"[Variables]\nmoonraker_api='{mode}'\n")
+                result = self.run_script(ROOT / '.shell/commands/zchanges.sh', ['timelapse', '1'])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.calls(), expected)
 
     def test_optional_webcam_failure_does_not_block_printer_startup(self):
         (self.root / 'boot-failure').touch()
@@ -626,6 +698,17 @@ echo migrate >> "$TEST_EVENTS"
         self.assertIn('# rotation: 90', conf.read_text())
         self.assertEqual(api.writes, [], 'there is no Moonraker to copy the settings through')
         self.assertFalse([call for call in self.calls() if call.startswith('moonraker')])
+
+    def test_user_defined_server_keeps_legacy_camera_config(self):
+        conf = self.root / 'user.moonraker.conf'
+        original = '[webcam cam]\nrotation: 90\n'
+        conf.write_text(original)
+        self.variables.write_text("[Variables]\nmoonraker_api='USER_DEFINED'\n")
+        self.command('S65moonraker', 'echo "moonraker $*" >> "$TEST_EVENTS"\n')
+        result = self.invoke(self.isolate_root_start(conf), [])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(conf.read_text(), original)
+        self.assertFalse(any(call.startswith('moonraker ') for call in self.calls()))
 
     def test_root_start_leaves_configs_without_an_active_legacy_camera_untouched(self):
         conf = self.root / 'user.moonraker.conf'

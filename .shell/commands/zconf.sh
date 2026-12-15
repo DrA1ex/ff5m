@@ -35,6 +35,24 @@ read_param() {
     fi
 }
 
+# Resolve the same legacy mapping as mod_params.json before Klipper has
+# persisted migrated settings. An explicit new value takes precedence.
+read_moonraker_api() {
+    local mode
+    if [ -f "$CONFIG_FILE" ] && grep -qE "^moonraker_api\s*=\s*" "$CONFIG_FILE"; then
+        mode=$(read_param moonraker_api "")
+    elif [ "$(read_param disable_moonraker 0)" = "1" ]; then
+        mode=DISABLED
+    else
+        mode=MOONRAKER
+    fi
+
+    case "$mode" in
+        MOONRAKER|USER_DEFINED|DISABLED) echo "$mode" ;;
+        *) echo MOONRAKER ;;
+    esac
+}
+
 update_param() {
     local key=$1
     local value=$2
@@ -85,7 +103,11 @@ fi
 
 case "$1" in
     --get)
-        read_param "$2" "$3"
+        if [ "$2" = "moonraker_api" ]; then
+            read_moonraker_api
+        else
+            read_param "$2" "$3"
+        fi
     ;;
     --set)
         shift

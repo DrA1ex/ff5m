@@ -43,11 +43,11 @@ done
 DISPLAY_MODE=$("$CFG_SCRIPT" "$VAR_PATH" --get "display" "FEATHER")
 /opt/config/mod/.root/S45ntpd start
 
-# Waits until the Moonraker API answers; fails after 30 seconds.
-wait_moonraker() {
-    echo "Waiting for moonraker to start..."
-    for _ in $(seq 0 30); do
-        if curl -s http://localhost:7125 > /dev/null 2>&1; then
+# Wait for the configured API to answer, not merely for its port to listen.
+wait_api() {
+    echo "Waiting for the API server to start..."
+    for _ in $(seq 1 30); do
+        if curl -fs --max-time 1 http://127.0.0.1:7125/server/info > /dev/null 2>&1; then
             echo "OK"
             return 0
         fi
@@ -74,12 +74,12 @@ comment_out_legacy_camera() {
     }' "$USER_MOONRAKER_CONF"
 }
 
-DISABLE_MOONRAKER=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_moonraker" "0")
-if [ "$DISABLE_MOONRAKER" != "1" ]; then
+MOONRAKER_API=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api MOONRAKER)
+if [ "$MOONRAKER_API" = "MOONRAKER" ]; then
     /opt/config/mod/.root/S65moonraker start
 
     started=0
-    wait_moonraker && started=1
+    wait_api && started=1
 
     # Moonraker has parsed the old camera by now: copy its settings to the editable 4gx_camera entry, then comment the
     # section out and restart Moonraker once: it keeps the section it has parsed until then, so the old camera would
@@ -100,18 +100,24 @@ EOF
 
             echo "Restarting moonraker to drop the old camera..."
             /opt/config/mod/.root/S65moonraker restart
-            wait_moonraker
+            wait_api
         else
             echo "Old camera settings were not copied; the next boot tries again."
         fi
     fi
-else
-    echo "Moonraker service disabled as per configuration."
+elif [ "$MOONRAKER_API" = "DISABLED" ]; then
+    echo "API integration disabled as per configuration."
 
     # Nothing can copy the old camera's settings now, and Moonraker would list it next to the new entry once it is
     # enabled: comment the section out. Anyone who needs those settings adds them to the entry.
     if has_legacy_camera; then
         comment_out_legacy_camera
+    fi
+else
+    echo "Using a user-defined API server."
+    # Do not rewrite the legacy camera config or restart a user-managed daemon.
+    if has_legacy_camera; then
+        echo "Legacy webcam configuration is managed by the user-defined API server."
     fi
 fi
 
@@ -134,6 +140,12 @@ if [ -d /etc/init.d ]; then
     done < <(find /etc/init.d/ -type f -name "S*" | LC_ALL=C sort)
 
     echo "Done"
+fi
+
+# User-managed services start above. Only now can their API be ready.
+# An unavailable API must not prevent printer startup.
+if [ "$MOONRAKER_API" = "USER_DEFINED" ]; then
+    wait_api || echo "User-defined API server is not ready."
 fi
 
 echo "Services started"
