@@ -8,6 +8,7 @@ import configparser
 import importlib.util
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import threading
@@ -256,6 +257,28 @@ class ModParameterTest(ModParameterFixture, unittest.TestCase):
             self.manager.cmd_SET_MOD(command)
         with self.assertRaises(ValueError):
             self.manager.set_value("timelapse_every_percent", 100)
+
+    def test_zconf_enum_values_survive_an_unrelated_klipper_save(self):
+        zconf = [str(ROOT / ".shell/commands/zconf.sh"), str(self.path)]
+        expected = {"moonraker_api": "USER_DEFINED", "display": "HEADLESS"}
+        for stored in ("USER_DEFINED", "'USER_DEFINED'", '"USER_DEFINED"'):
+            with self.subTest(stored=stored):
+                self.path.write_text("[Variables]\n")
+                subprocess.run([*zconf, "--set", f"moonraker_api={stored}", "display=HEADLESS"],
+                               check=True, capture_output=True)
+                self.manager.cmd_RELOAD_MOD_PARAMS(None)
+                self.assertEqual(self.manager.snapshot(expected), expected)
+
+                self.manager.set_value("touch_interface", "ON")
+                for key, value in expected.items():
+                    self.assertEqual(subprocess.check_output([*zconf, "--get", key], text=True), value + "\n")
+
+    def test_unquoted_enum_names_still_require_a_matching_declaration(self):
+        with self.assertLogs(level="ERROR"):
+            self.reload("moonraker_api = HEADLESS\nmidi_start = HEADLESS\ndisplay = HEADLESS\n")
+        self.assertEqual(self.manager.variables["moonraker_api"], "MOONRAKER")
+        self.assertEqual(self.manager.variables["midi_start"], self.manager.params_map["midi_start"].default)
+        self.assertEqual(self.manager.snapshot(["display"])["display"], "HEADLESS")
 
     def test_moonraker_api_defaults_and_migrates_legacy_setting(self):
         self.assertEqual(self.manager.variables["moonraker_api"], "MOONRAKER")

@@ -26,6 +26,22 @@ def run(*arguments):
 
 
 class ConfigScriptTest(unittest.TestCase):
+    def test_get_removes_only_matching_outer_quotes_and_unquoted_whitespace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "variables.cfg"
+            for stored, expected in (
+                    ("USER_DEFINED", "USER_DEFINED"),
+                    ("'USER_DEFINED'", "USER_DEFINED"),
+                    ('"USER_DEFINED"', "USER_DEFINED"),
+                    ('"  Bob\'s camera  "', "  Bob's camera  "),
+                    ("''", ""),
+                    ("'mismatched\"", "'mismatched\"")):
+                with self.subTest(stored=stored):
+                    path.write_text(f"[Variables]\nkey =  {stored} \t\n")
+                    result = run(path, "--get", "key", "missing")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, expected + "\n")
+
     def test_get_uses_default_when_file_is_missing(self):
         with tempfile.TemporaryDirectory() as directory:
             missing = pathlib.Path(directory) / "variables.cfg"
