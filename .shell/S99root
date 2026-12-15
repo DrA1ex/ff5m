@@ -88,14 +88,16 @@ start() {
 
     "$SCRIPTS/commands/ztouch.sh" apply || echo "Touch setup failed; continuing printer startup."
 
-    if moonraker_api_is_enabled && ! /opt/config/mod/.shell/migrate_db.sh --check; then
+    if moonraker_api_enabled && ! /opt/config/mod/.shell/migrate_db.sh --check; then
         echo "// Initializing database..."
 
-        chroot "$MOD" /opt/config/mod/.root/start.sh &> /dev/null || return 1
-        chroot "$MOD" /opt/config/mod/.root/stop.sh >/dev/null || return $?
-        wait_stopped || return $?
+        rm -f /opt/config/mod/sql/version
+        sync
 
-        rm -f /opt/config/mod/sql/version || return $?
+        chroot "$MOD" /opt/config/mod/.root/start.sh &> /dev/null || return 1
+        chroot "$MOD" /opt/config/mod/.root/stop.sh &> /dev/null || return 1
+
+        wait_stopped
         sync
 
         /opt/config/mod/.shell/migrate_db.sh || echo "@@ Database migration failed; continuing boot."
@@ -123,7 +125,7 @@ start() {
 
 stop() {
     echo "// Stopping Buildroot env..."
-    chroot "$MOD" /opt/config/mod/.root/stop.sh || return $?
+    chroot "$MOD" /opt/config/mod/.root/stop.sh
     if [ "${1:-}" != "--keep-touch" ]; then
         "$SCRIPTS/commands/ztouch.sh" stop
     fi
@@ -140,16 +142,13 @@ wait_stopped() {
         "$MOD/run/ntpd.pid" \
         "$MOD/run/guppyscreen.pid"
     do
-        wait_process_exit "$pid_file" 3600 || {
-            echo "Timed out waiting for $pid_file" >&2
-            return 1
-        }
+        wait_process_exit "$pid_file" 3600
     done
 }
 
 restart() {
-    stop || return $?
-    wait_stopped || return $?
+    stop
+    wait_stopped
     start
 }
 
