@@ -90,7 +90,7 @@ The `moonraker_api` setting selects `MOONRAKER` (default), `USER_DEFINED`, or `D
 
 [`moonraker.conf`](../../moonraker.conf) binds Moonraker to **all interfaces** on `0.0.0.0:7125` and connects it to Klipper at `/tmp/uds`. The socket is shared because `/tmp` is mounted into the chroot from the stock environment. Moonraker’s `simple` machine provider uses scripts under `/opt/config/mod/.root/`; file-manager exclusions protect Forge-X implementation, logs, and database from normal file browsing. The configuration includes the mutable printer-side `mod_data/user.moonraker.conf` last, allowing operator extensions without changing tracked defaults.
 
-The built-in local control bridge, [`.shell/commands/zmoon.sh`](../../.shell/commands/zmoon.sh), POSTs to `localhost:7125` for `printer/restart`, `printer/firmware_restart`, and Forge-X update recovery. This confirms the control flow is API-based rather than invoking a system service manager inside the chroot.
+[`.shell/moonraker_api.sh`](../../.shell/moonraker_api.sh) selects the server, waits for readiness, runs the legacy camera migration and updates the webcam entries. Inside the chroot it uses the bundled `curl`. On the stock system, [`zmoon.sh`](../../.shell/commands/zmoon.sh) and [`timelapse_render_status.sh`](../../.shell/commands/timelapse_render_status.sh) share its firmware `curl` lookup and local API address (`127.0.0.1:7125`). These commands handle explicit restart, update recovery and render status requests independently of the automatic startup and webcam settings.
 
 ### Providing your own API server
 

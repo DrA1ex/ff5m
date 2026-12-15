@@ -86,3 +86,32 @@ esac
     def test_explicit_restart_still_starts_a_stopped_service(self):
         self.assertEqual(self.run_service('restart'), ['start'])
         self.assertTrue(self.running.exists())
+
+    def test_control_commands_post_to_the_local_api_and_report_failures(self):
+        commands = self.root / 'bin'
+        curl = commands / 'curl'
+        curl.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_EVENTS"\n'
+                        'echo "${HTTP_CODE:-200}"\nexit "${CURL_STATUS:-0}"\n')
+        curl.chmod(0o755)
+        find = commands / 'find'
+        find.write_text(f'#!/bin/sh\necho "{curl}"\n')
+        find.chmod(0o755)
+
+        def run(action, **env):
+            return subprocess.run([str(ROOT / '.shell/commands/zmoon.sh'), action],
+                                  env=dict(self.environment, **env), capture_output=True, timeout=5)
+
+        for action, endpoint in (('restart_klipper', 'printer/restart'),
+                                 ('restart_firmware', 'printer/firmware_restart'),
+                                 ('recover', 'machine/update/recover?name=forge-x&hard=true')):
+            with self.subTest(action=action):
+                self.assertEqual(run(action).returncode, 0)
+                args = self.events.read_text().splitlines()
+                self.assertEqual(args[args.index('-X') + 1], 'POST')
+                self.assertTrue(any(f'http://{host}:7125/{endpoint}' in args for host in ('localhost', '127.0.0.1')))
+
+        self.assertEqual(run('restart_klipper', CURL_STATUS='7').returncode, 1)
+        self.assertEqual(run('restart_klipper', HTTP_CODE='503').returncode, 2)
+        self.events.unlink()
+        self.assertEqual(run('unknown').returncode, 1)
+        self.assertFalse(self.events.exists())

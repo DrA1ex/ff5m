@@ -44,74 +44,8 @@ done
 DISPLAY_MODE=$("$CFG_SCRIPT" "$VAR_PATH" --get "display" "FEATHER")
 /opt/config/mod/.root/S45ntpd start
 
-# Wait for the configured API to answer, not merely for its port to listen.
-wait_api() {
-    echo "Waiting for the API server to start..."
-    for _ in $(seq 1 30); do
-        if curl -fs --max-time 1 http://127.0.0.1:7125/server/info > /dev/null 2>&1; then
-            echo "OK"
-            return 0
-        fi
-        sleep 1
-    done
-
-    echo "FAIL"
-    return 1
-}
-
-# TODO: remove in the next major release
-# Older releases shipped the camera as a read-only [webcam cam] section. The 4gx_camera entry replaces it.
-USER_MOONRAKER_CONF="/opt/config/mod_data/user.moonraker.conf"
-
-has_legacy_camera() { grep -q '^[[:space:]]*\[webcam cam\]' "$USER_MOONRAKER_CONF" 2>/dev/null; }
-
-comment_out_legacy_camera() {
-    sed -i '/^[[:space:]]*\[webcam cam\]/,/^[[:space:]]*\[[^]]*\]/ {
-        /^[[:space:]]*\[webcam cam\]/! { /^[[:space:]]*\[/ b
-        }
-        /^[[:space:]]*$/ b
-        /^[[:space:]]*#/ b
-        s/^/# /
-    }' "$USER_MOONRAKER_CONF"
-}
-
 MOONRAKER_API=$(moonraker_api_mode)
-if [ "$MOONRAKER_API" = "MOONRAKER" ]; then
-    /opt/config/mod/.root/S65moonraker start
-
-    # Moonraker has parsed the old camera by now: copy its settings to the editable 4gx_camera entry, then comment the
-    # section out and restart Moonraker once: it keeps the section it has parsed until then, so the old camera would
-    # stay in the list. Keep the section if that fails or the migration has not created the entry yet; the next boot
-    # tries again.
-    if wait_api && has_legacy_camera; then
-        if /bin/python3 -B - 2>/dev/null <<'EOF'
-import sys
-sys.path.insert(0, '/opt/config/mod/.py')
-from set_webcams import api_request
-
-webcams = {cam['name']: cam for cam in api_request('GET', '/server/webcams/list')['webcams']}
-old, new = webcams['cam'], webcams['4gx_camera']
-api_request('POST', '/server/webcams/item', {**old, 'uid': new['uid'], 'name': new['name'], 'enabled': new['enabled']})
-EOF
-        then
-            comment_out_legacy_camera
-
-            echo "Restarting moonraker to drop the old camera..."
-            /opt/config/mod/.root/S65moonraker restart
-            wait_api
-        else
-            echo "Old camera settings were not copied; the next boot tries again."
-        fi
-    fi
-elif [ "$MOONRAKER_API" = "DISABLED" ]; then
-    echo "API integration disabled as per configuration."
-
-    # Nothing can copy the old camera's settings now, and Moonraker would list it next to the new entry once it is
-    # enabled: comment the section out. Anyone who needs those settings adds them to the entry.
-    if has_legacy_camera; then
-        comment_out_legacy_camera
-    fi
-fi
+moonraker_api_start "$MOONRAKER_API"
 
 DISABLE_WEB=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_web" "0")
 if [ "$DISABLE_WEB" != "1" ]; then
@@ -136,7 +70,7 @@ fi
 
 # A user-defined API is started by the user init scripts above.
 if [ "$MOONRAKER_API" = "USER_DEFINED" ]; then
-    wait_api
+    moonraker_api_wait
 fi
 
 echo "Services started"

@@ -58,7 +58,7 @@ printer_command() {{ echo "$*" >> {self.root}/prompts; }}
 ''')
         (self.root / 'not-first').touch()
         (self.root / 'uptime').write_text('1 1\n')
-        self.environment = dict(os.environ, TEST_EVENTS=str(self.events),
+        self.environment = dict(os.environ, TEST_EVENTS=str(self.events), TEST_PYTHON=sys.executable,
                                 PATH=str(self.commands) + ':' + os.environ['PATH'])
         self.command('S35tslib', 'echo "touch $1" >> "$TEST_EVENTS"\n')
         for name in ('S65moonraker', 'S70httpd', 'S45ntpd'):
@@ -77,7 +77,7 @@ printer_command() {{ echo "$*" >> {self.root}/prompts; }}
         exec bash "${0%/*}/stop.sh"
         ;;
     */restore_ota.sh) echo 'restore OTA' >> "$TEST_EVENTS" ;;
-    /bin/python3)
+    "$TEST_PYTHON")
         shift; shift; shift
         echo "webcams $*" >> "$TEST_EVENTS"
         exit "${TEST_WEBCAM_FAILURE:-0}"
@@ -95,6 +95,12 @@ esac
         screen_body = 'echo "screen $*" >> "$TEST_EVENTS"\nexit "${TEST_SCREEN_FAILURE:-0}"\n'
         self.screen = self.command('screen', screen_body)
         self.command('screen.sh', screen_body, directory=self.scripts)
+        self.copy_script(ROOT / '.shell/moonraker_api.sh', self.scripts / 'moonraker_api.sh', (
+            ('/opt/config/mod/.root/', str(self.commands) + '/'),
+            ('/opt/config/mod/.py', self.root / 'py'),
+            ('/bin/python3', sys.executable),
+            ('/opt/config/mod_data/user.moonraker.conf', self.root / 'user.moonraker.conf'),
+        ))
         (self.scripts / 'screen_policy.sh').write_text((ROOT / '.shell/screen_policy.sh').read_text())
         for name in ('zconf.sh', 'zdisplay.sh', 'zstreams.sh', 'ztouch.sh'):
             self.copy_script(ROOT / '.shell/commands' / name, self.scripts / 'commands' / name, (
@@ -122,7 +128,7 @@ exec /usr/bin/sed "$@"
         source = path.read_text()
         for old, new in (
             ('/opt/config/mod/.shell/common.sh', self.common),
-            ('/opt/config/mod/.shell/moonraker_api.sh', ROOT / '.shell/moonraker_api.sh'),
+            ('/opt/config/mod/.shell/moonraker_api.sh', self.scripts / 'moonraker_api.sh'),
             ('/opt/config/mod/.shell/boot/boot_mode.sh', self.boot),
             *replacements,
         ):
@@ -149,7 +155,7 @@ exec /usr/bin/sed "$@"
         return dict(zip(args[::2], args[1::2], strict=True))
 
     def run_s99(self, action='start', migration_needed=False, *, keep_touch=False, **environment):
-        self.isolate_root_start(self.root / 'user.moonraker.conf')
+        self.isolate_root_start()
         migration = self.command('migrate-db', '''if [ "$1" = --check ]; then
     exit "$TEST_MIGRATION_NEEDED"
 fi
@@ -283,7 +289,11 @@ echo migrate >> "$TEST_EVENTS"
         service.write_text('#!/bin/sh\necho "user api $1" >> "$TEST_EVENTS"\n')
         service.chmod(0o755)
         self.command('S65moonraker', 'echo "moonraker $*" >> "$TEST_EVENTS"\n')
-        self.command('curl', 'echo "api ready" >> "$TEST_EVENTS"\n')
+        self.command('curl', '''for arg in "$@"; do
+    [ "$arg" = http://127.0.0.1:7125/server/info ] && echo "api ready" >> "$TEST_EVENTS"
+done
+exit 0
+''')
         result = self.run_s99(TEST_LISTENING='')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.calls()
@@ -565,26 +575,23 @@ echo migrate >> "$TEST_EVENTS"
         self.moonraker_url = f'http://127.0.0.1:{server.server_port}'
         return api
 
-    def isolate_root_start(self, conf):
+    def isolate_root_start(self):
         script = self.commands / 'start.sh'
         self.copy_script(ROOT / '.root/start.sh', script, (
             ('/opt/config/mod/.shell/commands/zconf.sh', ROOT / '.shell/commands/zconf.sh'),
             ('/opt/config/mod_data/variables.cfg', self.variables),
             ('/opt/config/mod/.root/', str(self.commands) + '/'),
-            ('/opt/config/mod/.py', self.root / 'py'),
-            ('/bin/python3', sys.executable),
             ('/usr/bin/ip', self.root / 'ip'),
             ('/usr/bin/tc', self.root / 'tc'),
             ('/usr/bin/sudo', self.root / 'sudo'),
             ('/root/www/mainsail/release_info.json', self.root / 'release_info.json'),
             ('/etc/httpd.conf', self.root / 'httpd.conf'),
             ('/etc/init.d', self.root / 'user-init.d'),
-            ('/opt/config/mod_data/user.moonraker.conf', conf),
         ))
         return script
 
-    def run_root_start(self, moonraker_conf=None, moonraker_api='MOONRAKER'):
-        conf = moonraker_conf or self.root / 'user.moonraker.conf'
+    def run_root_start(self, moonraker_api='MOONRAKER'):
+        conf = self.root / 'user.moonraker.conf'
         self.variables.write_text(f"[Variables]\ndisplay='HEADLESS'\nmoonraker_api='{moonraker_api}'\n")
         api_client = self.root / 'py'
         api_client.mkdir(exist_ok=True)
@@ -596,7 +603,7 @@ echo migrate >> "$TEST_EVENTS"
         self.command('S65moonraker', 'cp "$TEST_CONF" "$TEST_CONF_SEEN.$1" 2>/dev/null\necho "moonraker $*" >> "$TEST_EVENTS"\n')
         self.command('sleep', 'exit 0\n')
         self.command('S70httpd', 'cp "$TEST_HTTPD" "$TEST_HTTPD_LOADED"\necho "httpd $*" >> "$TEST_EVENTS"\n')
-        result = self.invoke(self.isolate_root_start(conf), [], TEST_HTTPD=str(proxy), TEST_HTTPD_LOADED=str(loaded),
+        result = self.invoke(self.isolate_root_start(), [], TEST_HTTPD=str(proxy), TEST_HTTPD_LOADED=str(loaded),
                              TEST_CONF=str(conf), TEST_CONF_SEEN=str(self.root / 'conf.seen'))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('httpd start', self.calls())
@@ -721,7 +728,7 @@ echo migrate >> "$TEST_EVENTS"
         conf.write_text(original)
         self.variables.write_text("[Variables]\nmoonraker_api='USER_DEFINED'\n")
         self.command('S65moonraker', 'echo "moonraker $*" >> "$TEST_EVENTS"\n')
-        result = self.invoke(self.isolate_root_start(conf), [])
+        result = self.invoke(self.isolate_root_start(), [])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(conf.read_text(), original)
         self.assertFalse(any(call.startswith('moonraker ') for call in self.calls()))
@@ -739,5 +746,5 @@ echo migrate >> "$TEST_EVENTS"
                 self.assertEqual(conf.stat().st_mtime_ns, before.st_mtime_ns)
 
     def test_root_start_survives_a_missing_moonraker_config(self):
-        self.run_root_start(moonraker_conf=self.root / 'absent.conf')
-        self.assertFalse((self.root / 'absent.conf').exists())
+        self.run_root_start()
+        self.assertFalse((self.root / 'user.moonraker.conf').exists())

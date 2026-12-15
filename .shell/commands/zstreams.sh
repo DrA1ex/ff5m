@@ -19,17 +19,6 @@ source /opt/config/mod/.shell/common.sh
 source /opt/config/mod/.shell/moonraker_api.sh
 source "$SCRIPTS/screen_policy.sh"
 
-# The entries are a convenience of the web interface: a failure is reported but never fails the caller.
-update_webcams() {
-    moonraker_api_enabled || return 0
-
-    local camera=$("$CFG_SCRIPT" "$VAR_PATH" --get camera 0)
-
-    chroot "$MOD" /bin/python3 "$PY/set_webcams.py" --camera "$camera" --screen "$SCREEN_STREAM_ENABLED" "$@" \
-        || echo "Camera entries were not updated; they are corrected by the next change or reboot."
-    return 0
-}
-
 command=$1
 shift
 
@@ -37,12 +26,12 @@ case "$command" in
     apply)
         screen_policy || exit $?
         /etc/init.d/S98screen restart || echo "Screen stream failed to start. Details: /data/logFiles/streamer.log" >&2
-        update_webcams
+        moonraker_update_webcams "$SCREEN_STREAM_ENABLED"
     ;;
 
     webcams)
         screen_policy || exit $?
-        update_webcams "$@"
+        moonraker_update_webcams "$SCREEN_STREAM_ENABLED" "$@"
     ;;
 
     *)

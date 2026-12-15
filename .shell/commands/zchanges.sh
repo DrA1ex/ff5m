@@ -86,9 +86,7 @@ case "$key" in
     ;;
 
     timelapse)
-        if [ "$(moonraker_api_mode)" = "MOONRAKER" ]; then
-            chroot "$MOD" /opt/config/mod/.root/S65moonraker try-restart
-        fi
+        moonraker_try_restart
     ;;
     
     user_plugins_override_patches)
