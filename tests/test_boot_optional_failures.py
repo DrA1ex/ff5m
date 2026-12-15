@@ -34,7 +34,7 @@ class OptionalBootFailuresTest(unittest.TestCase):
                               ("opt/config/mod/.cfg/init.move.cfg", "[heater_bed]\n")):
             (self.root / path).write_text(content)
         # Rebase absolute device filesystem paths, not paths relative to $MOD.
-        for name in ("init-main.sh", "S55boot", "S99root", "common.sh",
+        for name in ("init-main.sh", "S55boot", "S99root", "common.sh", "moonraker_api.sh",
                      "klipper_overlay.sh", "boot/boot_mode.sh", "commands/zdisplay.sh"):
             source = (ROOT / ".shell" / name).read_text()
             source = re.sub(
@@ -181,6 +181,25 @@ esac''')
         result = self.run_boot("init-main.sh")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(variables.read_bytes(), before)
+
+    def test_api_migration_failure_does_not_prevent_boot(self):
+        variables = self.config / "mod_data/variables.cfg"
+        variables.write_text("[Variables]\ndisable_moonraker=1\n")
+        self.script(self.scripts / "commands/zconf.sh", f'''
+if [ "$2" = --set ]; then exit 17; fi
+exec "{ROOT / '.shell/commands/zconf.sh'}" "$@"''')
+
+        result = self.run_boot("init-main.sh")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.ready.exists())
+        self.assertIn("Optional operation failed (17): migrate_moonraker_api",
+                      result.stdout + result.stderr)
+        self.assertNotIn("moonraker_api", variables.read_text())
+
+        result = self.run_boot("S99root", DB_CHECK_STATUS=1)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.running.exists())
+        self.assertFalse((self.attempted / "migrate").exists())
 
     def test_display_defaults_and_preserves_valid_modes(self):
         for value, expected in (

@@ -183,6 +183,8 @@ class BootRecoveryTest(unittest.TestCase):
 
     def _patched_script(self, source, name, replacements):
         text = source.read_text(encoding="utf-8")
+        text = text.replace("/opt/config/mod/.shell/moonraker_api.sh",
+                            str(ROOT / ".shell/moonraker_api.sh"))
         for old, new in replacements.items():
             self.assertIn(old, text)
             text = text.replace(old, new)

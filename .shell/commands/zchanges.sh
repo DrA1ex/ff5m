@@ -8,6 +8,7 @@
 
 
 source /opt/config/mod/.shell/common.sh
+source /opt/config/mod/.shell/moonraker_api.sh
 
 key=$1
 value=$2
@@ -85,8 +86,7 @@ case "$key" in
     ;;
 
     timelapse)
-        api_mode=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api MOONRAKER)
-        if [ "$api_mode" = "MOONRAKER" ]; then
+        if [ "$(moonraker_api_mode)" = "MOONRAKER" ]; then
             chroot "$MOD" /opt/config/mod/.root/S65moonraker try-restart
         fi
     ;;

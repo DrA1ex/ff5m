@@ -16,12 +16,12 @@
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 source /opt/config/mod/.shell/common.sh
+source /opt/config/mod/.shell/moonraker_api.sh
 source "$SCRIPTS/screen_policy.sh"
 
 # The entries are a convenience of the web interface: a failure is reported but never fails the caller.
 update_webcams() {
-    local api_mode=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api MOONRAKER)
-    if [ "$api_mode" = "DISABLED" ]; then
+    if [ "$(moonraker_api_mode)" = "DISABLED" ]; then
         return 0
     fi
 

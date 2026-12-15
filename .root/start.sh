@@ -12,6 +12,7 @@ export HOME=/root
 
 CFG_SCRIPT="/opt/config/mod/.shell/commands/zconf.sh"
 VAR_PATH="/opt/config/mod_data/variables.cfg"
+source /opt/config/mod/.shell/moonraker_api.sh
 
 # TODO: remove in the next major release
 [ -L /usr/bin/ip ] && rm -f /usr/bin/ip
@@ -74,7 +75,7 @@ comment_out_legacy_camera() {
     }' "$USER_MOONRAKER_CONF"
 }
 
-MOONRAKER_API=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api MOONRAKER)
+MOONRAKER_API=$(moonraker_api_mode)
 if [ "$MOONRAKER_API" = "MOONRAKER" ]; then
     /opt/config/mod/.root/S65moonraker start
 

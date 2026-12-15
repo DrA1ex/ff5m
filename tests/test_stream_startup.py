@@ -122,6 +122,7 @@ exec /usr/bin/sed "$@"
         source = path.read_text()
         for old, new in (
             ('/opt/config/mod/.shell/common.sh', self.common),
+            ('/opt/config/mod/.shell/moonraker_api.sh', ROOT / '.shell/moonraker_api.sh'),
             ('/opt/config/mod/.shell/boot/boot_mode.sh', self.boot),
             *replacements,
         ):
@@ -253,6 +254,29 @@ echo migrate >> "$TEST_EVENTS"
         ))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), ['camera start'])
+
+    def test_legacy_api_mode_is_used_when_boot_migration_was_not_saved(self):
+        for settings, expected in (
+                ("", "MOONRAKER"),
+                ("disable_moonraker=0\n", "MOONRAKER"),
+                ("disable_moonraker=1\n", "DISABLED"),
+                ("disable_moonraker=1\nmoonraker_api='MOONRAKER'\n", "MOONRAKER"),
+                ("disable_moonraker=1\nmoonraker_api='USER_DEFINED'\n", "USER_DEFINED"),
+                ("disable_moonraker=1\nmoonraker_api='INVALID'\n", "MOONRAKER"),
+                ("disable_moonraker=0\nmoonraker_api='DISABLED'\n", "DISABLED")):
+            with self.subTest(settings=settings):
+                self.variables.write_text("[Variables]\n" + settings)
+                result = subprocess.run(
+                    ['bash', '-c', 'source "$1"; CFG_SCRIPT="$2"; VAR_PATH="$3"; moonraker_api_mode',
+                     'api-mode', str(ROOT / '.shell/moonraker_api.sh'),
+                     str(ROOT / '.shell/commands/zconf.sh'), str(self.variables)],
+                    text=True, capture_output=True, check=True)
+                self.assertEqual(result.stdout.strip(), expected)
+
+        self.variables.write_text("[Variables]\ndisable_moonraker=1\n")
+        result = self.run_s99(migration_needed=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ['touch start', 'services'])
 
     def test_user_defined_api_syncs_entries_without_a_port_probe(self):
         self.variables.write_text("[Variables]\ndisplay='FEATHER'\ncamera=1\nmoonraker_api='USER_DEFINED'\n")
