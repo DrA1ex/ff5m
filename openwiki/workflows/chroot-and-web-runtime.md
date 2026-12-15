@@ -110,19 +110,23 @@ case "$1" in
         start-stop-daemon -S -b -m -p "$PID" --exec "$DAEMON" -- -d /root/printer_data
         ;;
     stop)
-        if [ -f "$PID" ]; then
-            start-stop-daemon -K -q -p "$PID" --exec "$DAEMON"
-            while start-stop-daemon -K -t -q -p "$PID" --exec "$DAEMON"; do
+        if start-stop-daemon -K -t -q -p "$PID" --exec "$DAEMON"; then
+            start-stop-daemon -K -q -p "$PID" --exec "$DAEMON" || exit 1
+            for attempt in $(seq 1 15); do
+                if ! start-stop-daemon -K -t -q -p "$PID" --exec "$DAEMON"; then
+                    rm -f "$PID"
+                    exit $?
+                fi
                 sleep 1
             done
-            rm -f "$PID"
+            exit 1
         fi
         ;;
     *) exit 1 ;;
 esac
 ```
 
-Make the script executable with `chmod +x /data/.mod/.forge-x/etc/init.d/S90custom-api` and restart the idle printer. All user scripts run in every mode, so check the selection on start. Always stop the daemon and wait for it to exit before offline database migrations. Manage the custom server’s configuration and restarts yourself, including for timelapse changes. To switch back with this script, select `MOONRAKER` and reboot.
+Make the script executable with `chmod +x /data/.mod/.forge-x/etc/init.d/S90custom-api` and restart the idle printer. All user scripts run in every mode, so check the selection on start. The stop action must wait for the daemon to exit and return an error if it cannot stop it. Forge-X stops the restart or database bootstrap sequence on that error. Manage the custom server’s configuration and restarts yourself, including for timelapse changes. To switch back with this script, select `MOONRAKER` and reboot.
 
 ### Fluidd and Mainsail
 

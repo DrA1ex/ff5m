@@ -44,8 +44,8 @@ done
 DISPLAY_MODE=$("$CFG_SCRIPT" "$VAR_PATH" --get "display" "FEATHER")
 /opt/config/mod/.root/S45ntpd start
 
-MOONRAKER_API=$(moonraker_api_mode)
-moonraker_api_start "$MOONRAKER_API"
+api_mode=$(moonraker_api_mode)
+moonraker_api_start "$api_mode"
 
 DISABLE_WEB=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_web" "0")
 if [ "$DISABLE_WEB" != "1" ]; then
@@ -69,7 +69,7 @@ if [ -d /etc/init.d ]; then
 fi
 
 # A user-defined API is started by the user init scripts above.
-if [ "$MOONRAKER_API" = "USER_DEFINED" ]; then
+if moonraker_api_is_user_defined "$api_mode"; then
     moonraker_api_wait
 fi
 

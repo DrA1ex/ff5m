@@ -269,13 +269,16 @@ echo migrate >> "$TEST_EVENTS"
                 ("disable_moonraker=1", False, False),
                 ("disable_moonraker=1\nmoonraker_api='MOONRAKER'", True, True),
                 ("disable_moonraker=1\nmoonraker_api='USER_DEFINED'", False, True),
+                ("disable_moonraker=1\nmoonraker_api=''", True, True),
                 ("disable_moonraker=1\nmoonraker_api='INVALID'", True, True),
                 ("disable_moonraker=0\nmoonraker_api='DISABLED'", False, False)):
             with self.subTest(settings=settings):
                 self.events.unlink(missing_ok=True)
-                self.variables.write_text(f"[Variables]\n{settings}\n")
+                stored = f"[Variables]\n{settings}\n"
+                self.variables.write_text(stored)
                 result = self.run_s99(migration_needed=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.variables.read_text(), stored)
                 calls = self.calls()
                 self.assertEqual('moonraker start' in calls, bundled)
                 self.assertEqual('migrate' in calls, integrated)
@@ -340,6 +343,32 @@ exit 0
                           ('services', 'stop services', 'migrate', 'restore OTA')],
                          ['services', 'stop services', 'migrate', 'restore OTA', 'services'])
         self.assertEqual(sum(call.startswith('webcams ') for call in calls), 1)
+
+    def test_failed_user_api_stop_blocks_restart_and_database_bootstrap(self):
+        directory = self.root / 'user-init.d'
+        directory.mkdir()
+        for name, status in (('S90api', 9), ('S10other', 0)):
+            script = directory / name
+            script.write_text(
+                '#!/bin/sh\necho "${0##*/} $1" >> "$TEST_EVENTS"\n'
+                f'[ "$1" != stop ] || exit {status}\n')
+            script.chmod(0o755)
+        version = self.root / 'sql-version'
+        version.write_text('00022\n')
+
+        for action, bootstrap, starts in (('restart', False, 0), ('start', True, 1)):
+            with self.subTest(action=action):
+                self.events.unlink(missing_ok=True)
+                self.variables.write_text("[Variables]\nmoonraker_api='USER_DEFINED'\n")
+                result = self.run_s99(action, migration_needed=bootstrap)
+                calls = self.calls()
+                self.assertIn('S90api stop', calls)
+                self.assertIn('S10other stop', calls)
+                self.assertEqual(calls.count('services'), starts, calls)
+                self.assertNotIn('migrate', calls)
+                self.assertNotIn('restore OTA', calls)
+                self.assertEqual(version.read_text(), '00022\n')
+                self.assertEqual(result.returncode, 9, result.stdout + result.stderr)
 
     def test_timelapse_only_restarts_the_built_in_moonraker(self):
         self.command('S65moonraker', 'echo "moonraker $*" >> "$TEST_EVENTS"\n')

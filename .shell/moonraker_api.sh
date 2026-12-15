@@ -7,10 +7,10 @@ MOONRAKER_API_URL=http://127.0.0.1:7125
 
 moonraker_api_mode() {
     local mode disabled
-    mode=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api) || return 1
+    mode=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api __missing__) || return 1
 
     # Klipper replaces the old key on the next settings save.
-    if [ -z "$mode" ]; then
+    if [ "$mode" = __missing__ ]; then
         disabled=$("$CFG_SCRIPT" "$VAR_PATH" --get disable_moonraker 0) || return 1
         [ "$disabled" = 1 ] && mode=DISABLED
     fi
@@ -21,9 +21,21 @@ moonraker_api_mode() {
     esac
 }
 
-moonraker_api_enabled() {
+moonraker_api_is_builtin() {
+    [ "$1" = MOONRAKER ]
+}
+
+moonraker_api_is_user_defined() {
+    [ "$1" = USER_DEFINED ]
+}
+
+moonraker_api_is_disabled() {
+    [ "$1" = DISABLED ]
+}
+
+moonraker_api_is_enabled() {
     local mode
-    mode=$(moonraker_api_mode) && [ "$mode" != DISABLED ]
+    mode=$(moonraker_api_mode) && ! moonraker_api_is_disabled "$mode"
 }
 
 # Inside the chroot, curl and the bundled service are available directly.
@@ -68,7 +80,7 @@ moonraker_comment_legacy_camera() {
 moonraker_migrate_legacy_camera() {
     local conf=/opt/config/mod_data/user.moonraker.conf
     grep -q '^[[:space:]]*\[webcam cam\]' "$conf" 2>/dev/null || return 0
-    if [ "$1" = DISABLED ]; then
+    if moonraker_api_is_disabled "$1"; then
         # Avoid a duplicate entry when Moonraker is enabled again.
         moonraker_comment_legacy_camera "$conf"
         return
@@ -105,13 +117,13 @@ moonraker_api_curl() {
 }
 
 moonraker_try_restart() {
-    if [ "$(moonraker_api_mode)" = MOONRAKER ]; then
+    if moonraker_api_is_builtin "$(moonraker_api_mode)"; then
         chroot "$MOD" /opt/config/mod/.root/S65moonraker try-restart
     fi
 }
 
 moonraker_update_webcams() {
-    moonraker_api_enabled || return 0
+    moonraker_api_is_enabled || return 0
 
     local screen=$1 camera
     shift
