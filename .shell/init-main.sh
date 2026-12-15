@@ -89,6 +89,23 @@ update_version() (
     optional "$SCRIPTS/screen.sh" splash_version "$MOD_VERSION"
 )
 
+# TODO: remove with the legacy parameter migration.
+migrate_moonraker_api() {
+    local mode
+    [ -f "$VAR_PATH" ] || return 0
+    mode=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api "__MISSING__") || return 1
+    [ "$mode" = "__MISSING__" ] || return 0
+
+    case "$("$CFG_SCRIPT" "$VAR_PATH" --get disable_moonraker "")" in
+        0) mode=MOONRAKER ;;
+        1) mode=DISABLED ;;
+        *) return 0 ;;
+    esac
+
+    "$CFG_SCRIPT" "$VAR_PATH" --set "moonraker_api='$mode'" || return 1
+    [ "$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api "")" = "$mode" ]
+}
+
 initialize() {
     local special_boot_status version_status
 
@@ -191,6 +208,9 @@ initialize() {
 
     # Stock config migration is optional.
     optional migrate_stock_config
+
+    # Persist the API selection before Klipper and the API services read it.
+    required migrate_moonraker_api
 
     echo "// Apply database migrations..."
     

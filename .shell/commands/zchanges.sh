@@ -86,14 +86,9 @@ case "$key" in
 
     timelapse)
         api_mode=$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api MOONRAKER)
-        case "$api_mode" in
-            MOONRAKER)
-                chroot "$MOD" /opt/config/mod/.root/S65moonraker try-restart
-            ;;
-            USER_DEFINED)
-                message "Apply timelapse settings to your API server manually."
-            ;;
-        esac
+        if [ "$api_mode" = "MOONRAKER" ]; then
+            chroot "$MOD" /opt/config/mod/.root/S65moonraker try-restart
+        fi
     ;;
     
     user_plugins_override_patches)

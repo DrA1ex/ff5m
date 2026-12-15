@@ -113,12 +113,6 @@ elif [ "$MOONRAKER_API" = "DISABLED" ]; then
     if has_legacy_camera; then
         comment_out_legacy_camera
     fi
-else
-    echo "Using a user-defined API server."
-    # Do not rewrite the legacy camera config or restart a user-managed daemon.
-    if has_legacy_camera; then
-        echo "Legacy webcam configuration is managed by the user-defined API server."
-    fi
 fi
 
 DISABLE_WEB=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_web" "0")
@@ -142,10 +136,9 @@ if [ -d /etc/init.d ]; then
     echo "Done"
 fi
 
-# User-managed services start above. Only now can their API be ready.
-# An unavailable API must not prevent printer startup.
+# A user-defined API is started by the user init scripts above.
 if [ "$MOONRAKER_API" = "USER_DEFINED" ]; then
-    wait_api || echo "User-defined API server is not ready."
+    wait_api
 fi
 
 echo "Services started"

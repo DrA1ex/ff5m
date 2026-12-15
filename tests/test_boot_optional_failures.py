@@ -157,6 +157,31 @@ esac''')
         for operation in ("splash", "swap", "http", "overlay", "config", "migrate", "shaper"):
             self.assertTrue((self.attempted / operation).exists(), operation)
 
+    def test_legacy_api_selection_is_migrated_before_services_start(self):
+        cfg_script = self.scripts / "commands/zconf.sh"
+        cfg_script.write_text((ROOT / ".shell/commands/zconf.sh").read_text())
+        variables = self.config / "mod_data/variables.cfg"
+        for settings, expected in (
+                ("disable_moonraker=0\n", "MOONRAKER"),
+                ("disable_moonraker=1\n", "DISABLED"),
+                ("disable_moonraker=1\nmoonraker_api='USER_DEFINED'\n", "USER_DEFINED"),
+                ("disable_moonraker=1\nmoonraker_api='MOONRAKER'\n", "MOONRAKER"),
+                ("disable_moonraker=0\nmoonraker_api='DISABLED'\n", "DISABLED")):
+            with self.subTest(settings=settings):
+                self.ready.unlink(missing_ok=True)
+                variables.write_text("[Variables]\n" + settings)
+                result = self.run_boot("init-main.sh")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                result = subprocess.run(
+                    [str(cfg_script), str(variables), "--get", "moonraker_api"],
+                    text=True, capture_output=True, check=True)
+                self.assertEqual(result.stdout.strip(), expected)
+        before = variables.read_bytes()
+        self.ready.unlink(missing_ok=True)
+        result = self.run_boot("init-main.sh")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(variables.read_bytes(), before)
+
     def test_display_defaults_and_preserves_valid_modes(self):
         for value, expected in (
                 ("", "feather"), ("INVALID", "feather"),

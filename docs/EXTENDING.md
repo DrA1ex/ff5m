@@ -213,6 +213,8 @@ esac
 
 Make the script executable (`chmod +x`). The scripts are not stored in `mod_data`, so uninstalling Forge-X can remove them. Keep a copy elsewhere.
 
+To run your own Moonraker-compatible API server instead of the bundled one, select **User-defined** in **Moonraker API**. See [Providing your own API server](../openwiki/workflows/chroot-and-web-runtime.md#providing-your-own-api-server) for requirements and an init script example.
+
 ## Moonraker settings
 
 Add your own Moonraker configuration to `mod_data/user.moonraker.conf`, for example:

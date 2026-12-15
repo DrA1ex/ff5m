@@ -84,15 +84,43 @@ Moonraker in chroot — HTTP/WebSocket API :7125 — Unix socket /tmp/uds — st
 
 The `moonraker_api` setting selects `MOONRAKER` (default), `USER_DEFINED`, or `DISABLED`. Existing `disable_moonraker=1` migrates to `DISABLED`; an explicit new setting takes precedence.
 
-`USER_DEFINED` does not install or manage an alternative daemon. The user must provide a Moonraker-compatible API on loopback port 7125, using the shared Moonraker-compatible SQLite database if Forge-X database migrations are to be used. Start it through a user init script in the chroot and make its stop action wait until the daemon has exited, so first-run database initialization and offline migrations are safe. Forge-X waits for the API and synchronizes its webcam entries in both active modes. Timelapse configuration/restarts and legacy camera configuration for a user-defined daemon are the user's responsibility.
-
-`DISABLED` skips API readiness, webcam synchronization and missing-database bootstrap, but preserves the existing offline migration behavior for an existing database. It does not disable arbitrary user init scripts or the separately controlled static HTTP server.
+`DISABLED` skips API readiness, webcam synchronization and missing-database bootstrap, but preserves offline migrations for an existing database. It does not disable arbitrary user init scripts or the separately controlled static HTTP server.
 
 [`.root/S65moonraker`](../../.root/S65moonraker) launches the vendored application using its virtual-environment Python interpreter and passes `-d /root/printer_data`. Before launch it clears `/root/printer_data/tmp`, sets `TMPDIR` there so temporary files do not consume the RAM-backed `/tmp`, and caps `MALLOC_ARENA_MAX=2` to reduce memory overhead on the constrained T113 platform. Its PID is recorded at `/run/moonraker.pid` inside the chroot.
 
 [`moonraker.conf`](../../moonraker.conf) binds Moonraker to **all interfaces** on `0.0.0.0:7125` and connects it to Klipper at `/tmp/uds`. The socket is shared because `/tmp` is mounted into the chroot from the stock environment. Moonraker’s `simple` machine provider uses scripts under `/opt/config/mod/.root/`; file-manager exclusions protect Forge-X implementation, logs, and database from normal file browsing. The configuration includes the mutable printer-side `mod_data/user.moonraker.conf` last, allowing operator extensions without changing tracked defaults.
 
 The built-in local control bridge, [`.shell/commands/zmoon.sh`](../../.shell/commands/zmoon.sh), POSTs to `localhost:7125` for `printer/restart`, `printer/firmware_restart`, and Forge-X update recovery. This confirms the control flow is API-based rather than invoking a system service manager inside the chroot.
+
+### Providing your own API server
+
+Install a Moonraker-compatible server separately and select `USER_DEFINED` for `moonraker_api` in Network & Services. The bundled daemon is not started. The replacement must expose the API on loopback port 7125 and use the shared Moonraker-compatible SQLite database under `/root/printer_data/database` for Forge-X's database migrations and default webcam entries.
+
+For example, save the following as `/data/.mod/.forge-x/etc/init.d/S90custom-api` on the host. This example assumes a foreground executable installed at `/data/my-api/server` inside the chroot; adjust the executable and command-line arguments for your server.
+
+```sh
+#!/bin/sh
+DAEMON=/data/my-api/server
+PID=/run/custom-api.pid
+
+case "$1" in
+    start)
+        start-stop-daemon -S -b -m -p "$PID" --exec "$DAEMON" -- -d /root/printer_data
+        ;;
+    stop)
+        if [ -f "$PID" ]; then
+            start-stop-daemon -K -q -p "$PID" --exec "$DAEMON"
+            while start-stop-daemon -K -t -q -p "$PID" --exec "$DAEMON"; do
+                sleep 1
+            done
+            rm -f "$PID"
+        fi
+        ;;
+    *) exit 1 ;;
+esac
+```
+
+Make it executable with `chmod +x /data/.mod/.forge-x/etc/init.d/S90custom-api` and restart the printer while idle. Forge-X waits for the API after the user services have started, then synchronizes the camera entries as usual. The stop action must wait until the daemon has exited, so the shared database can be initialized and migrated while it is offline. Configure and restart the custom server yourself when needed, including for timelapse changes. To return to the bundled Moonraker, remove or disable the user init script, select `MOONRAKER`, and reboot.
 
 ### Fluidd and Mainsail
 
