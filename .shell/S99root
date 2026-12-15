@@ -22,6 +22,7 @@ case "$BOOT_MODE" in
 esac
 
 source /opt/config/mod/.shell/common.sh
+source /opt/config/mod/.shell/moonraker_api.sh
 
 S99ROOT_CALLER_PID=$PPID
 S99ROOT_CALLER_CMDLINE="/proc/$S99ROOT_CALLER_PID/cmdline"
@@ -87,7 +88,7 @@ start() {
 
     "$SCRIPTS/commands/ztouch.sh" apply || echo "Touch setup failed; continuing printer startup."
 
-    if ! /opt/config/mod/.shell/migrate_db.sh --check; then
+    if moonraker_api_enabled && ! /opt/config/mod/.shell/migrate_db.sh --check; then
         echo "// Initializing database..."
 
         rm -f /opt/config/mod/sql/version

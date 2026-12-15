@@ -338,6 +338,10 @@ class ModParamManagement:
 
     def _parse_stored_value(self, key, value, current_keys):
         if key in self.params_map:
+            # zconf can write bare enum names. Keep literal parsing for other values.
+            param_type = self.params_map[key].type
+            if issubclass(param_type, Enum) and value in param_type.__members__:
+                return key, value
             return key, ast.literal_eval(value)
         if key not in self.migration_map:
             logging.error(f'[mod_params]: Read unknown parameter while parsing: "{key}"')

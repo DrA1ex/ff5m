@@ -62,6 +62,7 @@ Everything here follows the parameters in `variables.cfg`, and each concern has 
 | Inputs | `variables.cfg`: `display`, `camera`, `screen_stream`, `touch_interface`, `screen_stream_fps`, `screen_stream_quality` |
 | Screen stream policy | [`.shell/screen_policy.sh`](../.shell/screen_policy.sh), `screen_policy` |
 | Applying stream settings | [`.shell/commands/zstreams.sh`](../.shell/commands/zstreams.sh) |
+| API selection, startup and webcam synchronization | [`.shell/moonraker_api.sh`](../.shell/moonraker_api.sh) |
 | Touch input policy | [`.shell/commands/ztouch.sh`](../.shell/commands/ztouch.sh) |
 | Touch boot and shutdown | [`.shell/S99root`](../.shell/S99root) |
 | Processes | `S98camera`, `S98screen`, `S35tslib`: each owns its pid and arguments |
@@ -109,18 +110,17 @@ that differ. It skips an entry that is missing (the user deleted it) or defined 
 Moonraker keeps webcams created through its API in the database `webcams` namespace, keyed by UUID4. The migration
 inserts both entries when no entry of that name exists, hidden (`enabled: false`) until `webcams` shows them, with
 the proxied URLs `/webcam/` and `/screen/` (an `iframe` service, 5:3, for the screen). Nothing re-creates an entry the
-user deleted. On a first-ever boot `S99root` starts and stops the environment once so that Moonraker creates its
-database, then applies the migrations before the normal start, so the entries exist from the first boot. Touch stays
-running through this intermediate service restart.
+user deleted. If the API is enabled and its database needs initialization, `S99root` starts and stops the environment
+once so the configured server can create the database. It applies the migrations before normal startup.
+Touch stays running through this intermediate service restart.
 
 `4gx_camera` stays hidden while `camera=0`, which also covers a Stock screen using the stock camera. The old
 `[webcam cam]` section showed that camera too; such a user now adds their own entry.
 
-Older releases shipped a read-only `[webcam cam]` section in `user.moonraker.conf`. Once Moonraker is up,
-`.root/start.sh` copies the settings Moonraker parsed from it to `4gx_camera` through the API, leaving `enabled` alone,
-and then comments the section out, so the next Moonraker start shows one camera entry instead of two. If the copy fails
-or the entry does not exist yet, the section stays and the next boot tries again. This block is marked
-`TODO: remove in the next major release`.
+Older releases shipped a read-only `[webcam cam]` section in `user.moonraker.conf`. Once the bundled server is ready,
+[`moonraker_api.sh`](../.shell/moonraker_api.sh) copies the parsed settings to `4gx_camera` through the API, preserves
+`enabled`, comments out the old section and restarts Moonraker once. If the copy fails or the entry is missing,
+the section stays for the next boot. `USER_DEFINED` leaves the section alone. `DISABLED` comments it out without copying.
 
 ### Screen stream process
 

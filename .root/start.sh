@@ -12,6 +12,7 @@ export HOME=/root
 
 CFG_SCRIPT="/opt/config/mod/.shell/commands/zconf.sh"
 VAR_PATH="/opt/config/mod_data/variables.cfg"
+source /opt/config/mod/.shell/moonraker_api.sh
 
 # TODO: remove in the next major release
 [ -L /usr/bin/ip ] && rm -f /usr/bin/ip
@@ -43,77 +44,8 @@ done
 DISPLAY_MODE=$("$CFG_SCRIPT" "$VAR_PATH" --get "display" "FEATHER")
 /opt/config/mod/.root/S45ntpd start
 
-# Waits until the Moonraker API answers; fails after 30 seconds.
-wait_moonraker() {
-    echo "Waiting for moonraker to start..."
-    for _ in $(seq 0 30); do
-        if curl -s http://localhost:7125 > /dev/null 2>&1; then
-            echo "OK"
-            return 0
-        fi
-        sleep 1
-    done
-
-    echo "FAIL"
-    return 1
-}
-
-# TODO: remove in the next major release
-# Older releases shipped the camera as a read-only [webcam cam] section. The 4gx_camera entry replaces it.
-USER_MOONRAKER_CONF="/opt/config/mod_data/user.moonraker.conf"
-
-has_legacy_camera() { grep -q '^[[:space:]]*\[webcam cam\]' "$USER_MOONRAKER_CONF" 2>/dev/null; }
-
-comment_out_legacy_camera() {
-    sed -i '/^[[:space:]]*\[webcam cam\]/,/^[[:space:]]*\[[^]]*\]/ {
-        /^[[:space:]]*\[webcam cam\]/! { /^[[:space:]]*\[/ b
-        }
-        /^[[:space:]]*$/ b
-        /^[[:space:]]*#/ b
-        s/^/# /
-    }' "$USER_MOONRAKER_CONF"
-}
-
-DISABLE_MOONRAKER=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_moonraker" "0")
-if [ "$DISABLE_MOONRAKER" != "1" ]; then
-    /opt/config/mod/.root/S65moonraker start
-
-    started=0
-    wait_moonraker && started=1
-
-    # Moonraker has parsed the old camera by now: copy its settings to the editable 4gx_camera entry, then comment the
-    # section out and restart Moonraker once: it keeps the section it has parsed until then, so the old camera would
-    # stay in the list. Keep the section if that fails or the migration has not created the entry yet; the next boot
-    # tries again.
-    if [ "$started" = "1" ] && has_legacy_camera; then
-        if /bin/python3 -B - 2>/dev/null <<'EOF'
-import sys
-sys.path.insert(0, '/opt/config/mod/.py')
-from set_webcams import api_request
-
-webcams = {cam['name']: cam for cam in api_request('GET', '/server/webcams/list')['webcams']}
-old, new = webcams['cam'], webcams['4gx_camera']
-api_request('POST', '/server/webcams/item', {**old, 'uid': new['uid'], 'name': new['name'], 'enabled': new['enabled']})
-EOF
-        then
-            comment_out_legacy_camera
-
-            echo "Restarting moonraker to drop the old camera..."
-            /opt/config/mod/.root/S65moonraker restart
-            wait_moonraker
-        else
-            echo "Old camera settings were not copied; the next boot tries again."
-        fi
-    fi
-else
-    echo "Moonraker service disabled as per configuration."
-
-    # Nothing can copy the old camera's settings now, and Moonraker would list it next to the new entry once it is
-    # enabled: comment the section out. Anyone who needs those settings adds them to the entry.
-    if has_legacy_camera; then
-        comment_out_legacy_camera
-    fi
-fi
+api_mode=$(moonraker_api_mode)
+moonraker_api_start "$api_mode"
 
 DISABLE_WEB=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_web" "0")
 if [ "$DISABLE_WEB" != "1" ]; then
@@ -129,11 +61,17 @@ fi
 if [ -d /etc/init.d ]; then
     echo "Starting user services..."
     
-    while read -r file; do
-        "$file" start
+    while IFS= read -r file; do
+        [ -x "$file" ] || continue
+        "$file" start </dev/null || echo "Could not start user service $file (exit $?)" >&2
     done < <(find /etc/init.d/ -type f -name "S*" | LC_ALL=C sort)
 
     echo "Done"
+fi
+
+# A user-defined API is started by the user init scripts above.
+if moonraker_api_is_user_defined "$api_mode"; then
+    moonraker_api_wait
 fi
 
 echo "Services started"

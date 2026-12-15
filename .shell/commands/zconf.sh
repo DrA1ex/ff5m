@@ -16,23 +16,18 @@ read_param() {
         exit 1
     fi
 
-    if [ ! -f "$CONFIG_FILE" ]; then
-        echo "$default"
+    local prefix="^${key}[[:space:]]*=[[:space:]]*" value
+    if [ ! -f "$CONFIG_FILE" ] || ! grep -qE "$prefix" "$CONFIG_FILE"; then
+        printf '%s\n' "$default"
         return 0
     fi
-    
-    if grep -qE "^${key}\s*=\s*" "$CONFIG_FILE"; then
-        value=$(sed -n -E "s/^$key\s*=\s*(.*)/\1/p" "$CONFIG_FILE")
-        
-        # Check if the value starts and ends with a single quote
-        if [[ "$value" =~ ^\'.*\'$ ]]; then
-            value="${value:1:${#value}-2}"
-        fi
 
-        echo "$value"
-    else
-        echo "$default"
-    fi
+    # Trim before unquoting so spaces inside a quoted string are preserved.
+    value=$(sed -n -E -e 's/[[:space:]]+$//' -e "s/$prefix//p" "$CONFIG_FILE")
+    case "$value" in
+        \'*\'|\"*\") value="${value:1:${#value}-2}" ;;
+    esac
+    printf '%s\n' "$value"
 }
 
 update_param() {

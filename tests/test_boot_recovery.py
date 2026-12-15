@@ -183,6 +183,8 @@ class BootRecoveryTest(unittest.TestCase):
 
     def _patched_script(self, source, name, replacements):
         text = source.read_text(encoding="utf-8")
+        text = text.replace("/opt/config/mod/.shell/moonraker_api.sh",
+                            str(ROOT / ".shell/moonraker_api.sh"))
         for old, new in replacements.items():
             self.assertIn(old, text)
             text = text.replace(old, new)
@@ -3130,11 +3132,14 @@ initialize
             "NOT_FIRST_LAUNCH_F={root}/not-first\n"
             "CUSTOM_BOOT_F={root}/custom-boot\n"
             "SCRIPTS={scripts}\n"
+            "CFG_SCRIPT={cfg_script}\n"
+            "VAR_PATH={root}/variables.cfg\n"
             "SCREEN_FOLLOW_UP_LOG={root}/screen-log\n"
             "BOOT_FAILURE_F={root}/boot-failure\n"
             "FORGE_X_SCREEN_BUSY_F={root}/screen-busy\n"
             "logged() {{ cat; }}\n".format(
-                root=self.root, scripts=scripts),
+                root=self.root, scripts=scripts,
+                cfg_script=ROOT / ".shell/commands/zconf.sh"),
             encoding="utf-8")
         s99 = self._patched_script(
             self.boot_scripts["S99root"], "S99root-late-test", {

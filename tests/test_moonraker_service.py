@@ -4,11 +4,14 @@
 ##
 ## This file may be distributed under the terms of the GNU GPLv3 license.
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 
 ROOT = Path(__file__).parents[1]
@@ -86,3 +89,55 @@ esac
     def test_explicit_restart_still_starts_a_stopped_service(self):
         self.assertEqual(self.run_service('restart'), ['start'])
         self.assertTrue(self.running.exists())
+
+    def test_control_commands_post_to_the_local_api_and_report_failures(self):
+        requests = []
+        status = 200
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append(urlsplit(self.path))
+                if status is not None:
+                    self.send_response(status)
+                    self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        # A local HTTP proxy sees the actual request, including the original host and port.
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        commands = self.root / 'bin'
+        curl = commands / 'firmware-curl'
+        curl.write_text('#!/bin/sh\nexec curl -q --noproxy "" --proxy "$TEST_PROXY" "$@"\n')
+        curl.chmod(0o755)
+        find = commands / 'find'
+        find.write_text(f'#!/bin/sh\necho "{curl}"\n')
+        find.chmod(0o755)
+
+        def run(action):
+            return subprocess.run([str(ROOT / '.shell/commands/zmoon.sh'), action],
+                                  env=dict(self.environment, TEST_PROXY=f'http://127.0.0.1:{server.server_port}'),
+                                  capture_output=True, timeout=5)
+
+        for action, path, query in (
+                ('restart_klipper', '/printer/restart', {}),
+                ('restart_firmware', '/printer/firmware_restart', {}),
+                ('recover', '/machine/update/recover', {'name': ['forge-x'], 'hard': ['true']})):
+            with self.subTest(action=action):
+                requests.clear()
+                self.assertEqual(run(action).returncode, 0)
+                request, = requests
+                self.assertIn(request.hostname, ('localhost', '127.0.0.1'))
+                self.assertEqual((request.port, request.path), (7125, path))
+                self.assertEqual(parse_qs(request.query), query)
+
+        status = 503
+        self.assertEqual(run('restart_klipper').returncode, 2)
+        status = None  # Close the connection without an HTTP response.
+        self.assertEqual(run('restart_klipper').returncode, 1)
+        requests.clear()
+        self.assertEqual(run('unknown').returncode, 1)
+        self.assertFalse(requests)

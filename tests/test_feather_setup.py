@@ -1040,6 +1040,7 @@ class SetupConfigShellTest(unittest.TestCase):
             path.chmod(0o755)
         script = (ROOT / ".shell/commands/zchanges.sh").read_text()
         script = script.replace("/opt/config/mod/.shell/common.sh", str(common)).replace(
+            "/opt/config/mod/.shell/moonraker_api.sh", str(ROOT / ".shell/moonraker_api.sh")).replace(
             "/opt/config/mod_data/resurrection.json", str(self.backup))
         self.script = self.folder / "zchanges.sh"
         self.script.write_text(script)

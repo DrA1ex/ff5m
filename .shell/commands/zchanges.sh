@@ -8,6 +8,7 @@
 
 
 source /opt/config/mod/.shell/common.sh
+source /opt/config/mod/.shell/moonraker_api.sh
 
 key=$1
 value=$2
@@ -85,11 +86,7 @@ case "$key" in
     ;;
 
     timelapse)
-        DISABLE_MOONRAKER=$("$CFG_SCRIPT" "$VAR_PATH" --get "disable_moonraker" "0")
-
-        if [ "$DISABLE_MOONRAKER" != "1" ]; then
-            chroot "$MOD" /opt/config/mod/.root/S65moonraker try-restart
-        fi
+        moonraker_try_restart
     ;;
     
     user_plugins_override_patches)

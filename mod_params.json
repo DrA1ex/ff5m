@@ -1,5 +1,13 @@
 {
   "enums": {
+    "MoonrakerApiEnum": {
+      "type": "str",
+      "values": {
+        "MOONRAKER": "MOONRAKER",
+        "USER_DEFINED": "USER_DEFINED",
+        "DISABLED": "DISABLED"
+      }
+    },
     "LinePurgeEnum": {
       "type": "str",
       "values": {
@@ -310,7 +318,7 @@
         "parameters": [
           "zssh",
           "disable_web",
-          "disable_moonraker",
+          "moonraker_api",
           "block_cloud"
         ]
       },
@@ -578,7 +586,7 @@
     ],
     "warning_only_not_dependencies": [
       "disable_web",
-      "disable_moonraker"
+      "moonraker_api"
     ]
   },
   "parameters": [
@@ -1359,13 +1367,25 @@
       "order": 30000
     },
     {
-      "key": "disable_moonraker",
-      "type": "bool",
-      "default": 0,
-      "label": "Disable Moonraker",
-      "description": "Printer restart required.",
+      "key": "moonraker_api",
+      "type": "MoonrakerApiEnum",
+      "default": "MOONRAKER",
+      "label": "Moonraker API",
+      "description": "Select the API server.",
+      "options": {
+        "MOONRAKER": "Built-in server (default).",
+        "USER_DEFINED": "Install separately.",
+        "DISABLED": "No API integration."
+      },
       "warning": "Restart the printer to apply this change.",
-      "order": 30000
+      "order": 30000,
+      "deprecated": {
+        "key": "disable_moonraker",
+        "mapping": {
+          "0": "'MOONRAKER'",
+          "1": "'DISABLED'"
+        }
+      }
     },
     {
       "key": "power_loss_recovery",

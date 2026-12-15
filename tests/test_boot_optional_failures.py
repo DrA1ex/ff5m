@@ -34,7 +34,7 @@ class OptionalBootFailuresTest(unittest.TestCase):
                               ("opt/config/mod/.cfg/init.move.cfg", "[heater_bed]\n")):
             (self.root / path).write_text(content)
         # Rebase absolute device filesystem paths, not paths relative to $MOD.
-        for name in ("init-main.sh", "S55boot", "S99root", "common.sh",
+        for name in ("init-main.sh", "S55boot", "S99root", "common.sh", "moonraker_api.sh",
                      "klipper_overlay.sh", "boot/boot_mode.sh", "commands/zdisplay.sh"):
             source = (ROOT / ".shell" / name).read_text()
             source = re.sub(
