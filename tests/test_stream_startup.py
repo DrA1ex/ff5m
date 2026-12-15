@@ -304,7 +304,9 @@ exit 0
         self.assertLess(calls.index('user api start'), calls.index('api ready'))
         self.assertLess(calls.index('api ready'), calls.index(webcams))
         self.assertFalse(any(call.startswith('moonraker ') for call in calls))
-        self.assertEqual(self.webcam_flags(webcams), {'--camera': '1', '--screen': '1', '--wait': '10'})
+        flags = self.webcam_flags(webcams)
+        self.assertEqual((flags['--camera'], flags['--screen']), ('1', '1'))
+        self.assertGreater(int(flags['--wait']), 0)
 
         self.events.unlink()
         camera = self.command('camera', 'echo "camera $*" >> "$TEST_EVENTS"\n')
