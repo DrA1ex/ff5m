@@ -88,29 +88,25 @@ start() {
 
     "$SCRIPTS/commands/ztouch.sh" apply || echo "Touch setup failed; continuing printer startup."
 
-    local initialize_db=0
     if moonraker_api_enabled && ! /opt/config/mod/.shell/migrate_db.sh --check; then
-        initialize_db=1
-    fi
-
-    echo "// Starting Buildroot env..."
-    chroot "$MOD" /opt/config/mod/.root/start.sh || return 1
-
-    # Only restart for Forge-X defaults if the server actually created a database.
-    if [ "$initialize_db" = 1 ] && /opt/config/mod/.shell/migrate_db.sh --check; then
         echo "// Initializing database..."
+
+        rm -f /opt/config/mod/sql/version
+        sync
+
+        chroot "$MOD" /opt/config/mod/.root/start.sh &> /dev/null || return 1
         chroot "$MOD" /opt/config/mod/.root/stop.sh &> /dev/null || return 1
-        wait_stopped || return 1
-        rm -f /opt/config/mod/sql/version || return 1
+
+        wait_stopped
         sync
 
         /opt/config/mod/.shell/migrate_db.sh || echo "@@ Database migration failed; continuing boot."
         chroot "$MOD" /opt/config/mod/.root/restore_ota.sh || echo "@@ OTA metadata restore failed; continuing boot."
         sync
-
-        chroot "$MOD" /opt/config/mod/.root/start.sh || return 1
     fi
 
+    echo "// Starting Buildroot env..."
+    chroot "$MOD" /opt/config/mod/.root/start.sh || return 1
     # Optional web integration must not prevent the printer services from starting.
     "$SCRIPTS/commands/zstreams.sh" webcams --wait 10 || echo "Camera entries setup failed; continuing printer startup."
 

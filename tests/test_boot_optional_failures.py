@@ -53,10 +53,7 @@ class OptionalBootFailuresTest(unittest.TestCase):
         self.script(self.scripts / "boot/init_swap.sh", 'touch "$ATTEMPTED/swap"; exit "$SWAP_STATUS"')
         self.script(self.bins / "overlay", 'touch "$ATTEMPTED/overlay"; exit "$OVERLAY_STATUS"')
         self.script(self.scripts / "migrate_db.sh", '''
-if [ "$1" = --check ]; then
-    [ -f "$ATTEMPTED/database" ] || exit "$DB_CHECK_STATUS"
-    exit 0
-fi
+if [ "$1" = --check ]; then exit "$DB_CHECK_STATUS"; fi
 touch "$ATTEMPTED/migrate"
 exit "$DB_STATUS"''')
         self.script(self.scripts / "commands/zhttp.sh", 'touch "$ATTEMPTED/http"; exit "$HTTP_STATUS"')
@@ -101,7 +98,7 @@ case "$2" in
         touch "$ATTEMPTED/config"
         if [ "$4" = --batch ]; then cp "$5" "$ATTEMPTED/batch.json"; fi
         exit "$CONFIG_STATUS" ;;
-    */start.sh) touch "$SERVICES_RUNNING" "$ATTEMPTED/database" ;;
+    */start.sh) touch "$SERVICES_RUNNING" ;;
     */stop.sh) rm -f "$SERVICES_RUNNING" ;;
     */restore_ota.sh) touch "$ATTEMPTED/restore"; exit "$RESTORE_STATUS" ;;
 esac''')

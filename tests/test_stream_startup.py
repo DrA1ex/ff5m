@@ -85,7 +85,6 @@ printer_command() {{ echo "$*" >> {self.root}/prompts; }}
     */start.sh)
         echo services >> "$TEST_EVENTS"
         [ "${TEST_SERVICE_FAILURE:-0}" = 0 ] || exit "$TEST_SERVICE_FAILURE"
-        if [ "${TEST_CREATE_DB:-1}" = 1 ]; then touch "$TEST_DB"; fi
         exec "${0%/*}/start.sh"
         ;;
 esac
@@ -157,14 +156,8 @@ exec /usr/bin/sed "$@"
 
     def run_s99(self, action='start', migration_needed=False, *, keep_touch=False, **environment):
         self.isolate_root_start()
-        database = self.root / 'database'
-        if migration_needed:
-            database.unlink(missing_ok=True)
-        else:
-            database.touch()
         migration = self.command('migrate-db', '''if [ "$1" = --check ]; then
-    test -f "$TEST_DB"
-    exit $?
+    exit "$TEST_MIGRATION_NEEDED"
 fi
 echo migrate >> "$TEST_EVENTS"
 ''')
@@ -175,7 +168,7 @@ echo migrate >> "$TEST_EVENTS"
             ('/opt/ffmpeg-4.0.2', self.root / 'unavailable-encoder'),
             ('/tmp/printer', self.root / 'printer'),
             ('/proc/uptime', self.root / 'uptime'),
-        ), TEST_DB=str(database), **environment)
+        ), TEST_MIGRATION_NEEDED=str(int(migration_needed)), **environment)
 
     def test_startup_prepares_input_before_services_then_shows_the_wanted_entries(self):
         for display in ('FEATHER', 'GUPPY'):
@@ -344,7 +337,7 @@ exit 0
         self.command('curl', 'exit 1\n')
         self.command('sleep', 'exit 0\n')
         self.command('S65moonraker', 'echo "moonraker $1" >> "$TEST_EVENTS"\n')
-        result = self.run_s99(migration_needed=True, TEST_CREATE_DB='0', TEST_WEBCAM_FAILURE='1')
+        result = self.run_s99(TEST_WEBCAM_FAILURE='1')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([call for call in self.calls() if not call.startswith('webcams ')],
                          ['touch start', 'services'])
@@ -353,11 +346,14 @@ exit 0
 
     def test_disabled_api_skips_database_bootstrap_and_webcam_sync(self):
         self.variables.write_text("[Variables]\nmoonraker_api='DISABLED'\n")
+        version = self.root / 'sql-version'
+        version.write_text('00022\n')
         self.command('curl', 'echo "unexpected API request" >> "$TEST_EVENTS"\n')
         result = self.run_s99(migration_needed=True,
                               TEST_LISTENING='tcp LISTEN 0 128 0.0.0.0:7125 0.0.0.0:*')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), ['touch start', 'services'])
+        self.assertEqual(version.read_text(), '00022\n')
 
     def test_user_defined_api_bootstraps_shared_database(self):
         self.variables.write_text("[Variables]\nmoonraker_api='USER_DEFINED'\n")
@@ -368,6 +364,17 @@ exit 0
                           ('services', 'stop services', 'migrate', 'restore OTA')],
                          ['services', 'stop services', 'migrate', 'restore OTA', 'services'])
         self.assertEqual(sum(call.startswith('webcams ') for call in calls), 1)
+
+    def test_bootstrap_clears_the_old_checkpoint_even_if_first_start_fails(self):
+        version = self.root / 'sql-version'
+        for mode in ('MOONRAKER', 'USER_DEFINED'):
+            with self.subTest(mode=mode):
+                self.variables.write_text(f"[Variables]\nmoonraker_api='{mode}'\n")
+                version.write_text('00022\n')
+                result = self.run_s99(migration_needed=True, TEST_SERVICE_FAILURE='7')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(version.exists())
+                self.assertNotIn('migrate', self.calls())
 
     def test_timelapse_only_restarts_the_built_in_moonraker(self):
         self.command('S65moonraker', 'echo "moonraker $*" >> "$TEST_EVENTS"\n')

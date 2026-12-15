@@ -33,7 +33,7 @@ The compatibility tree is important:
 
 It also links the vendored Moonraker application into the chroot Python environment and prepares `/root/www` for the UI assets. The real `/opt/klipper` bind mount means Klipper itself remains stock-side software; see [Built-in Klipper patching](klipper-patching.md) for the reversible overlay applied to it before services start.
 
-`S99root` is the stock-side service coordinator. It skips the chroot entirely in `SKIP_MOD` modes. The selected server creates its own database schema. If the database becomes ready during startup, Forge-X stops the services, applies its SQL defaults, restores OTA state and starts the services again. If the server never creates a usable database, the other services stay up and the migration checkpoint is left alone. Stop and restart operations call the chroot’s own `stop.sh` and wait on known PID files before starting again.
+`S99root` is the stock-side service coordinator. It skips the chroot entirely in `SKIP_MOD` modes. If the API is enabled and its database is missing or uninitialized, it starts and stops the chroot once to create the database, applies SQL migrations, restores OTA state, then starts the normal service set. Stop and restart operations call the chroot’s own `stop.sh` and wait on known PID files before starting again.
 
 ## What runs inside it
 
