@@ -259,16 +259,16 @@ class ModParameterTest(ModParameterFixture, unittest.TestCase):
 
     def test_moonraker_api_defaults_and_migrates_legacy_setting(self):
         self.assertEqual(self.manager.variables["moonraker_api"], "MOONRAKER")
-        for legacy, mode in ((0, "MOONRAKER"), (1, "DISABLED")):
-            with self.subTest(legacy=legacy):
-                self.reload(f"disable_moonraker = {legacy}\n")
+        for settings, mode in (("disable_moonraker = 0", "MOONRAKER"),
+                               ("disable_moonraker = 1", "DISABLED"),
+                               ("disable_moonraker = 1\nmoonraker_api = 'USER_DEFINED'", "USER_DEFINED")):
+            with self.subTest(settings=settings):
+                self.reload(settings + "\n")
                 self.assertEqual(self.manager.variables["moonraker_api"], mode)
-        self.reload("disable_moonraker = 1\nmoonraker_api = 'USER_DEFINED'\n")
-        self.assertEqual(self.manager.variables["moonraker_api"], "USER_DEFINED")
-        self.manager._save_all()
-        self.assertNotIn("disable_moonraker", self.path.read_text())
-        self.manager._reload()
-        self.assertEqual(self.manager.variables["moonraker_api"], "USER_DEFINED")
+                self.manager.set_value("touch_interface", "ON")
+                self.assertNotIn("disable_moonraker", self.path.read_text())
+                self.manager._reload()
+                self.assertEqual(self.manager.variables["moonraker_api"], mode)
 
     def test_moonraker_selection_warns_to_restart_for_each_mode(self):
         messages = []

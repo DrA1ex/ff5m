@@ -586,7 +586,7 @@
     ],
     "warning_only_not_dependencies": [
       "disable_web",
-      "disable_moonraker"
+      "moonraker_api"
     ]
   },
   "parameters": [

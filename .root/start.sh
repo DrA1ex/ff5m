@@ -79,14 +79,11 @@ MOONRAKER_API=$(moonraker_api_mode)
 if [ "$MOONRAKER_API" = "MOONRAKER" ]; then
     /opt/config/mod/.root/S65moonraker start
 
-    started=0
-    wait_api && started=1
-
     # Moonraker has parsed the old camera by now: copy its settings to the editable 4gx_camera entry, then comment the
     # section out and restart Moonraker once: it keeps the section it has parsed until then, so the old camera would
     # stay in the list. Keep the section if that fails or the migration has not created the entry yet; the next boot
     # tries again.
-    if [ "$started" = "1" ] && has_legacy_camera; then
+    if wait_api && has_legacy_camera; then
         if /bin/python3 -B - 2>/dev/null <<'EOF'
 import sys
 sys.path.insert(0, '/opt/config/mod/.py')

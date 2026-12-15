@@ -21,9 +21,7 @@ source "$SCRIPTS/screen_policy.sh"
 
 # The entries are a convenience of the web interface: a failure is reported but never fails the caller.
 update_webcams() {
-    if [ "$(moonraker_api_mode)" = "DISABLED" ]; then
-        return 0
-    fi
+    moonraker_api_enabled || return 0
 
     local camera=$("$CFG_SCRIPT" "$VAR_PATH" --get camera 0)
 

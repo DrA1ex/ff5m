@@ -89,20 +89,6 @@ update_version() (
     optional "$SCRIPTS/screen.sh" splash_version "$MOD_VERSION"
 )
 
-migrate_moonraker_api() {
-    local mode
-    [ -f "$VAR_PATH" ] || return 0
-    [ -z "$("$CFG_SCRIPT" "$VAR_PATH" --get moonraker_api "")" ] || return 0
-
-    case "$("$CFG_SCRIPT" "$VAR_PATH" --get disable_moonraker "")" in
-        0) mode=MOONRAKER ;;
-        1) mode=DISABLED ;;
-        *) return 0 ;;
-    esac
-
-    "$CFG_SCRIPT" "$VAR_PATH" --set "moonraker_api='$mode'"
-}
-
 initialize() {
     local special_boot_status version_status
 
@@ -205,8 +191,6 @@ initialize() {
 
     # Stock config migration is optional.
     optional migrate_stock_config
-
-    optional migrate_moonraker_api
 
     echo "// Apply database migrations..."
     

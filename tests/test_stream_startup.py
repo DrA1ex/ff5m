@@ -255,28 +255,25 @@ echo migrate >> "$TEST_EVENTS"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), ['camera start'])
 
-    def test_legacy_api_mode_is_used_when_boot_migration_was_not_saved(self):
-        for settings, expected in (
-                ("", "MOONRAKER"),
-                ("disable_moonraker=0\n", "MOONRAKER"),
-                ("disable_moonraker=1\n", "DISABLED"),
-                ("disable_moonraker=1\nmoonraker_api='MOONRAKER'\n", "MOONRAKER"),
-                ("disable_moonraker=1\nmoonraker_api='USER_DEFINED'\n", "USER_DEFINED"),
-                ("disable_moonraker=1\nmoonraker_api='INVALID'\n", "MOONRAKER"),
-                ("disable_moonraker=0\nmoonraker_api='DISABLED'\n", "DISABLED")):
+    def test_boot_honors_legacy_selection_until_settings_are_saved(self):
+        self.command('S65moonraker', 'echo "moonraker $*" >> "$TEST_EVENTS"\n')
+        for settings, bundled, integrated in (
+                ("", True, True),
+                ("disable_moonraker=0", True, True),
+                ("disable_moonraker=1", False, False),
+                ("disable_moonraker=1\nmoonraker_api='MOONRAKER'", True, True),
+                ("disable_moonraker=1\nmoonraker_api='USER_DEFINED'", False, True),
+                ("disable_moonraker=1\nmoonraker_api='INVALID'", True, True),
+                ("disable_moonraker=0\nmoonraker_api='DISABLED'", False, False)):
             with self.subTest(settings=settings):
-                self.variables.write_text("[Variables]\n" + settings)
-                result = subprocess.run(
-                    ['bash', '-c', 'source "$1"; CFG_SCRIPT="$2"; VAR_PATH="$3"; moonraker_api_mode',
-                     'api-mode', str(ROOT / '.shell/moonraker_api.sh'),
-                     str(ROOT / '.shell/commands/zconf.sh'), str(self.variables)],
-                    text=True, capture_output=True, check=True)
-                self.assertEqual(result.stdout.strip(), expected)
-
-        self.variables.write_text("[Variables]\ndisable_moonraker=1\n")
-        result = self.run_s99(migration_needed=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), ['touch start', 'services'])
+                self.events.unlink(missing_ok=True)
+                self.variables.write_text(f"[Variables]\n{settings}\n")
+                result = self.run_s99(migration_needed=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                calls = self.calls()
+                self.assertEqual('moonraker start' in calls, bundled)
+                self.assertEqual('migrate' in calls, integrated)
+                self.assertEqual(any(call.startswith('webcams ') for call in calls), integrated)
 
     def test_user_defined_api_syncs_entries_without_a_port_probe(self):
         self.variables.write_text("[Variables]\ndisplay='FEATHER'\ncamera=1\nmoonraker_api='USER_DEFINED'\n")
@@ -308,6 +305,7 @@ echo migrate >> "$TEST_EVENTS"
 
     def test_user_defined_api_unavailable_does_not_block_boot(self):
         self.variables.write_text("[Variables]\nmoonraker_api='USER_DEFINED'\n")
+        (self.root / 'boot-failure').touch()
         self.command('curl', 'exit 1\n')
         self.command('sleep', 'exit 0\n')
         result = self.run_s99(TEST_WEBCAM_FAILURE='1')
@@ -317,6 +315,7 @@ echo migrate >> "$TEST_EVENTS"
 
     def test_disabled_api_skips_database_bootstrap_and_webcam_sync(self):
         self.variables.write_text("[Variables]\nmoonraker_api='DISABLED'\n")
+        self.command('curl', 'echo "unexpected API request" >> "$TEST_EVENTS"\n')
         result = self.run_s99(migration_needed=True,
                               TEST_LISTENING='tcp LISTEN 0 128 0.0.0.0:7125 0.0.0.0:*')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
