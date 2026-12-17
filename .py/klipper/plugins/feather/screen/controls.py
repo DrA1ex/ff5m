@@ -1781,25 +1781,45 @@ class FeatherControlsMixin:
         prompt = current.content if current is not None else self._prompt_draft or {}
         return prompt_titles.is_cold_pull(prompt)
 
+    def _present_pending_recovery_prompt(self):
+        # The pending show belongs to this protocol prompt, so END (Later)
+        # or a replacement BEGIN cancels it even before the screen is ready.
+        prompt = getattr(self, "_prompt_draft", None)
+        if not prompt or not prompt.get("pending_recovery_show"):
+            return False
+        update = getattr(self, "update_notification", None)
+        if (getattr(self, "print_state", PrintState.IDLE) == PrintState.INACTIVE
+                or (update is not None and (update.installing or update.restart_notice))
+                or self.renderer.output_frozen or self._current_dialog() is not None):
+            return False
+
+        del prompt["pending_recovery_show"]
+        recovery = getattr(self, "resurrection", None)
+        status = recovery.get_status(self.reactor.monotonic()) if recovery is not None else {}
+        self.recovery_status = status
+        logging.info("[resurrection-ui] action_prompt page=%s state=%s available=%s",
+                     self.page, status.get("state"), status.get("available"))
+        if not status.get("available"):
+            self._prompt_draft = None
+            return False
+        if "recovery" in self._operation_context_status().get("context_types", ()):
+            return False
+        if self.page not in (ScreenPage.RECOVERY_PROMPT, ScreenPage.RECOVERY_CONFIRM):
+            self._show_page(ScreenPage.RECOVERY_PROMPT)
+        return True
+
     def _show_action_prompt(self):
         if self._prompt_draft is None:
             return
         self._finish_action_prompt_group()
         if self._action_prompt_is_recovery():
-            recovery = getattr(self, "resurrection", None)
-            status = (
-                recovery.get_status(self.reactor.monotonic())
-                if recovery is not None else {})
-            self.recovery_status = status
-            logging.info("[resurrection-ui] action_prompt page=%s state=%s available=%s",
-                         self.page, status.get("state"), status.get("available"))
-            if not status.get("available"):
-                self._prompt_draft = None
-                return
-            self._show_page(ScreenPage.RECOVERY_PROMPT)
+            self._prompt_draft["pending_recovery_show"] = True
+            self._present_pending_recovery_prompt()
             return
         prompt = self._prompt_draft
         self._prompt_draft = None
+        if getattr(self, "print_state", PrintState.IDLE) == PrintState.INACTIVE:
+            return
         if (prompt["title"].strip().casefold() == prompt_titles.PREVIOUS_TIMELAPSE
                 and self._timelapse_phase() == TimelapsePhase.WAITING):
             self._sync_timelapse_wait_page()
@@ -1807,6 +1827,9 @@ class FeatherControlsMixin:
         self._show_dialog(ScreenDialog.ACTION_PROMPT, content=prompt)
 
     def _end_action_prompt(self, layer=None):
+        if getattr(self, "print_state", PrintState.IDLE) == PrintState.INACTIVE:
+            self._prompt_draft = None
+            return
         if layer is not None:
             prompt = layer.content
         else:
@@ -1864,9 +1887,16 @@ class FeatherControlsMixin:
                             self._end_action_prompt(layer)
 
     def _handle_gcode_output(self, message):
+        # The OS can shut down after Klipper has already stopped.
         if any(line.strip() == "// action:forge_x_shutting_down"
                for line in str(message).splitlines()):
             self._begin_system_shutdown()
+            return
+        if getattr(self, "print_state", PrintState.IDLE) == PrintState.INACTIVE:
+            # Before Ready only buffer prompt protocol; normal UI handlers need
+            # the printer objects initialized by _init.
+            for line in self._prompt_response_lines(message):
+                self._handle_action_prompt_response(line)
             return
         if any(line.strip() == "// action:forge_x_redraw"
                for line in str(message).splitlines()):

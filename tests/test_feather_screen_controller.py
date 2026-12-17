@@ -4174,6 +4174,23 @@ class ControllerSafetyTest(unittest.TestCase):
 
         self.assertEqual(len(batches), batch_count)
 
+    def test_system_shutdown_replaces_the_firmware_error_after_klipper_stops(self):
+        controller = base_controller()
+        controller.renderer = FEATHER.FeatherRenderer()
+        controller.renderer._loop = mock.Mock(running=True)
+        capture = RenderCapture(controller.renderer)
+        blank_page(controller)
+        controller.printer = SimpleNamespace(get_state_message=lambda: ("Shutdown due to M112", "shutdown"))
+        controller.joystick_timer = controller.timer = controller.startup_timer = None
+
+        controller._shutdown()
+        self.assertTrue(capture.latest.has_action("error.firmware_restart"))
+
+        controller._handle_gcode_output("// action:forge_x_shutting_down")
+        self.assertTrue(capture.latest.has_text("SHUTTING DOWN"))
+        self.assertFalse(capture.latest.has_action("error.firmware_restart"))
+        self.assertTrue(controller.renderer.output_frozen)
+
     def test_system_shutdown_screen_follows_touch_warning(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.renderer = FEATHER.FeatherRenderer()

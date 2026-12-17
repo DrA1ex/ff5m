@@ -188,6 +188,12 @@ class GCode:
     def __init__(self):
         self.commands = {}
         self.immediate = set()
+        self.output_handlers = []
+    def register_output_handler(self, callback):
+        self.output_handlers.append(callback)
+    def respond_raw(self, message):
+        for callback in self.output_handlers:
+            callback(message)
     def register_command(self, name, callback, desc=None):
         self.commands[name] = callback
     def register_immediate_command(self, name):
@@ -276,6 +282,8 @@ assert not [name for name in sys.modules
 assert 'ff5m_ui.heat.page' not in sys.modules
 assert not [name for name in sys.modules
             if name.startswith('ff5m_ui.benchmark')]
+controller.gcode.respond_raw("// action:forge_x_shutting_down")
+assert controller.renderer.output_frozen
 """)
 
     def test_model_preview_first_open_loads_only_the_requested_layout(self):

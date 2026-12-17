@@ -18,6 +18,7 @@ from unittest import mock
 from tests.test_mod_params import MOD_PARAMS, ROOT
 from tests.test_feather_workflows import base_controller, StatusObject
 from tests.test_feather_preview_settings import EditorReactor
+from tests.test_feather_screen import DeferredReactor, RESURRECTION
 from tests.feather_render_test_helper import RenderCapture, RenderFrame, shown_actions
 from tests.feather_typer_loop import TyperLoop, wait_for
 from feather.features.manager import LazyFeatureManager
@@ -932,6 +933,83 @@ class SetupTest(unittest.TestCase):
                 self.feature.apply_settings()
         self.assertFalse(self.events)
         self.assertEqual(self.manager.variables["tune_config"], 0)
+
+    def start_with_resurrection(self, checkpoint):
+        c = self.host
+        self.fresh_feature()
+        c.print_state = FEATHER.PrintState.INACTIVE
+        c.print_stats.status["state"] = "standby"
+        c.virtual_sdcard.sdcard_dirname = str(self.folder)
+        c.reactor = DeferredReactor(now=10.)
+        c.reactor.NOW, c.reactor.NEVER = 0., float("inf")
+        schedule = c.reactor.register_callback
+        c.reactor.register_callback = lambda callback, waketime=None: schedule(callback, waketime)
+        c.reactor.register_timer = mock.Mock()
+        c.update_notification = FEATHER.ForgeXUpdateNotification(c, None)
+        c.file_worker = mock.Mock()
+        c.busy_message = None
+        c.gcode.register_command = mock.Mock()
+        c.gcode.respond_raw = c._handle_gcode_output
+        objects = {
+            name: getattr(c, name, None) for name in (
+                "toolhead", "virtual_sdcard", "print_stats", "extruder", "heater_bed",
+                "bed_mesh", "gcode_move", "timelapse_state", "probe", "operation_context")
+        }
+        self.manager.variables["power_loss_recovery"] = True
+        objects.update({
+            "gcode": c.gcode, "mod_params": self.manager,
+            "gcode_macro _START_PRINT": c.start_print_macro,
+            "gcode_macro _MATERIAL_CONFIG": SimpleNamespace(
+                variables={"heating_slots": [], "cold_pull_slots": []}),
+            "gcode_macro _WAIT_TEMPERATURE": c.temperature_wait,
+        })
+        c.printer.lookup_object = lambda name, default=None: objects.get(name, self.lookup(name, default))
+        c.printer.get_reactor = lambda: c.reactor
+        c.printer.register_event_handler = mock.Mock()
+        config = mock.Mock()
+        config.get_printer.return_value = c.printer
+        config.get.return_value = str(checkpoint)
+        objects["resurrection"] = RESURRECTION.Resurrector(config)
+        objects["resurrection"]._init()
+        for name in ("_set_backlight", "_apply_configured_theme", "_initialize_network_monitoring",
+                     "_create_joystick_planner", "_service_network", "_update_eco_backlight",
+                     "_refresh_status_bar", "_update_dashboard", "_poll_usb_storage"):
+            setattr(c, name, mock.Mock())
+        c._init()
+        c._update_cycle(c.reactor.now)
+
+    def test_recovery_defers_the_wizard_until_the_next_start_without_a_checkpoint(self):
+        c = self.host
+        checkpoint = self.folder / "checkpoint.json"
+        checkpoint.write_text(json.dumps({"file_path": "part.gcode"}))
+        initial_progress = copy.deepcopy(self.feature.progress.data)
+        self.start_with_resurrection(checkpoint)
+        self.assertEqual(c.page, ScreenPage.IDLE_HOME)
+        self.assertFalse(self.feature.active)
+
+        c.reactor.run_until(13.)
+        self.assertEqual(c.page, ScreenPage.RECOVERY_PROMPT)
+        self.assertTrue(self.capture.latest.has_text("part.gcode"))
+
+        def end_prompt(command):
+            self.assertEqual(command, "RESPOND TYPE=command MSG=action:prompt_end")
+            c.gcode.respond_raw("// action:prompt_end")
+
+        c.gcode.run_script_from_command = end_prompt
+        self.dispatch("recovery.later")
+        self.assertTrue(checkpoint.is_file())
+        c._update_cycle(c.reactor.now)
+        self.assertEqual(c.page, ScreenPage.IDLE_HOME)
+        self.assertFalse(self.feature.active)
+        self.assertEqual(self.feature.progress.data, initial_progress)
+
+        checkpoint.unlink()
+        c._update_cycle(c.reactor.now)
+        self.assertEqual(c.page, ScreenPage.IDLE_HOME)
+
+        self.start_with_resurrection(checkpoint)
+        self.assertEqual(c.page, ScreenPage.SETUP_WELCOME)
+        self.assertIn(Command(SetupCommand.ACTION).wire_id, shown_actions(c._screen_root))
 
     def test_production_update_opens_setup_at_a_suitable_first_idle_cycle(self):
         self.feature.progress.write(intro="done", completed=["mesh"], draft={"tune_config": 1})

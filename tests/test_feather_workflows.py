@@ -7533,6 +7533,127 @@ class ActionPromptProtocolTest(unittest.TestCase):
         self.assertEqual(shown, [FEATHER.ScreenPage.IDLE_HOME])
         self.assertIsNone(controller.recovery_action)
 
+    def test_resurrection_prompt_received_before_ready_is_not_lost(self):
+        controller, shown = self.controller()
+        controller.print_state = FEATHER.PrintState.INACTIVE
+        controller.resurrection = StatusObject({
+            "state": "resurrection", "available": True})
+
+        controller._handle_gcode_output("\n".join((
+            "// action:prompt_begin Resurrection",
+            "// action:prompt_show")))
+        self.assertEqual(shown, [])
+        controller.print_state = FEATHER.PrintState.IDLE
+        controller._show_ready_page()
+        self.assertEqual(shown, [FEATHER.ScreenPage.RECOVERY_PROMPT])
+
+    def test_recovery_during_ota_failure_obeys_prompt_end_and_checkpoint_owner(self):
+        from tests.test_feather_update_notification import WebRequest, Webhooks
+
+        for outcome in ("pending", "closed in Fluidd", "checkpoint removed"):
+            with self.subTest(outcome=outcome):
+                controller, _ = self.controller_with_navigation()
+                del controller._apply_safety_visibility
+                controller.print_stats.status["state"] = "standby"
+                controller.last_action_time = -1.
+                controller.heater_bed = StatusObject({"temperature": 25, "target": 0})
+                controller.filament_sensor = controller.busy_message = None
+                controller.network_client = mock.Mock(spec=["service"])
+                controller._update_dashboard = mock.Mock()
+                controller.dimmed, controller.last_touch_time, controller.dim_timeout = False, 0, 10000
+                controller.resurrection = StatusObject({"state": "idle", "available": False})
+                webhooks = Webhooks()
+                update = controller.update_notification = FEATHER.ForgeXUpdateNotification(controller, webhooks)
+                update.available_version, update.available_revision = "new", "abc"
+                controller._show_page(FEATHER.ScreenPage.UPDATE_NOTIFICATION)
+                update.handle_action("update.install")
+                self.assertEqual(len(webhooks.remote_calls), 1)
+
+                controller.resurrection.status.update(state="resurrection", available=True)
+                controller._handle_gcode_output("// action:prompt_begin Resurrection\n// action:prompt_show")
+                controller._update_cycle(100.)
+                self.assertEqual(controller.page, FEATHER.ScreenPage.UPDATE_NOTIFICATION)
+                if outcome == "closed in Fluidd":
+                    controller._handle_gcode_output("// action:prompt_end")
+                elif outcome == "checkpoint removed":
+                    controller.resurrection.status.update(state="idle", available=False)
+
+                webhooks.endpoints["feather/update_progress"](WebRequest(
+                    token=update.install_token, state="failed", message="update refused"))
+                controller._update_cycle(101.)
+                self.assertEqual(controller._current_dialog(), FEATHER.ScreenDialog.MESSAGE)
+                press(controller, dialog_ui.OK.wire_id)
+                controller._update_cycle(102.)
+                if outcome == "pending":
+                    self.assertEqual(controller.page, FEATHER.ScreenPage.RECOVERY_PROMPT)
+                    self.assertIsNone(controller._current_dialog())
+                    controller._run_script = lambda cmd: controller._handle_gcode_output("// action:prompt_end")
+                    controller._dispatch_action("recovery.later")
+                    controller._update_cycle(103.)
+                    self.assertEqual(controller.page, FEATHER.ScreenPage.IDLE_HOME)
+                    self.assertFalse(update.maybe_present())
+                else:
+                    self.assertNotEqual(controller.page, FEATHER.ScreenPage.RECOVERY_PROMPT)
+                self.assertEqual(len(webhooks.remote_calls), 1)
+
+    def test_repeated_recovery_prompt_does_not_replace_cleanup_confirmation(self):
+        controller, shown = self.controller()
+        controller.resurrection = StatusObject({
+            "state": "resurrection", "available": True})
+        prompt = "\n".join(("// action:prompt_begin Resurrection",
+                            "// action:prompt_show"))
+        controller._handle_gcode_output(prompt)
+        controller._handle_recovery_action("recovery.cleanup")
+        controller._handle_gcode_output(prompt)
+        self.assertEqual(shown, [FEATHER.ScreenPage.RECOVERY_PROMPT,
+                                 FEATHER.ScreenPage.RECOVERY_CONFIRM])
+
+    def test_update_check_continues_but_offer_waits_for_recovery(self):
+        from tests.test_feather_update_notification import Webhooks, status_response
+
+        for response_first in (True, False):
+            with self.subTest(response_first=response_first):
+                controller, _ = self.controller_with_navigation()
+                controller.print_stats.status["state"] = "standby"
+                controller.last_action_time = -1.
+                controller.heater_bed = StatusObject({"temperature": 25, "target": 0})
+                controller.filament_sensor = controller.busy_message = None
+                controller.network_client = mock.Mock(spec=["service"])
+                controller._update_dashboard = mock.Mock()
+                controller.dimmed, controller.last_touch_time, controller.dim_timeout = False, 0, 10000
+                controller.resurrection = StatusObject({"state": "resurrection", "available": True})
+                webhooks = Webhooks()
+                update = controller.update_notification = FEATHER.ForgeXUpdateNotification(controller, webhooks)
+                self.assertTrue(update.request_check())
+                self.assertEqual(webhooks.remote_calls, [
+                    ("feather_request_forge_x_update_status", {"token": update.check_token})])
+
+                respond = webhooks.endpoints["feather/update_status"]
+                response = status_response(update)
+                if response_first:
+                    respond(response)
+                    self.assertEqual(controller.page, FEATHER.ScreenPage.IDLE_HOME)
+                controller._handle_gcode_output("// action:prompt_begin Resurrection\n// action:prompt_show")
+                if not response_first:
+                    respond(response)
+                self.assertEqual(controller.page, FEATHER.ScreenPage.RECOVERY_PROMPT)
+                self.assertIsNone(controller._current_dialog())
+
+                def run(command):
+                    self.assertEqual(command, "RESPOND TYPE=command MSG=action:prompt_end")
+                    controller._handle_gcode_output("// action:prompt_end")
+                controller._run_script = run
+                controller._dispatch_action("recovery.later")
+                self.assertEqual(controller.page, FEATHER.ScreenPage.IDLE_HOME)
+                self.assertEqual(update.available_version, "1.4.3")
+                self.assertFalse(update.maybe_present())
+
+                controller.resurrection.status.update(state="idle", available=False)
+                controller._refresh_emergency_stop = lambda eventtime: False
+                controller._update_cycle(105.)
+                self.assertEqual(controller.page, FEATHER.ScreenPage.UPDATE_NOTIFICATION)
+                self.assertEqual(len(webhooks.remote_calls), 1)
+
     def test_resurrection_prompt_uses_specialized_recovery_page(self):
         controller, shown = self.controller()
         controller.resurrection = StatusObject({

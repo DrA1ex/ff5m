@@ -392,6 +392,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.last_job_name = (os.path.basename(self.last_job_path)
                               if self.last_job_path else "NONE")
 
+        self.gcode.register_output_handler(self._handle_gcode_output)
         self.printer.register_event_handler("klippy:ready", self._init)
         self.printer.register_event_handler("klippy:shutdown", self._shutdown)
         self.printer.register_event_handler("klippy:disconnect", self._disconnect)
@@ -642,7 +643,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.filament_sensor = self.printer.lookup_object(
             "filament_switch_sensor e0_sensor", None)
         self.resurrection = self.printer.lookup_object("resurrection", None)
-        self.gcode.register_output_handler(self._handle_gcode_output)
         self._create_joystick_planner()
         # Made with the first joystick move, for this ready's toolhead.
         self.joystick_stream = None
@@ -653,16 +653,15 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self._stop_startup_animation()
         printing_ui.get_page().prepare_layout()
         self.print_state = PrintState.IDLE
-        self.recovery_status = (self.resurrection.get_status(self.reactor.monotonic())
-                                if self.resurrection is not None else None)
-        if self.recovery_status and self.recovery_status.get("available"):
-            self._show_page(ScreenPage.RECOVERY_PROMPT)
-        else:
-            self._show_page(ScreenPage.IDLE_HOME)
+        self._show_ready_page()
         self.update_notification.start()
         self._initialize_network_monitoring()
         self._setup_startup_pending = True
         self.timer = self.reactor.register_timer(self._update, self.reactor.NOW)
+
+    def _show_ready_page(self):
+        if not self._present_pending_recovery_prompt():
+            self._show_page(ScreenPage.IDLE_HOME)
 
     def _shutdown(self):
         # invoke_shutdown() calls this synchronously. Stop every producer and
@@ -2457,14 +2456,22 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self._poll_usb_storage(eventtime)
         self._release_stale_file_entries()
         self._update_operation_context(eventtime)
+        self._present_pending_recovery_prompt()
         if getattr(self, "_setup_startup_pending", False):
             self._setup_startup_pending = False
             if (self.page == ScreenPage.IDLE_HOME and not self._safety_print_active(eventtime)
                     and not self._operation_context_status(eventtime).get("contexts")
                     and self._current_dialog() is None):
-                self.feature_manager.get("setup").startup()
+                # Leave this boot to Resurrection even before its prompt arrives.
+                recovery = getattr(self, "resurrection", None)
+                if recovery is None or not recovery.get_status(eventtime).get("available"):
+                    self.feature_manager.get("setup").startup()
         if manager is not None:
             manager.update(eventtime)
+        # Recovery can be cleared from a web client without leaving Home.
+        update_notification = getattr(self, "update_notification", None)
+        if update_notification is not None and self.page == ScreenPage.IDLE_HOME:
+            update_notification.maybe_present()
         emergency_refreshed = self._refresh_emergency_stop(eventtime)
         self._reconcile_pending_action(eventtime, state, virtual_sd_active)
         prompt = self._find_dialog(ScreenDialog.ACTION_PROMPT)

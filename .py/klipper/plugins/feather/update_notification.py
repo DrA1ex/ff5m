@@ -420,10 +420,20 @@ class ForgeXUpdateNotification:
                 and self.host._current_dialog() is None
                 and getattr(self.host, "print_state", None) == PrintState.IDLE
                 and not self._printer_busy()
-                and not getattr(self.host, "busy_message", None))
+                and not getattr(self.host, "busy_message", None)
+                and not self._recovery_blocks_offer())
+
+    def _recovery_blocks_offer(self):
+        # A saved checkpoint postpones the screen offer, not update checks.
+        recovery = getattr(self.host, "resurrection", None)
+        if recovery is None:
+            return False
+        status = recovery.get_status(self.reactor.monotonic())
+        return status.get("available", False) or status.get("state") in (
+            "loading", "preparing")
 
     def maybe_present(self):
-        if (self.installing or self.dialog_visible
+        if (self.installing or self.restart_notice or self.dialog_visible
                 or self.available_version is None
                 or self._offer_dismissed()
                 or not self._can_present()):
