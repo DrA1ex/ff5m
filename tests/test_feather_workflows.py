@@ -5687,7 +5687,7 @@ class NetworkWorkflowTest(unittest.TestCase):
 
         self.assertEqual(controller.page, FEATHER.ScreenPage.NETWORK_HOME)
         self.assertIn(scan, touchable_actions(controller.renderer))
-        self.assertNotIn(ethernet, touchable_actions(controller.renderer))
+        self.assertIn(ethernet, touchable_actions(controller.renderer))
         self.assertNotIn("message.ok", touchable_actions(controller.renderer))
 
     def test_dashboard_network_card_uses_connection_aware_route(self):
@@ -5781,12 +5781,12 @@ class NetworkWorkflowTest(unittest.TestCase):
 
         self.assertEqual(sock.sent, [])
 
-    def test_ethernet_action_tracks_connection_state_as_fields_arrive(self):
+    def test_ethernet_action_switches_after_complete_address_and_not_for_wifi(self):
         from ff5m_ui.network import NetworkCommand
         from ui import Command
 
         controller = base_controller()
-        composed_controller_surface(controller, lambda: None)
+        rendering = composed_controller_surface(controller, lambda: None)
         sock = attach_network(controller, ["MODE=ETHERNET\nSTATE=CONNECTED\n"])
         controller._show_page(FEATHER.ScreenPage.NETWORK_HOME)
         ethernet = Command(NetworkCommand.ETHERNET).wire_id
@@ -5794,16 +5794,19 @@ class NetworkWorkflowTest(unittest.TestCase):
         controller.network_client._on_readable(101)
 
         self.assertIn(ethernet, touchable_actions(controller.renderer))
+        self.assertTrue(rendering.latest.has_text("USE A NETWORK CABLE"))
 
         sock.pending.append("IP=192.0.2.14\n")
         controller.network_client._on_readable(102)
 
-        self.assertNotIn(ethernet, touchable_actions(controller.renderer))
+        self.assertIn(ethernet, touchable_actions(controller.renderer))
+        self.assertTrue(rendering.latest.has_text("DISCONNECT"))
 
         sock.pending.append("MODE=WIFI\n")
         controller.network_client._on_readable(103)
 
         self.assertIn(ethernet, touchable_actions(controller.renderer))
+        self.assertTrue(rendering.latest.has_text("USE A NETWORK CABLE"))
 
     def test_refresh_reply_during_scan_does_not_open_an_empty_list(self):
         class NetdSocket(FakeNetworkSocket):

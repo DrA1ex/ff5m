@@ -29,7 +29,7 @@ from ff5m_ui.screen import ScreenPage
 from ff5m_ui.setup import SetupCommand, OptionsState
 from ff5m_ui.setup.timezone import PAGE as TIMEZONE_PAGE
 from ff5m_ui.z_offset.actions import SAFE_CALIBRATE, SAFE_PROBE, SAFE_SAVE, SAFE_SKIP
-from ui import Command, FeatherRenderer, Rect, ThemeColor
+from ui import Command, FeatherRenderer, Rect, ThemeColor, ThemeRole
 import feather_screen as FEATHER
 
 
@@ -469,10 +469,47 @@ class SetupTest(unittest.TestCase):
         self.host.network_status.update(mode="ETHERNET", state="CONNECTED", ip="192.0.2.14")
         self.host._on_network_event("ok", None, self.host.reactor.now)
         self.assertEqual(self.host.page, ScreenPage.SETUP_NETWORK)
-        self.assertNotIn(Command(NetworkCommand.ETHERNET).wire_id, shown_actions(self.host._screen_root))
+        self.assertIn(Command(NetworkCommand.ETHERNET).wire_id, shown_actions(self.host._screen_root))
         self.assertIn(Command(NetworkCommand.CONTINUE).wire_id, shown_actions(self.host._screen_root))
+        self.assertTrue(self.capture.latest.has_text("DISCONNECT"))
+
+        self.tap(NetworkCommand.ETHERNET)
+        self.host.network_client.disconnect_ethernet.assert_called_once_with()
+        self.assertEqual(self.host.page, ScreenPage.NETWORK_PROGRESS)
+        self.host.network_status.update(mode="OFFLINE", state="DISCONNECTED", ip="")
+        self.host._on_network_event("ok", None, self.host.reactor.now)
+
+        self.assertEqual(self.host.page, ScreenPage.SETUP_NETWORK)
+        continue_button = self.capture.latest.button(Command(NetworkCommand.CONTINUE).wire_id)
+        self.assertEqual(continue_button.label, "CONTINUE OFFLINE")
         self.dispatch("nav.back")
         self.assertEqual(self.host.page, ScreenPage.SETUP_WELCOME)
+
+    def test_network_selection_tracks_observed_connection(self):
+        self.host.network_client = mock.Mock(connected=True)
+        self.feature.startup()
+        self.tap(SetupCommand.ACTION)
+        wifi = Command(NetworkCommand.SCAN).wire_id
+        ethernet = Command(NetworkCommand.ETHERNET).wire_id
+        selected = self.host.renderer.color(ThemeRole.BUTTON_SELECTED_TEXT)
+        enabled = self.host.renderer.color(ThemeRole.BUTTON_TEXT)
+        self.assertEqual(self.capture.latest.text("WI-FI").color, enabled)
+        self.assertEqual(self.capture.latest.text("ETHERNET").color, enabled)
+
+        self.host.network_status.update(mode="WIFI", state="CONNECTED", ssid="Workshop", ip="192.0.2.14")
+        self.host._on_network_event("snapshot", True, self.host.reactor.now)
+        self.assertEqual(self.capture.latest.text("WI-FI").color, selected)
+        self.assertIn(wifi, shown_actions(self.host._screen_root))
+        self.assertIn(ethernet, shown_actions(self.host._screen_root))
+
+        self.host.network_status.update(mode="ETHERNET", state="CONNECTED", ssid="", ip="192.0.2.15")
+        self.host._on_network_event("snapshot", True, self.host.reactor.now)
+        self.assertEqual(self.capture.latest.text("WI-FI").color, enabled)
+        self.assertEqual(self.capture.latest.text("ETHERNET").color, selected)
+
+        self.host.network_status.update(ip="")
+        self.host._on_network_event("snapshot", True, self.host.reactor.now)
+        self.assertEqual(self.capture.latest.text("ETHERNET").color, enabled)
 
     def test_setup_theme_previews_without_saving_on_back_and_applies_on_continue(self):
         self.feature.startup()

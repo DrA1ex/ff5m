@@ -364,6 +364,61 @@ class ScreenLoopTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: controller._process_touch_events(controller.reactor.now)
                                 or controller.page == page))
 
+    def test_ethernet_tap_disconnects_and_next_tap_reconnects(self):
+        from ff5m_ui.network import NetworkCommand
+        from ui import Command
+
+        controller, typer, socket = self._network_on_loop()
+        ethernet = Command(NetworkCommand.ETHERNET).wire_id
+        self._tap_on_loop(controller, typer, "nav.network", FEATHER.ScreenPage.NETWORK_HOME)
+        self.assertTrue(typer.drew("DISCONNECT"))
+
+        self._tap_on_loop(controller, typer, ethernet, FEATHER.ScreenPage.NETWORK_PROGRESS)
+        self.assertEqual(socket.sent[-1], "DISCONNECT_ETHERNET")
+        self.assertTrue(typer.drew("DISCONNECTING ETHERNET"))
+        self.assertNotIn("net.cancel", touchable_actions(controller.renderer))
+        self.assertEqual(controller.network_status["ip"], "192.0.2.14")
+
+        socket.pending.append("MODE=OFFLINE\nSTATE=DISCONNECTED\nIP=\n"
+                              "PROGRESS=DISCONNECTED\nOK DISCONNECTED\n")
+        controller.network_client._on_readable(controller.reactor.now)
+        self.assertEqual(controller.page, FEATHER.ScreenPage.NETWORK_HOME)
+        self.assertTrue(typer.drew("USE A NETWORK CABLE"))
+        self.assertTrue(typer.drew("NOT CONNECTED"))
+        self.assertIn(Command(NetworkCommand.SCAN).wire_id, touchable_actions(controller.renderer))
+
+        self._tap_on_loop(controller, typer, ethernet, FEATHER.ScreenPage.NETWORK_PROGRESS)
+        self.assertEqual(socket.sent[-1], "USE_ETHERNET")
+        socket.pending.append("MODE=ETHERNET\nSTATE=CONNECTED\nIP=192.0.2.15\n"
+                              "PROGRESS=ONLINE\nOK CONNECTED\n")
+        controller.network_client._on_readable(controller.reactor.now)
+        self.assertEqual(controller.page, FEATHER.ScreenPage.NETWORK_HOME)
+        self.assertTrue(typer.drew("192.0.2.15"))
+
+    def test_ethernet_disconnect_failure_keeps_real_connected_state(self):
+        from ff5m_ui.network import NetworkCommand
+        from ui import Command
+
+        controller, typer, socket = self._network_on_loop()
+        ethernet = Command(NetworkCommand.ETHERNET).wire_id
+        self._tap_on_loop(controller, typer, "nav.network", FEATHER.ScreenPage.NETWORK_HOME)
+        self.assertTrue(typer.drew("DISCONNECT"))
+        self._tap_on_loop(controller, typer, ethernet, FEATHER.ScreenPage.NETWORK_PROGRESS)
+        self.assertEqual(socket.sent[-1], "DISCONNECT_ETHERNET")
+
+        socket.pending.append("ERR ETHERNET_DISCONNECT_FAILED\n")
+        controller.network_client._on_readable(controller.reactor.now)
+        self.assertTrue(typer.drew("Unable to disconnect Ethernet"))
+        controller.reactor.now += 1
+        typer.tell("tap %s" % typer.wire("message.ok"))
+
+        def ethernet_button_returned():
+            controller._process_touch_events(controller.reactor.now)
+            return ethernet in touchable_actions(controller.renderer)
+
+        self.assertTrue(wait_for(ethernet_button_returned))
+        self.assertTrue(typer.drew("192.0.2.14"))
+
     def test_wifi_scan_results_draw_and_select_a_network(self):
         from feather.network.protocol import encode_field
         from ff5m_ui.network import NetworkCommand

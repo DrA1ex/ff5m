@@ -29,6 +29,7 @@ class NetworkState(StateKey):
     CONNECTED = state(bool, default=False)
     WIFI = state(str, default="enabled")
     ETHERNET = state(str, default="enabled")
+    ETHERNET_SUBTITLE = state(str, default="USE A NETWORK CABLE")
     ACTION = state(str, default="CONTINUE OFFLINE")
 
 
@@ -58,7 +59,8 @@ HOME_PAGE = PageTree(
             Row(
                 Button(Command(NetworkCommand.SCAN), "WI-FI", subtitle="FIND A NETWORK",
                        state=bind(NetworkState.WIFI)).style(UiStyle.BUTTON_BOLD_12),
-                Button(Command(NetworkCommand.ETHERNET), "ETHERNET", subtitle="USE A NETWORK CABLE",
+                Button(Command(NetworkCommand.ETHERNET), "ETHERNET",
+                       subtitle=bind(NetworkState.ETHERNET_SUBTITLE),
                        state=bind(NetworkState.ETHERNET)).style(UiStyle.BUTTON_BOLD_12),
                 gap=12,
             ).height(88),

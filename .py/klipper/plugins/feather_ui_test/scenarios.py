@@ -455,7 +455,7 @@ class ScenarioCatalog:
         self._add_tap(steps, "nav.back", ScreenPage.MAIN_MENU)
         self._add_tap(steps, "nav.network", ScreenPage.NETWORK_HOME)
         self._add_capture(steps, "ui-network")
-        for kind in ("offline", "unavailable"):
+        for kind in ("connected", "wifi-connected", "offline", "unavailable"):
             self._add_render_capture(
                 steps, "ui-network-" + kind,
                 lambda value=kind: self._render_network_home_snapshot(value))
@@ -1087,6 +1087,8 @@ class ScenarioCatalog:
         }
         if kind == "connected":
             status.update(mode="ETHERNET", state="CONNECTED", ip="192.0.2.14")
+        elif kind == "wifi-connected":
+            status.update(mode="WIFI", state="CONNECTED", ssid="Workshop", signal="-42", ip="192.0.2.15")
         with _temporary_attributes(self.host, {
                 "network_client": SimpleNamespace(connected=connected),
                 "network_status": status,

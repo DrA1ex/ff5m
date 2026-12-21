@@ -125,6 +125,8 @@ UI_SUITE_LABELS = frozenset((
     "ui-filament-cooling",
     "ui-filament-back-materials",
     "ui-network",
+    "ui-network-connected",
+    "ui-network-wifi-connected",
     "ui-network-offline",
     "ui-network-unavailable",
     "ui-wifi-scan",

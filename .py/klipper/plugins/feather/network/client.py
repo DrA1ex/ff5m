@@ -79,6 +79,9 @@ class NetworkClient:
     def use_ethernet(self):
         return self._send("USE_ETHERNET")
 
+    def disconnect_ethernet(self):
+        return self._send("DISCONNECT_ETHERNET")
+
     def connect_wifi(self, ssid, password=None):
         return self._send(protocol.connect_wifi_command(ssid, password))
 

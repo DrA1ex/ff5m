@@ -35,6 +35,9 @@ NETWORK_ERRORS = {
     "ASSOC_REJECT": "The access point refused the connection",
     "NOT_FOUND": "Network not found",
     "NO_CARRIER": "The link went down",
+    "ETHERNET_NOT_CONNECTED": "Ethernet is no longer connected",
+    "ETHERNET_DISCONNECT_FAILED": "Unable to disconnect Ethernet",
+    "UNKNOWN_COMMAND": "Network service does not support this action",
     "DHCP_TIMEOUT": "No address received from DHCP",
     "CANCELLED": "Network operation cancelled",
     "TIMEOUT": "Network operation timed out",
@@ -65,6 +68,7 @@ NETWORK_PHASES = {
     "ASSOCIATED": "Requesting Wi-Fi IP",
     "DHCP_WAIT": "Waiting for an address",
     "ETHERNET_DHCP": "Getting Ethernet address",
+    "DISCONNECTING_ETHERNET": "Disconnecting Ethernet",
     "RECOVERY": "Recovering Wi-Fi",
     "NO_CARRIER": "Waiting for Ethernet link",
     "CANCELLING": "Cancelling network operation",
@@ -131,7 +135,8 @@ class FeatherNetworkPagesMixin:
         status = getattr(self, "network_status", None) or {}
         address = status.get("ip")
         connected = status.get("state") == "CONNECTED" and bool(address)
-        ethernet = status.get("mode") == "ETHERNET"
+        mode = status.get("mode")
+        ethernet = mode == "ETHERNET"
         available = self._network_available()
         busy = self._network_busy()
         if connected:
@@ -144,9 +149,12 @@ class FeatherNetworkPagesMixin:
         else:
             heading, detail = "NETWORK UNAVAILABLE", "Network daemon is not available."
         enabled = available and not busy
+        button_state = "enabled" if enabled else "disabled"
         return {state.STATUS: heading, state.DETAIL: detail, state.CONNECTED: connected,
-                state.WIFI: "enabled" if enabled else "disabled",
-                state.ETHERNET: "enabled" if enabled and not (connected and ethernet) else "disabled",
+                state.WIFI: "selected" if enabled and connected and mode == "WIFI" else button_state,
+                state.ETHERNET: "selected" if enabled and connected and ethernet else button_state,
+                state.ETHERNET_SUBTITLE: ("DISCONNECT" if self._ethernet_connected()
+                                          else "USE A NETWORK CABLE"),
                 state.ACTION: ("CONTINUE" if connected else "CONTINUE OFFLINE")
                 if self.page == ScreenPage.SETUP_NETWORK else ""}
 
@@ -238,11 +246,23 @@ class FeatherNetworkPagesMixin:
             raise RuntimeError("Network service is unavailable")
         self._begin_network_operation("scan", self._network_home_page())
 
+    def _ethernet_connected(self):
+        status = self.network_status
+        return (status.get("mode") == "ETHERNET"
+                and status.get("state") == "CONNECTED"
+                and bool(status.get("ip")))
+
     def _start_ethernet(self):
         self._require_network_ready()
-        if not self.network_client.use_ethernet():
+        if self._ethernet_connected():
+            sent = self.network_client.disconnect_ethernet()
+            operation = "ethernet-disconnect"
+        else:
+            sent = self.network_client.use_ethernet()
+            operation = "ethernet"
+        if not sent:
             raise RuntimeError("Network service is unavailable")
-        self._begin_network_operation("ethernet", self._network_home_page())
+        self._begin_network_operation(operation, self._network_home_page())
 
     def _network_available(self):
         return self.network_client is not None and self.network_client.connected
@@ -393,11 +413,14 @@ class FeatherNetworkPagesMixin:
             return
 
         self._show_page(self._network_home_page())
-        if self.network_status.get("state") == "CONNECTED":
+        state = self.network_status.get("state")
+        if operation != "ethernet-disconnect" and state == "CONNECTED":
             self._toast("Network connected")
 
     def _cancel_network_operation(self):
         """Explicit product cancellation; transport loss never calls this."""
+        if self._ethernet_disconnecting():
+            return False
         if self.network_cancel_pending:
             return True
         if not self._network_available():
@@ -415,14 +438,21 @@ class FeatherNetworkPagesMixin:
     def parse_network_status(text):
         return protocol.parse_status(text)
 
+    def _ethernet_disconnecting(self):
+        return (self.network_operation == "ethernet-disconnect"
+                or self.network_status.get("progress") == "DISCONNECTING_ETHERNET")
+
     def _network_progress_values(self):
+        progress = self.network_status.get("progress", "")
+        disconnecting = self._ethernet_disconnecting()
         if self.network_cancel_pending:
             label = NETWORK_PHASES["CANCELLING"]
         elif self.network_operation == "scan":
             label = "Scanning Wi-Fi"
+        elif disconnecting:
+            label = NETWORK_PHASES["DISCONNECTING_ETHERNET"]
         else:
-            label = NETWORK_PHASES.get(
-                self.network_status.get("progress", ""), "Connecting")
+            label = NETWORK_PHASES.get(progress, "Connecting")
         attempt_parts = self.network_status.get("attempt", "").split("/", 1)
         detail = ""
         if (len(attempt_parts) == 2
@@ -432,7 +462,7 @@ class FeatherNetworkPagesMixin:
         return {
             state.TITLE: label,
             state.DETAIL: detail,
-            state.CANCELLABLE: True,
+            state.CANCELLABLE: not disconnecting,
             state.CANCEL_LABEL: "CANCELLING..." if self.network_cancel_pending else "CANCEL",
             state.CANCEL_STATE: "busy" if self.network_cancel_pending else "danger",
         }
@@ -447,13 +477,14 @@ class FeatherNetworkPagesMixin:
     def _render_network_progress(self, *, paint=True):
         root = self._ensure_screen_root()
         instance = self._find_dialog(ScreenDialog.NETWORK_PROGRESS)
-        external = self.network_operation is None
-        if instance is not None and instance.content["external"] == external:
+        content = {"external": self.network_operation is None,
+                   "cancellable": not self._ethernet_disconnecting()}
+        if instance is not None and instance.content == content:
             if paint:
                 root.write_layer(instance, self._network_progress_values())
         elif not root.layers or (instance is not None and instance is self._current_dialog_instance()):
             self._show_dialog(
-                ScreenDialog.NETWORK_PROGRESS, content={"external": external}, paint=paint)
+                ScreenDialog.NETWORK_PROGRESS, content=content, paint=paint)
 
     def _wifi_scan_values(self):
         state = network_ui.ScanState

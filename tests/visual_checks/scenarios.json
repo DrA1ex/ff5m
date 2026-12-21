@@ -827,7 +827,20 @@
         "ff5m_ui.network.NetworkState.STATUS": "CONNECTED",
         "ff5m_ui.network.NetworkState.DETAIL": "Ethernet - 192.0.2.14",
         "ff5m_ui.network.NetworkState.CONNECTED": true,
-        "ff5m_ui.network.NetworkState.ETHERNET": "disabled",
+        "ff5m_ui.network.NetworkState.ETHERNET": "selected",
+        "ff5m_ui.network.NetworkState.ETHERNET_SUBTITLE": "DISCONNECT",
+        "ff5m_ui.network.NetworkState.ACTION": "CONTINUE"
+      }
+    },
+    {
+      "id": "setup-network-wifi-connected",
+      "label": "Setup network / connected over Wi-Fi",
+      "page": "ui.pages.keys.AppPage.NETWORK_HOME",
+      "state": {
+        "ff5m_ui.network.NetworkState.STATUS": "CONNECTED",
+        "ff5m_ui.network.NetworkState.DETAIL": "Wi-Fi Workshop - 192.0.2.15",
+        "ff5m_ui.network.NetworkState.CONNECTED": true,
+        "ff5m_ui.network.NetworkState.WIFI": "selected",
         "ff5m_ui.network.NetworkState.ACTION": "CONTINUE"
       }
     },
