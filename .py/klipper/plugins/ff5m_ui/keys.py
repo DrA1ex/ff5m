@@ -61,6 +61,7 @@ class AppPage(PageKey):
     SETUP_TIMEZONE = "setup.timezone"
     SETUP_WELCOME = "setup.welcome"
     SETUP_NETWORK = "setup.network"
+    IP_SETTINGS = "network.ip_settings"
     NETWORK_HOME = "network.home"
     WIFI_SCAN = "network.wifi_scan"
     RENDER_ERROR = "screen.render_error"

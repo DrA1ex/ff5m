@@ -9,7 +9,7 @@ from ui.actions import ItemCommand
 from ui.bindings import bind, derived, item, state
 from ui.components import Button, Frame, Hitbox, Text
 from ui.identity import CommandKey, StateKey
-from ui.layout import Column, Flex, FLEX, Grid, ListView, Overlay, PageTree, Row, Spacer, StateCase, Template, When
+from ui.layout import Column, Flex, FLEX, Grid, ListView, Overlay, PageTree, Row, StateCase, Template, When
 
 from .keys import AppPage
 from .setup.common import ACTION_HEIGHT, CONTENT, ROW_GAP, page_controls, page_root
@@ -17,6 +17,7 @@ from .styles import UI_STYLES, UiStyle
 
 
 class NetworkCommand(CommandKey):
+    IP_SETTINGS = "network.ip_settings"
     SCAN = "network.scan"
     ETHERNET = "network.ethernet"
     SELECT = "network.select"
@@ -66,7 +67,8 @@ HOME_PAGE = PageTree(
             ).height(88),
             gap=18,
         ).height("content").align(vertical="center"),
-        Row(Spacer(), When(bind(NetworkState.ACTION),
+        Row(Button(Command(NetworkCommand.IP_SETTINGS), "IP SETTINGS").style(UiStyle.BUTTON_BOLD_11),
+            When(bind(NetworkState.ACTION),
                           Button(Command(NetworkCommand.CONTINUE), bind(NetworkState.ACTION), state="selected")
                           .style(UiStyle.BUTTON_BOLD_11)), gap=12),
     ),

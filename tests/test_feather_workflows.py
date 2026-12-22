@@ -5667,6 +5667,292 @@ class FilamentAndCalibrationWorkflowTest(unittest.TestCase):
 
 
 class NetworkWorkflowTest(unittest.TestCase):
+    @staticmethod
+    def status_frame(mode, state, ip="", ssid="", **details):
+        fields = dict.fromkeys(NETWORK_PROTOCOL.SNAPSHOT_KEYS, "")
+        fields.update(mode=mode, state=state, ip=ip, ssid=NETWORK_PROTOCOL.encode_field(ssid), **details)
+        body = "".join("%s=%s\n" % (key.upper(), value) for key, value in fields.items())
+        return "SNAPSHOT_BEGIN\n" + body + "SNAPSHOT_END\n"
+
+    def test_framed_snapshots_repaint_atomically_across_reads_and_commands(self):
+        controller = base_controller()
+        seen = []
+        status = lambda: tuple(controller.network_status[k] for k in ("mode", "state", "ip", "ssid"))
+        controller._update_dashboard = lambda eventtime: seen.append(status())
+        ethernet = self.status_frame("ETHERNET", "CONNECTED", "10.0.0.7")
+        wifi = self.status_frame("WIFI", "CONNECTING", ssid="Workshop")
+        offline = self.status_frame("OFFLINE", "DISCONNECTED")
+        head, tail = wifi.split("STATE=", 1)
+        sock = attach_network(controller, [ethernet + head + "ST", "ATE=" + tail + offline])
+        controller.network_client.service(100)
+        self.assertEqual(status(), ("ETHERNET", "CONNECTED", "10.0.0.7", ""))
+        self.assertTrue(controller.network_client.get_state())
+        self.assertEqual(sock.sent, ["SUBSCRIBE"])
+        controller.network_client.service(101)
+        self.assertEqual(seen, [("ETHERNET", "CONNECTED", "10.0.0.7", ""),
+                                ("WIFI", "CONNECTING", "", "Workshop"),
+                                ("OFFLINE", "DISCONNECTED", "", "")])
+
+    def test_damaged_frames_never_publish_and_next_begin_resynchronizes(self):
+        controller = base_controller()
+        seen = []
+        controller._update_dashboard = lambda t: seen.append(controller.network_status["mode"])
+        wifi = self.status_frame("WIFI", "CONNECTING")
+        offline = self.status_frame("OFFLINE", "DISCONNECTED")
+        # A missing field, a duplicate, an interrupted frame, and an orphan line.
+        bad = (wifi.replace("IP=\n", "") + wifi.replace("IP=\n", "IP=\nIP=\n")
+               + "SNAPSHOT_BEGIN\nMODE=WIFI\n" + offline + "MODE=WIFI\n")
+        sock = attach_network(controller, [bad, "SNAPSHOT_BEGIN\nMODE=WIFI\n", ""])
+        controller.network_client.service(100)
+        self.assertEqual(seen, ["OFFLINE"])
+        controller.network_client.service(101)
+        controller.network_client.service(102)
+        self.assertTrue(sock.closed)
+        self.assertEqual(controller.network_status, NETWORK_PROTOCOL.blank_status())
+        # A replacement legacy daemon still publishes its unframed fields.
+        sock.closed = False
+        sock.pending.append("MODE=ETHERNET\nSTATE=CONNECTED\nIP=10.0.1.1\n")
+        controller.network_client.service(110)
+        self.assertEqual(controller.network_status["ip"], "10.0.1.1")
+
+    def test_unchanged_complete_frame_answers_watchdog_not_its_first_line(self):
+        controller = base_controller()
+        wire = self.status_frame("WIFI", "CONNECTING", ssid="Workshop")
+        begin, end = wire.split("SNAPSHOT_END", 1)
+        sock = attach_network(controller, [wire])
+        controller.network_client.service(100)
+        controller.network_operation = "wifi"
+        controller.network_deadline = 105
+        controller._service_network(105)
+        self.assertTrue(controller.network_probe_pending)
+        sock.pending.extend([begin, "SNAPSHOT_END" + end])
+        controller._service_network(106)
+        self.assertTrue(controller.network_probe_pending)
+        controller._service_network(107)
+        self.assertFalse(controller.network_probe_pending)
+        self.assertEqual(controller.network_deadline, 107 + NETWORK_UI.NETWORK_WATCHDOG)
+
+    def ip_surface(self, parent=None):
+        controller = base_controller()
+        rendering = composed_controller_surface(controller, lambda: None)
+        sock = attach_network(controller)
+        controller.last_action_time = -1.0
+        controller.pending_action = None
+        parent = parent or FEATHER.ScreenPage.NETWORK_HOME
+        if parent == FEATHER.ScreenPage.SETUP_NETWORK:
+            controller.network_parent_page = parent
+        controller._show_page(parent)
+
+        def tap(action):
+            matches = [a for a in touchable_actions(controller.renderer)
+                       if a == action or a.startswith(action + ".")]
+            self.assertEqual(len(matches), 1, (action, touchable_actions(controller.renderer)))
+            controller.reactor.now += 1
+            controller._dispatch_action(matches[0])
+
+        def reply(*lines):
+            sock.pending.append("\n".join(lines) + "\n")
+            controller.network_client._on_readable(controller.reactor.monotonic())
+
+        return controller, sock, tap, reply, rendering
+
+    @staticmethod
+    def enter_ip_field(tap, field, value, previous=""):
+        tap("ip." + field)
+        for _ in previous:
+            tap("ip.key.backspace")
+        for char in value:
+            tap("ip.key." + ("decimal" if char == "." else char))
+        tap("ip.key.confirm")
+
+    def test_ip_settings_keypad_draft_and_back_do_not_change_network(self):
+        for parent in (FEATHER.ScreenPage.NETWORK_HOME, FEATHER.ScreenPage.SETUP_NETWORK):
+            with self.subTest(parent=parent):
+                screen, sock, tap, reply, rendering = self.ip_surface(parent)
+                tap("network.ip_settings")
+                reply("IP_SETTINGS mode=DHCP address= mask= gateway= dns_mode=AUTO dns1= dns2=")
+                self.assertEqual(screen.page, FEATHER.ScreenPage.IP_SETTINGS)
+                tap("ip.mode")
+                self.enter_ip_field(tap, "address", "192.168.1.20")
+                self.assertTrue(rendering.latest.has_text("192.168.1.20"))
+                tap("ip.address")
+                tap("ip.key.1")
+                tap("ip.key.cancel")
+                self.assertTrue(rendering.latest.has_text("192.168.1.20"))
+                self.assertFalse(rendering.latest.has_text("192.168.1.201"))
+                tap("nav.back")
+                self.assertEqual(screen.page, parent)
+                self.assertEqual(sock.sent, ["GET_IP_SETTINGS"])
+
+    def test_passive_link_wait_allows_opening_ip_settings_after_split_snapshot(self):
+        for progress in ("NO_CARRIER", "DHCP_WAIT", "STATIC_WAIT"):
+            with self.subTest(progress=progress):
+                screen, sock, tap, reply, _ = self.ip_surface()
+                lines = self.status_frame("ETHERNET", "CONNECTING", progress=progress).splitlines()
+                reply(*lines[:-1])
+                self.assertEqual(screen.page, FEATHER.ScreenPage.NETWORK_HOME)
+                self.assertNotEqual(screen.network_status["progress"], progress)
+                reply(lines[-1])
+                self.assertEqual(screen.network_status["progress"], progress)
+                self.assertEqual(screen.page, FEATHER.ScreenPage.NETWORK_HOME)
+                tap("network.ip_settings")
+                self.assertEqual(sock.sent, ["GET_IP_SETTINGS"])
+
+    def test_ip_apply_requires_active_fields_and_primary_dns(self):
+        from ff5m_ui.ip_settings import IpCommand
+        from ui import Command
+
+        apply_action = Command(IpCommand.APPLY).wire_id
+
+        screen, sock, tap, reply, rendering = self.ip_surface()
+        tap("network.ip_settings")
+        reply("IP_SETTINGS mode=DHCP address= mask= gateway= dns_mode=AUTO dns1= dns2=")
+
+        def assert_disabled(note):
+            self.assertNotIn(apply_action, touchable_actions(screen.renderer))
+            self.assertTrue(rendering.latest.has_text(note))
+            screen._handle_ip_action(IpCommand.APPLY)
+            self.assertEqual(sock.sent, ["GET_IP_SETTINGS"])
+            self.assertEqual(screen.page, FEATHER.ScreenPage.IP_SETTINGS)
+
+        self.assertIn(apply_action, touchable_actions(screen.renderer))
+        tap("ip.mode")
+        assert_disabled("Enter the IP address.")
+        self.enter_ip_field(tap, "address", "192.168.1.40")
+        self.assertTrue(rendering.latest.has_text("255.255.255.0"))
+        self.assertTrue(rendering.latest.has_text("192.168.1.1"))
+        self.assertIn(apply_action, touchable_actions(screen.renderer))
+        self.enter_ip_field(tap, "dns2", "1.1.1.1")
+        assert_disabled("Enter the primary DNS.")
+        tap("ip.mode")
+        self.assertIn(apply_action, touchable_actions(screen.renderer))
+        tap("ip.dns")
+        assert_disabled("Enter the primary DNS.")
+        self.enter_ip_field(tap, "dns1", "9.9.9.9")
+        tap("ip.apply")
+        self.assertEqual(sock.sent[-1],
+                         "SET_IP_SETTINGS mode=DHCP address= mask= gateway= dns_mode=MANUAL dns1=9.9.9.9 dns2=1.1.1.1")
+
+    def test_static_suggestions_use_current_subnet_and_preserve_manual_edits(self):
+        screen, sock, tap, reply, rendering = self.ip_surface()
+        tap("network.ip_settings")
+        reply("IP_SETTINGS mode=DHCP address= mask= gateway= dns_mode=AUTO dns1= dns2=")
+        reply(*self.status_frame("ETHERNET", "CONNECTED", "10.20.4.10", progress="ONLINE",
+                                 lease_mask="255.255.252.0", lease_gateway="10.20.4.1",
+                                 lease_dns_mode="AUTO").splitlines())
+        tap("ip.mode")
+        self.enter_ip_field(tap, "address", "10.20.5.20")
+        self.assertTrue(rendering.latest.has_text("255.255.252.0"))
+        self.assertTrue(rendering.latest.has_text("10.20.4.1"))
+        self.enter_ip_field(tap, "address", "192.168.2.20", "10.20.5.20")
+        self.assertTrue(rendering.latest.has_text("255.255.255.0"))
+        self.assertTrue(rendering.latest.has_text("192.168.2.1"))
+        self.enter_ip_field(tap, "mask", "255.255.0.0", "255.255.255.0")
+        self.assertTrue(rendering.latest.has_text("192.168.0.1"))
+        self.enter_ip_field(tap, "gateway", "", "192.168.0.1")
+        self.enter_ip_field(tap, "address", "10.0.0.20", "192.168.2.20")
+        self.assertTrue(rendering.latest.has_text("255.255.0.0"))
+        self.assertFalse(rendering.latest.has_text("10.0.0.1"))
+        tap("ip.apply")
+        self.assertIn("address=10.0.0.20 mask=255.255.0.0 gateway=", sock.sent[-1])
+
+    def test_inactive_invalid_draft_does_not_block_returning_to_dhcp_auto(self):
+        screen, sock, tap, reply, _ = self.ip_surface()
+        tap("network.ip_settings")
+        saved = "mode=DHCP address=192.168.1.40 mask=255.255.255.0 gateway=192.168.1.1 dns_mode=AUTO dns1=9.9.9.9 dns2="
+        reply("IP_SETTINGS " + saved)
+        tap("ip.mode")
+        for field, before, invalid in (("mask", "255.255.255.0", "255.0.255.0"),
+                                       ("dns1", "9.9.9.9", "127.0.0.1")):
+            self.enter_ip_field(tap, field, invalid, before)
+
+        tap("ip.apply")
+        self.assertIn("mask=255.0.255.0", sock.sent[-1])  # Active invalid edits still go to daemon validation.
+        reply("ERR INVALID_MASK")
+        tap("message.ok")
+        tap("ip.mode")
+        tap("ip.apply")
+        self.assertEqual(sock.sent[-1], "SET_IP_SETTINGS " + saved)
+        reply("OK IP_UNCHANGED")
+        self.assertEqual(screen.page, FEATHER.ScreenPage.NETWORK_HOME)
+
+    def test_network_cancel_is_available_during_normal_static_connect(self):
+        screen, sock, tap, reply, _ = self.ip_surface()
+        tap("network.ethernet")
+        reply(*self.status_frame("ETHERNET", "CONNECTING", progress="STATIC_WAIT").splitlines())
+        tap("net.cancel")
+        self.assertEqual(sock.sent, ["USE_ETHERNET", "CANCEL"])
+        reply(*self.status_frame("ETHERNET", "DISCONNECTED", progress="DISCONNECTED").splitlines(), "ERR CANCELLED")
+        self.assertEqual(screen.page, FEATHER.ScreenPage.NETWORK_HOME)
+
+    def test_ip_apply_waits_for_typed_result_and_preserves_input_on_error(self):
+        screen, sock, tap, reply, rendering = self.ip_surface()
+        tap("network.ip_settings")
+        reply("IP_SETTINGS mode=DHCP address= mask= gateway= dns_mode=AUTO dns1= dns2=")
+        tap("ip.dns")
+        self.enter_ip_field(tap, "dns1", "1.1.1.1")
+        tap("ip.apply")
+        self.assertEqual(screen.page, FEATHER.ScreenPage.NETWORK_PROGRESS)
+        self.assertEqual(sock.sent, ["GET_IP_SETTINGS", "SET_IP_SETTINGS mode=DHCP address= mask= gateway= dns_mode=MANUAL dns1=1.1.1.1 dns2="])
+        reply("OK")
+        self.assertEqual(screen.page, FEATHER.ScreenPage.NETWORK_PROGRESS)
+        reply("ERR IP_TIMEOUT_RESTORED")
+        tap("message.ok")
+        self.assertEqual(screen.page, FEATHER.ScreenPage.IP_SETTINGS)
+        self.assertTrue(rendering.latest.has_text("1.1.1.1"))
+        tap("ip.apply")
+        self.assertEqual(sock.sent[-1], sock.sent[-2])
+        reply("OK IP_SAVED_OFFLINE")
+        self.assertEqual(screen.page, FEATHER.ScreenPage.NETWORK_HOME)
+        self.assertNotIn("CANCEL", sock.sent)
+
+    def test_dhcp_observations_are_read_only_and_cleared_on_disconnect(self):
+        from ff5m_ui.ip_settings import IpCommand
+        from ui import Command
+
+        screen, sock, tap, reply, rendering = self.ip_surface()
+
+        def visible_actions():
+            return {key for key in IpCommand if Command(key).wire_id in touchable_actions(screen.renderer)}
+
+        tap("network.ip_settings")
+        reply("IP_SETTINGS mode=DHCP address= mask= gateway= dns_mode=AUTO dns1=9.9.9.9 dns2=")
+        self.assertTrue(rendering.latest.has_text("Connect to obtain a DHCP address."))
+        lease = dict(lease_mask="255.255.255.0", lease_gateway="192.168.10.1",
+                     lease_dns1="192.168.10.2", lease_dns2="1.1.1.1", lease_dns_mode="AUTO")
+        reply(*self.status_frame("ETHERNET", "CONNECTED", "192.168.10.41", progress="ONLINE", **lease).splitlines())
+        for value in ("192.168.10.41", "255.255.255.0", "192.168.10.1", "192.168.10.2", "1.1.1.1"):
+            self.assertTrue(rendering.latest.has_text(value), value)
+        self.assertTrue({IpCommand.ADDRESS, IpCommand.MASK, IpCommand.GATEWAY, IpCommand.DNS1, IpCommand.DNS2}
+                        .isdisjoint(visible_actions()))
+        self.assertFalse(rendering.latest.has_text("9.9.9.9"))
+
+        tap("ip.dns")
+        FEATHER.FeatherScreen._render_screen(screen, force=True)
+        self.assertTrue(rendering.latest.has_text("192.168.10.41"))
+        self.assertTrue(rendering.latest.has_text("9.9.9.9"))
+        self.assertFalse(rendering.latest.has_text("192.168.10.2"))
+        self.assertIn(IpCommand.DNS1, visible_actions())
+        tap("ip.mode")
+        FEATHER.FeatherScreen._render_screen(screen, force=True)
+        self.assertFalse(rendering.latest.has_text("192.168.10.41"))
+        self.assertTrue(rendering.latest.has_text("Enter the IP address."))
+        self.assertNotIn(IpCommand.DNS, visible_actions())
+        self.assertIn(IpCommand.DNS1, visible_actions())
+
+        tap("ip.mode")
+        tap("ip.dns")
+        lease["lease_dns1"] = "192.168.10.3"
+        reply(*self.status_frame("ETHERNET", "CONNECTED", "192.168.10.41", progress="ONLINE", **lease).splitlines())
+        self.assertTrue(rendering.latest.has_text("192.168.10.3"))
+        self.assertFalse(rendering.latest.has_text("192.168.10.2"))
+        reply(*self.status_frame("ETHERNET", "DISCONNECTED", progress="DISCONNECTED").splitlines())
+        FEATHER.FeatherScreen._render_screen(screen, force=True)
+        self.assertFalse(rendering.latest.has_text("192.168.10.41"))
+        self.assertFalse(rendering.latest.has_text("192.168.10.3"))
+        self.assertTrue(rendering.latest.has_text("Connect to obtain a DHCP address."))
+        self.assertEqual(sock.sent, ["GET_IP_SETTINGS"])
+
     def test_snapshot_preserves_modal_input_and_applies_connection_state_on_close(self):
         from ff5m_ui.network import NetworkCommand
         from ui import Command
@@ -6299,6 +6585,33 @@ class NetworkWorkflowTest(unittest.TestCase):
 
         self.assertIs(controller.selected_network, failed)
         self.assertEqual(pages, [FEATHER.ScreenPage.WIFI_PASSWORD])
+
+    def test_reset_saved_password_closes_error_and_allows_reentry(self):
+        screen, sock, tap, reply, rendering = self.ip_surface()
+        screen._paint_page = lambda: FEATHER.FeatherScreen._paint_page(screen)
+        screen.password_visible = False
+        screen.networks = [{"ssid": "Workshop", "signal": -45,
+                            "frequency": 5180, "saved": True}]
+        screen._show_page(FEATHER.ScreenPage.WIFI_SCAN)
+
+        tap("network.select")
+        reply("ERR WRONG_KEY")
+        self.assertEqual(screen._current_dialog(), FEATHER.ScreenDialog.MESSAGE)
+        self.assertIn("net.reset.saved", touchable_actions(screen.renderer))
+
+        tap("net.reset.saved")
+        self.assertEqual(screen.page, FEATHER.ScreenPage.WIFI_PASSWORD)
+        self.assertIsNone(screen._current_dialog())
+        self.assertIn("keyboard.key.p", touchable_actions(screen.renderer))
+        self.assertTrue(rendering.latest.has_text("WI-FI PASSWORD"))
+        for key in "password":
+            tap("keyboard.key." + key)
+        tap("net.connect")
+        self.assertEqual(screen.page, FEATHER.ScreenPage.NETWORK_PROGRESS)
+        self.assertEqual(sock.sent, [
+            NETWORK_PROTOCOL.connect_wifi_command("Workshop"),
+            NETWORK_PROTOCOL.connect_wifi_command("Workshop", "password"),
+        ])
 
     def test_wrong_unsaved_password_does_not_offer_reset(self):
         controller = base_controller()

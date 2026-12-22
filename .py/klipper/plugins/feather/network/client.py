@@ -36,6 +36,8 @@ class NetworkClient:
         self._handle = None
         self._next_retry = 0.0
         self.status = protocol.blank_status()
+        self._framed = False
+        self._pending_status = None
 
     @property
     def connected(self):
@@ -73,6 +75,13 @@ class NetworkClient:
         # completion of an asynchronous scan or connection on this socket.
         return self._send("SUBSCRIBE")
 
+    def get_ip_settings(self):
+        return self._send("GET_IP_SETTINGS")
+
+    def set_ip_settings(self, profile):
+        return self._send("SET_IP_SETTINGS " + " ".join(
+            "%s=%s" % (key, profile[key]) for key in protocol.IP_FIELDS))
+
     def scan(self):
         return self._send("SCAN")
 
@@ -99,6 +108,9 @@ class NetworkClient:
     def _attach(self):
         if not self._transport.connect():
             return False
+        # A replacement daemon may speak the legacy, unframed protocol.
+        self._framed = False
+        self._pending_status = None
         if not self.get_state():
             self._transport.close()
             return False
@@ -128,12 +140,37 @@ class NetworkClient:
             self._set_unavailable(eventtime)
             return
         for line in lines:
+            line = line.strip()
+            if line == "SNAPSHOT_BEGIN":
+                self._framed = True
+                self._pending_status = {}
+                continue
+            if line == "SNAPSHOT_END":
+                pending = self._pending_status
+                self._pending_status = None
+                if pending is not None and len(pending) == len(protocol.SNAPSHOT_KEYS):
+                    changed = self.status != pending
+                    # The UI holds this dict by reference. Notify only after all
+                    # fields are visible, even when a recv contains several frames.
+                    self.status.update(pending)
+                    self._on_event("snapshot", changed, eventtime)
+                continue
             parsed = protocol.parse_message(line)
             if parsed is None:
+                # Future KEY=value fields are harmless; an interrupted frame is not.
+                if "=" not in line:
+                    self._pending_status = None
                 continue
             kind, value = parsed
             if kind == "status":
                 key, field_value = value
+                if self._framed:
+                    if self._pending_status is not None:
+                        if key in self._pending_status:
+                            self._pending_status = None
+                        else:
+                            self._pending_status[key] = field_value
+                    continue
                 changed = self.status.get(key) != field_value
                 if changed:
                     self.status[key] = field_value
@@ -141,9 +178,11 @@ class NetworkClient:
                 # is also the UI request watchdog's liveness signal.
                 self._on_event("snapshot", changed, eventtime)
                 continue
+            self._pending_status = None
             self._on_event(kind, value, eventtime)
 
     def _set_unavailable(self, eventtime):
+        self._pending_status = None
         changed = self.status != protocol.OFFLINE_STATUS
         protocol.reset_status(self.status)
         self._on_event("unavailable", changed, eventtime)

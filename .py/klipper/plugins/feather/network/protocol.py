@@ -16,12 +16,16 @@ import base64
 
 SNAPSHOT_KEYS = (
     "mode", "state", "ssid", "signal", "ip", "reason", "progress",
-    "attempt")
+    "attempt", "lease_mask", "lease_gateway", "lease_dns1", "lease_dns2",
+    "lease_dns_mode")
 
 OFFLINE_STATUS = {
     "mode": "OFFLINE", "state": "DISCONNECTED", "ssid": "",
     "signal": "", "ip": "", "reason": "", "progress": "",
     "attempt": ""}
+
+# Lease fields are optional for older daemons. Clear them on transport reset
+# instead of making them part of the legacy empty snapshot.
 
 
 def blank_status():
@@ -109,16 +113,30 @@ def parse_scan_row(line):
     }
 
 
+IP_FIELDS = ("mode", "address", "mask", "gateway", "dns_mode", "dns1", "dns2")
+
+
 def parse_message(line):
     """Parse one complete daemon line into ``(kind, value)``.
 
-    Kinds are ``ok``, ``error``, ``scan`` and ``status``. Unknown lines return
+    Kinds are ``ok``, ``error``, ``scan``, ``ip_settings`` and ``status``. Unknown lines return
     ``None``. The status payload is the ``(key, value)`` pair returned by
     :func:`parse_status_field`.
     """
     line = str(line).strip()
     if not line:
         return None
+    if line.startswith("IP_SETTINGS "):
+        fields = {}
+        for token in line.split()[1:]:
+            key, sep, value = token.partition("=")
+            if not sep or key not in IP_FIELDS or key in fields:
+                return "error", "INVALID_PROFILE"
+            fields[key] = value
+        if (len(fields) != len(IP_FIELDS) or fields["mode"] not in ("STATIC", "DHCP")
+                or fields["dns_mode"] not in ("MANUAL", "AUTO")):
+            return "error", "INVALID_PROFILE"
+        return "ip_settings", fields
     if line == "OK" or line.startswith("OK "):
         return "ok", line[2:].strip()
     if line.startswith("ERR "):

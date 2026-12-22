@@ -93,7 +93,7 @@ Feather, Guppy, and Headless operate without the FlashForge companion services:
 
 The Stock screen uses the vendor Z-offset and Power Loss Recovery workflows. FlashPrint and FlashForge Orca vendor upload and control paths are unavailable in non-Stock modes.
 
-Feather supports DHCP Ethernet and WPA/WPA2-PSK Wi-Fi configuration directly from the touchscreen. Static IP addresses and enterprise Wi-Fi require manual configuration.
+Feather supports Ethernet and WPA/WPA2-PSK Wi-Fi from the touchscreen. Use [IP SETTINGS](FEATHER.md#connecting-to-the-network) for shared DHCP/static IPv4 and DNS. Enterprise Wi-Fi requires manual configuration.
 
 ### Recovering access
 

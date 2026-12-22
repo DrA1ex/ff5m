@@ -63,3 +63,31 @@ def create_keypad_popup(title, value, actions, bounds, *, subtitle, spec, confir
     popup = Popup(keypad, action=WAKE, border=ThemeColor.BORDER, line_width=1).size(width, height) \
         .align("center", "center").padding(left=padding, top=8, right=padding, bottom=8)
     return PageTree(popup, bounds, page_id=AppPage.DIALOG, actions=(Back(),))
+
+
+class Ipv4InputSpec:
+    """Edit a dotted-quad with the same keys as the decimal editor."""
+    allows_decimal = True
+    allows_negative = False
+
+    def __init__(self, optional=False):
+        self.optional = optional
+
+    def apply(self, value, token):
+        if token == "backspace":
+            return value[:-1]
+        if token == "decimal":
+            return value + "." if value and not value.endswith(".") and value.count(".") < 3 and len(value) < 15 else value
+        if len(token) != 1 or token not in "0123456789" or len(value) >= 15:
+            return value
+        last = value.rsplit(".", 1)[-1]
+        if last == "0" or len(last) == 3 or int(last + token) > 255:
+            return value
+        return value + token
+
+    def is_valid(self, value):
+        if not value:
+            return self.optional
+        parts = value.split(".")
+        return len(parts) == 4 and all(p.isascii() and p.isdigit() and len(p) <= 3
+                                       and str(int(p)) == p and int(p) <= 255 for p in parts)

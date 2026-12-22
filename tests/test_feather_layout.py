@@ -55,6 +55,62 @@ class RecoveryLayoutTest(unittest.TestCase):
 
 
 class PageActionLayoutTest(unittest.TestCase):
+    def test_ip_editor_controls_reflow_and_do_not_overlap_at_panel_and_compact_sizes(self):
+        from ff5m_ui.ip_settings import IpCommand, IpState, IP_PAGE
+        from ui import SCREEN_HEIGHT
+        original = IP_PAGE.bounds
+        try:
+            for width, height in ((800, 480), (640, 400)):
+                bounds = Rect(original.x, original.y, width, original.height + height - SCREEN_HEIGHT)
+                IP_PAGE.bounds = bounds
+                positions = {}
+                for static, editable, commands in (
+                        (False, False, (IpCommand.MODE, IpCommand.DNS, IpCommand.APPLY)),
+                        (False, True, (IpCommand.MODE, IpCommand.DNS, IpCommand.DNS1, IpCommand.DNS2, IpCommand.APPLY)),
+                        (True, True, (IpCommand.MODE, IpCommand.ADDRESS, IpCommand.MASK, IpCommand.GATEWAY,
+                                      IpCommand.DNS1, IpCommand.DNS2, IpCommand.APPLY))):
+                    with self.subTest(width=width, static=static, editable=editable):
+                        renderer = FeatherRenderer()
+                        renderer.begin_page("IP SETTINGS", back=True)
+                        show = {
+                            IpState.STATIC: static, IpState.DNS_EDITABLE: editable, IpState.APPLY_ENABLED: True,
+                            IpState.ADDRESS: "192.168.100.250", IpState.MASK: "255.255.255.0",
+                            IpState.GATEWAY: "192.168.100.254", IpState.DNS1: "192.168.100.250",
+                            IpState.DNS2: "192.168.100.251", IpState.NOTE: "Values from DHCP.",
+                        }
+                        frame = RenderFrame(IP_PAGE.draw(renderer, show), renderer)
+                        wires = {Command(cmd).wire_id for cmd in commands}
+                        boxes = [r for r in renderer.hitboxes if r.action in wires]
+                        self.assertEqual({r.action for r in boxes}, wires)
+                        for action in (IpCommand.ADDRESS, IpCommand.MASK, IpCommand.GATEWAY, IpCommand.DNS, IpCommand.DNS1, IpCommand.DNS2):
+                            name = Command(action).wire_id
+                            self.assertEqual(frame.has_action(name), name in wires)
+                        for i, a in enumerate(boxes):
+                            self.assertGreaterEqual(a.height, 44)
+                            self.assertGreaterEqual(a.width, 44)
+                            rect = (a.x, a.y, a.width, a.height)
+                            self.assertEqual(rect, positions.setdefault(a.action, rect))
+                            self.assertTrue(bounds.x < a.x < a.x + a.width < bounds.x + bounds.width)
+                            self.assertTrue(bounds.y < a.y < a.y + a.height < bounds.y + bounds.height)
+                            for b in boxes[:i]:
+                                self.assertFalse(a.x < b.x+b.width and b.x < a.x+a.width and
+                                                 a.y < b.y+b.height and b.y < a.y+a.height)
+                        for text in frame.texts:
+                            if text.value not in show.values() or not isinstance(text.value, str):
+                                continue
+                            pixels = renderer.text_width(text.value, text.font)
+                            if text.horizontal == "right":
+                                label = next(t for t in frame.texts
+                                             if t.y == text.y and t.horizontal == "left"
+                                             and t.x < text.x
+                                             and (text.x - t.x) < width // 2)
+                                self.assertLessEqual(label.x + renderer.text_width(label.value, label.font), text.x - pixels)
+                            else:
+                                apply_box = next(r for r in boxes if r.action == Command(IpCommand.APPLY).wire_id)
+                                self.assertLessEqual(text.x + pixels, apply_box.x)
+        finally:
+            IP_PAGE.bounds = original
+
     def check_action_row(self, page, buttons, width):
         page.bounds = Rect(page.bounds.x, page.bounds.y, width, page.bounds.height)
         renderer = FeatherRenderer()

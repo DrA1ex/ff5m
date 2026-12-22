@@ -52,7 +52,13 @@ Read [Calibration](CALIBRATION.md#before-you-start) before changing the mesh or 
 
 ## Connecting to the network
 
-Open **MENU → NETWORK**. Select **WI-FI**, choose a network, and enter its password, or connect a cable and select **ETHERNET DHCP**. Use the IP address shown on the Network page to open Fluidd or Mainsail.
+Open **MENU → NETWORK**. Select **WI-FI**, choose a network, and enter its password, or connect a cable and select **ETHERNET**. Use the IP address shown on the Network page to open Fluidd or Mainsail.
+
+**IP SETTINGS** is shared by Ethernet and every saved Wi-Fi network. **DHCP / AUTO** gets the address and DNS from the router. For custom DNS only, leave the address on DHCP and set DNS to **MANUAL**. For one address on all your home connections, select **STATIC** and enter a free address. Feather suggests a subnet mask and gateway, which you can edit, and the gateway can be cleared. Exclude that address from the router's DHCP pool; all connections must support the same subnet. In STATIC, gateway and DNS are optional for local-only use. Automatic DNS is available only with DHCP; the printer does not request DNS from the router in STATIC.
+
+In DHCP, the screen shows the IP address, subnet mask and gateway currently in use. In AUTO it also shows the current DNS servers. These values are read-only. When entering a static IP, Feather suggests the current subnet mask if the address belongs to that subnet, or 255.255.255.0 otherwise. If there is no connection, the automatic fields stay blank until the printer obtains a lease.
+
+**APPLY** saves your edits and reapplies addressing to the current connection without restarting the printer. Reopen the web interface at the address the panel shows. Offline, the profile is saved for the next connection. To recover from unsuitable settings, return to **DHCP / AUTO** on the panel. **BACK** discards edits before applying.
 
 Selecting a saved Wi-Fi network reconnects without asking for its password. Use **RESET PASSWORD** if the password has changed.
 
@@ -66,6 +72,6 @@ When an update notification appears while the printer is idle, select **UPDATE**
 
 ## Further help and limits
 
-Use Fluidd or Mainsail for file deletion, unrestricted G-code, and detailed diagnostics. Static IP addresses and enterprise Wi-Fi require configuration outside Feather.
+Use Fluidd or Mainsail for file deletion, unrestricted G-code, and detailed diagnostics. Enterprise Wi-Fi requires configuration outside Feather.
 
 For recovery after an interrupted print, see [Power Loss Recovery](POWER_LOSS_RECOVERY.md). For changing display modes and the bed-mesh profile used by each mode, see [Screens](SCREEN.md#switching-display-modes).

@@ -561,6 +561,16 @@ class FeatherUtilitiesTest(unittest.TestCase):
                                   "ip": "192.168.2.10", "reason": "",
                                   "progress": "", "attempt": ""})
 
+    def test_network_status_parser_keeps_lease_fields_when_present(self):
+        parsed = FEATHER.FeatherScreen.parse_network_status(
+            "STATE=CONNECTED\nIP=192.168.10.41\nLEASE_MASK=255.255.255.0\n"
+            "LEASE_GATEWAY=192.168.10.1\nLEASE_DNS1=1.1.1.1\n"
+            "LEASE_DNS2=9.9.9.9\nLEASE_DNS_MODE=AUTO\nLEASE_OTHER=ignored\n")
+        self.assertEqual({key: value for key, value in parsed.items() if key.startswith("lease_")}, {
+            "lease_mask": "255.255.255.0", "lease_gateway": "192.168.10.1",
+            "lease_dns1": "1.1.1.1", "lease_dns2": "9.9.9.9", "lease_dns_mode": "AUTO",
+        })
+
     def test_material_values_are_normalized_for_persistence(self):
         controller = FEATHER.FeatherScreen.__new__(FEATHER.FeatherScreen)
         normalize = controller._normalize_material

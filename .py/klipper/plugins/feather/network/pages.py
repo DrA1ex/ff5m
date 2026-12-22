@@ -12,6 +12,7 @@ prompting, presentation, foreground request completion and explicit CANCEL.
 """
 
 import logging
+from ipaddress import IPv4Address, IPv4Network
 
 from feather.network import protocol
 from feather.network import client as feather_network
@@ -22,6 +23,7 @@ from ff5m_ui import dialogs as dialog_ui
 from ff5m_ui.screen import ScreenDialog, ScreenPage
 
 
+ip_ui = LazyModule("ff5m_ui.ip_settings")
 network_ui = LazyModule("ff5m_ui.network")
 setup_ui = LazyModule("ff5m_ui.setup")
 keyboard_ui = LazyModule("feather.screen.keyboard")
@@ -30,6 +32,12 @@ NETWORK_WATCHDOG = 20.0
 NETWORK_WATCHDOG_PROBE = 5.0
 
 NETWORK_ERRORS = {
+    "INVALID_ADDRESS": "Enter a usable printer IP address.",
+    "INVALID_MASK": "Enter a continuous subnet mask.",
+    "INVALID_GATEWAY": "The gateway must be another host in the same subnet.",
+    "INVALID_DNS1": "Enter a valid primary DNS address.",
+    "INVALID_DNS2": "Check the secondary DNS address and enter the primary DNS first.",
+    "INVALID_PROFILE": "The network service returned invalid IP settings.",
     "WRONG_KEY": "Wrong Wi-Fi password",
     "AUTH_FAILED": "Wi-Fi authentication failed",
     "ASSOC_REJECT": "The access point refused the connection",
@@ -59,6 +67,9 @@ NETWORK_ERRORS = {
 }
 
 NETWORK_PHASES = {
+    "STATIC_WAIT": "Setting static address",
+    "IP_APPLY": "Applying IP settings",
+    "IP_RESTORE": "Restoring previous IP settings",
     "STARTUP": "Checking network",
     "PREPARING": "Preparing Wi-Fi",
     "FINDING_NETWORK": "Finding Wi-Fi network",
@@ -84,6 +95,9 @@ class FeatherNetworkPagesMixin:
         # This is the client's authoritative received snapshot, not a second
         # independently synchronized UI representation.
         self.network_status = self.network_client.status
+        self.ip_saved = None
+        self.ip_draft = None
+        self.ip_auto_fields = set()
         self.network_operation = None
         self.network_return_page = ScreenPage.NETWORK_HOME
         self.network_parent_page = ScreenPage.MAIN_MENU
@@ -102,18 +116,37 @@ class FeatherNetworkPagesMixin:
     def _network_page_content(self, page):
         if page in (ScreenPage.NETWORK_HOME, ScreenPage.SETUP_NETWORK):
             return network_ui.HOME_PAGE, "Network", True
+        if page == ScreenPage.IP_SETTINGS:
+            return ip_ui.IP_PAGE, "IP SETTINGS", True
         if page == ScreenPage.WIFI_SCAN:
             return network_ui.SCAN_PAGE, "Select Wi-Fi", True
         return None
 
     def _write_network_page(self, page):
-        if page == ScreenPage.WIFI_SCAN:
+        if page == ScreenPage.IP_SETTINGS:
+            if self.ip_draft is not None:
+                ip_ui.IP_PAGE.state.update(self._ip_values())
+        elif page == ScreenPage.WIFI_SCAN:
             network_ui.SCAN_PAGE.state.update(self._wifi_scan_values())
         else:
             network_ui.HOME_PAGE.state.update(self._network_values())
 
     def _handle_network_ui_action(self, action):
         command = network_ui.NetworkCommand
+        if action.key == command.IP_SETTINGS:
+            if not self._network_available():
+                self._show_message("Network service is unavailable.", self._network_home_page(), tone="danger")
+                return
+            self._require_network_ready()
+            self.ip_draft = None
+            if not self.network_client.get_ip_settings():
+                self._show_message("Network service is unavailable.", self._network_home_page(), tone="danger")
+                return
+            self._begin_network_operation("ip-read", self._network_home_page())
+            return
+        if self.page == ScreenPage.IP_SETTINGS and isinstance(action.key, ip_ui.IpCommand):
+            self._handle_ip_action(action.key)
+            return
         if action.key == command.CONTINUE:
             setup = self.feature_manager.get("setup")
             setup._require_setup_idle()
@@ -129,6 +162,149 @@ class FeatherNetworkPagesMixin:
             setup_ui.SetupCommand.NEXT: "net.next",
         }
         self._handle_network_action(routes[action.key])
+
+    def _ip_validation_error(self):
+        draft = self.ip_draft
+        static = draft["mode"] == "STATIC"
+        if static:
+            if not draft["address"]:
+                return "Enter the IP address."
+            if not draft["mask"]:
+                return "Enter the subnet mask."
+        if not draft["dns1"] and ((static and draft["dns2"]) or (not static and draft["dns_mode"] == "MANUAL")):
+            return "Enter the primary DNS."
+        return ""
+
+    def _ip_values(self):
+        draft, state = self.ip_draft, ip_ui.IpState
+        live = self.network_status
+        static = draft["mode"] == "STATIC"
+        manual = draft["dns_mode"] == "MANUAL"
+        lease = live if live.get("state") == "CONNECTED" and live.get("lease_dns_mode") else {}
+        automatic_dns = lease if lease.get("lease_dns_mode") == "AUTO" else {}
+        empty = "—"
+        validation_error = self._ip_validation_error()
+        if validation_error:
+            note = validation_error
+        elif static:
+            note = "Automatic DNS requires DHCP."
+        elif live.get("state") != "CONNECTED":
+            note = "Connect to obtain a DHCP address."
+        elif not lease or (not manual and not automatic_dns):
+            note = "Apply to obtain automatic values."
+        else:
+            note = "Values from DHCP."
+        return {
+            state.STATIC: static, state.DNS_EDITABLE: static or manual,
+            state.MODE: draft["mode"], state.DNS_MODE: "MANUAL" if static or manual else "AUTO",
+            state.ADDRESS: (draft["address"] or "REQUIRED") if static else (lease.get("ip") or empty),
+            state.MASK: (draft["mask"] or "REQUIRED") if static else (lease.get("lease_mask") or empty),
+            state.GATEWAY: (draft["gateway"] or "OPTIONAL") if static else (lease.get("lease_gateway") or empty),
+            state.DNS1: (draft["dns1"] or ("OPTIONAL" if static and not draft["dns2"] else "REQUIRED")) if static or manual
+                        else (automatic_dns.get("lease_dns1") or empty),
+            state.DNS2: (draft["dns2"] or "OPTIONAL") if static or manual else (automatic_dns.get("lease_dns2") or empty),
+            state.NOTE: note, state.APPLY_ENABLED: not validation_error,
+        }
+
+    def _handle_ip_action(self, key):
+        p, cmd = self.ip_draft, ip_ui.IpCommand
+        if p is None:
+            return
+        if key == cmd.MODE:
+            p["mode"] = "STATIC" if p["mode"] == "DHCP" else "DHCP"
+            if p["mode"] == "DHCP" and not p["dns1"]:
+                p["dns_mode"] = "AUTO"
+        elif key == cmd.DNS:
+            if p["mode"] != "DHCP":
+                return
+            p["dns_mode"] = "MANUAL" if p["dns_mode"] == "AUTO" else "AUTO"
+        elif key == cmd.APPLY:
+            if self._ip_validation_error():
+                return
+            # A hidden edit must not block switching modes. Keep the last known
+            # valid saved value for those fields; validate active edits in netd.
+            profile = dict(p)
+            if p["mode"] == "DHCP":
+                for field in ("address", "mask", "gateway"):
+                    profile[field] = self.ip_saved[field]
+                if p["dns_mode"] == "AUTO":
+                    for field in ("dns1", "dns2"):
+                        profile[field] = self.ip_saved[field]
+            if not self._network_available() or not self.network_client.set_ip_settings(profile):
+                self._show_message("Network service is unavailable.", ScreenPage.IP_SETTINGS, tone="danger")
+                return
+            self._begin_network_operation("ip-apply", ScreenPage.IP_SETTINGS)
+            return
+        else:
+            field = key.value.rsplit(".", 1)[-1]
+            self._edit_ip_field(field)
+            return
+        self._paint_page_values()
+
+    def _suggest_static_ip_fields(self):
+        draft = self.ip_draft
+        if not draft["address"]:
+            return
+        address = IPv4Address(draft["address"])
+        if "mask" in self.ip_auto_fields:
+            mask = "255.255.255.0"
+            live = self.network_status
+            if live.get("state") == "CONNECTED" and live.get("ip") and live.get("lease_mask"):
+                try:
+                    network = IPv4Network(live["ip"] + "/" + live["lease_mask"], strict=False)
+                except ValueError:
+                    pass
+                else:
+                    if address in network:
+                        mask = str(network.netmask)
+            draft["mask"] = mask
+
+        if "gateway" in self.ip_auto_fields:
+            try:
+                network = IPv4Network(draft["address"] + "/" + draft["mask"], strict=False)
+            except ValueError:
+                return
+            gateway = network.network_address + 1 if network.num_addresses > 2 else None
+            draft["gateway"] = str(gateway) if gateway is not None and gateway != address else ""
+
+    def _edit_ip_field(self, field):
+        from ui import PAGE_CHROME_CONTRACT, Rect, SCREEN_WIDTH, SCREEN_HEIGHT, bind
+        from ui.header import WireAction
+        from ff5m_ui.numeric_keypad import Ipv4InputSpec, create_keypad_popup
+        titles = {"address": "IP ADDRESS", "mask": "SUBNET MASK", "gateway": "GATEWAY",
+                  "dns1": "PRIMARY DNS", "dns2": "SECONDARY DNS"}
+        if field not in titles:
+            return
+        optional = (field in ("gateway", "dns2") or (field == "dns1" and self.ip_draft["mode"] == "STATIC"))
+        spec = Ipv4InputSpec(optional)
+        actions = {key: WireAction("ip.key." + key)
+                   for key in (*"0123456789", "decimal", "backspace", "confirm", "cancel")}
+        bounds = Rect(*PAGE_CHROME_CONTRACT.content_bounds(
+            getattr(self.renderer, "screen_width", SCREEN_WIDTH), getattr(self.renderer, "screen_height", SCREEN_HEIGHT)))
+        page = create_keypad_popup(titles[field], bind(ip_ui.IpState.DRAFT), actions, bounds,
+                                   subtitle="OPTIONAL" if optional else "IPV4", spec=spec, confirm_label="OK")
+        draft = self.ip_draft[field]
+        page.state.update({ip_ui.IpState.DRAFT: draft})
+
+        def handle(action):
+            nonlocal draft
+            token = action.rsplit(".", 1)[-1]
+            if token in ("back", "cancel", "confirm"):
+                if token == "confirm":
+                    if not spec.is_valid(draft):
+                        return
+                    changed = self.ip_draft[field] != draft
+                    self.ip_draft[field] = draft
+                    self.ip_auto_fields.discard(field)
+                    if changed and field in ("address", "mask"):
+                        self._suggest_static_ip_fields()
+                self._close_dialog(ScreenDialog.NUMERIC_INPUT, paint=False)
+                self._paint_page_values()
+                return
+            draft = spec.apply(draft, token)
+            self._ensure_screen_root().write_layer(self._current_dialog_instance(), {ip_ui.IpState.DRAFT: draft})
+
+        self._show_dialog(ScreenDialog.NUMERIC_INPUT, content={"page": page, "handle": handle})
 
     def _network_values(self):
         state = network_ui.NetworkState
@@ -161,10 +337,14 @@ class FeatherNetworkPagesMixin:
     def _render_network_home(self):
         self._paint_page_values()
 
+    def _network_passive_wait(self):
+        return (not self.network_operation and not self.network_status.get("attempt")
+                and self.network_status.get("progress") in ("NO_CARRIER", "DHCP_WAIT", "STATIC_WAIT"))
+
     def _open_network_page(self):
         # CONNECTING from boot, the CLI or another client is daemon state. The
         # UI does not reconstruct operation ownership from marker files.
-        if self._network_busy():
+        if self._network_busy() and not self._network_passive_wait():
             self.network_operation = None
             self._show_page(ScreenPage.NETWORK_PROGRESS)
             return
@@ -205,6 +385,8 @@ class FeatherNetworkPagesMixin:
             self.password = ""
             self.password_cursor = 0
             self.keyboard_shift = self.keyboard_symbols = False
+            if self._current_dialog() == ScreenDialog.MESSAGE:
+                self._close_dialog(ScreenDialog.MESSAGE, paint=False)
             self._show_page(ScreenPage.WIFI_PASSWORD)
         elif action == "net.connect":
             self._connect_wifi()
@@ -312,6 +494,8 @@ class FeatherNetworkPagesMixin:
     def _repaint_network(self, eventtime):
         if self._page_paint_allowed(ScreenPage.NETWORK_HOME, ScreenPage.SETUP_NETWORK):
             self._render_network_home()
+        elif self._page_paint_allowed(ScreenPage.IP_SETTINGS):
+            self._paint_page_values()
         elif self._page_paint_allowed(ScreenPage.NETWORK_PROGRESS):
             self._render_network_progress()
         elif self._page_paint_allowed(ScreenPage.IDLE_HOME):
@@ -333,19 +517,28 @@ class FeatherNetworkPagesMixin:
                         else NETWORK_WATCHDOG)
             self.network_deadline = eventtime + interval
 
+        if kind == "ip_settings":
+            if self.network_operation == "ip-read":
+                self.ip_saved = value
+                self.ip_draft = dict(value)
+                self.ip_auto_fields = {field for field in ("mask", "gateway") if not value[field]}
+                self._finish_network_operation(None, eventtime)
+            return
+
         if kind == "snapshot":
             if self.network_probe_pending:
                 self.network_probe_pending = False
                 self.network_deadline = eventtime + NETWORK_WATCHDOG
             if value:
                 if (self.page == ScreenPage.NETWORK_HOME
-                        and self.network_status.get("state") == "CONNECTING"):
+                        and self.network_status.get("state") == "CONNECTING" and not self._network_passive_wait()):
                     self._show_page(ScreenPage.NETWORK_PROGRESS)
                     return
                 if (self.page == ScreenPage.NETWORK_PROGRESS
                         and self.network_operation is None
                         and not self.network_cancel_pending
-                        and self.network_status.get("state") != "CONNECTING"):
+                        and (self.network_status.get("state") != "CONNECTING"
+                             or self._network_passive_wait())):
                     self._show_page(self._network_home_page())
                     return
                 self._repaint_network(eventtime)
@@ -366,7 +559,11 @@ class FeatherNetworkPagesMixin:
             if cancelled_daemon_operation:
                 self._show_page(self._network_home_page())
                 return
-            self._finish_network_operation(None, eventtime)
+            if self.network_operation == "ip-read":
+                return
+            if self.network_operation == "ip-apply" and not value.startswith("IP_"):
+                return
+            self._finish_network_operation(None, eventtime, value)
             return
 
         if kind == "error":
@@ -393,6 +590,21 @@ class FeatherNetworkPagesMixin:
         self.network_cancel_pending = False
         return_page = self.network_return_page
 
+        if operation in ("ip-apply", "ip-read"):
+            if error is not None:
+                if reason and reason.endswith("_RESTORED"):
+                    error = "Could not apply IP settings. The previous connection was restored."
+                elif reason and reason.endswith("_OFFLINE"):
+                    error = "Could not restore the connection. Previous settings are still saved."
+                self._show_page(return_page)
+                self._show_message(error, return_page, title="IP SETTINGS", tone="danger")
+            elif operation == "ip-read":
+                self._show_page(ScreenPage.IP_SETTINGS)
+            else:
+                self.ip_saved = self.ip_draft = None
+                self._show_page(self._network_home_page())
+                self._toast("Saved for next connection" if reason == "IP_SAVED_OFFLINE" else "IP settings saved")
+            return
         if error is not None:
             if (reason == "WRONG_KEY"
                     and operation in ("wifi", "wifi-saved")
@@ -419,7 +631,7 @@ class FeatherNetworkPagesMixin:
 
     def _cancel_network_operation(self):
         """Explicit product cancellation; transport loss never calls this."""
-        if self._ethernet_disconnecting():
+        if not self._network_can_cancel():
             return False
         if self.network_cancel_pending:
             return True
@@ -442,14 +654,24 @@ class FeatherNetworkPagesMixin:
         return (self.network_operation == "ethernet-disconnect"
                 or self.network_status.get("progress") == "DISCONNECTING_ETHERNET")
 
+    def _network_can_cancel(self):
+        if self._ethernet_disconnecting():
+            return False
+        if self.network_operation is not None:
+            return self.network_operation not in ("ip-read", "ip-apply")
+        return self.network_status.get("progress") not in ("IP_APPLY", "IP_RESTORE")
+
     def _network_progress_values(self):
         progress = self.network_status.get("progress", "")
-        disconnecting = self._ethernet_disconnecting()
         if self.network_cancel_pending:
             label = NETWORK_PHASES["CANCELLING"]
         elif self.network_operation == "scan":
             label = "Scanning Wi-Fi"
-        elif disconnecting:
+        elif self.network_operation == "ip-read":
+            label = "Reading IP settings"
+        elif self.network_operation == "ip-apply":
+            label = NETWORK_PHASES.get(progress, NETWORK_PHASES["IP_APPLY"])
+        elif self._ethernet_disconnecting():
             label = NETWORK_PHASES["DISCONNECTING_ETHERNET"]
         else:
             label = NETWORK_PHASES.get(progress, "Connecting")
@@ -462,7 +684,7 @@ class FeatherNetworkPagesMixin:
         return {
             state.TITLE: label,
             state.DETAIL: detail,
-            state.CANCELLABLE: not disconnecting,
+            state.CANCELLABLE: self._network_can_cancel(),
             state.CANCEL_LABEL: "CANCELLING..." if self.network_cancel_pending else "CANCEL",
             state.CANCEL_STATE: "busy" if self.network_cancel_pending else "danger",
         }
@@ -478,7 +700,7 @@ class FeatherNetworkPagesMixin:
         root = self._ensure_screen_root()
         instance = self._find_dialog(ScreenDialog.NETWORK_PROGRESS)
         content = {"external": self.network_operation is None,
-                   "cancellable": not self._ethernet_disconnecting()}
+                   "cancellable": self._network_can_cancel()}
         if instance is not None and instance.content == content:
             if paint:
                 root.write_layer(instance, self._network_progress_values())

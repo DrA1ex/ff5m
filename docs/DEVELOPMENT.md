@@ -307,7 +307,7 @@ A Forge-X release is published when Forge-X itself changes: fixes, new features,
 
 - Only the Adventurer 5M and 5M Pro are supported. Other printers would need a separate port.
 - The Klipper host is the FlashForge 0.11 generation. Newer Klipper features are available only after they have been backported.
-- Feather covers the main local workflows. Unrestricted G-code, file deletion, static or enterprise Wi-Fi, and detailed diagnostics still need Fluidd or Mainsail.
+- Feather covers the main local workflows. Unrestricted G-code, file deletion, enterprise Wi-Fi, and detailed diagnostics still need Fluidd or Mainsail.
 - Stock-screen `SAVE_CONFIG`, `RESTART`, and `FIRMWARE_RESTART` work in Forge-X **1.4.1-29+ / 1.4.2-beta-3-101+**. On older builds, update Forge-X before using these standard commands. A hard Klipper process restart still closes the Stock connection.
 - Power Loss Recovery is a salvage feature. It does not guarantee a seamless print.
 - Firmware downloads are checked for size and archive format. `FLASH_FIRMWARE` and Recovery also check SHA-256 when a digest is published for the release asset; older assets may lack a digest. The USB downloader (`DOWNLOAD_FIRMWARE_UPDATE`) does not check SHA-256. Neither path verifies a cryptographic signature.

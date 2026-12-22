@@ -97,6 +97,7 @@ EXACT_ACTIONS = {
         "operation.cancel.continue", "operation.cancel.force"),
     ScreenPage.CONTROL_MOVE: ("nav.back",),
     ScreenPage.CONTROL_HEAT: ("nav.back",),
+    ScreenPage.IP_SETTINGS: ("nav.back",),
     ScreenPage.NETWORK_HOME: ("nav.back", "net.scan", "net.ethernet"),
     ScreenPage.SETUP_NETWORK: ("nav.back",),
     ScreenPage.WIFI_SCAN: ("nav.back", "net.prev", "net.next", "net.rescan"),
@@ -158,7 +159,7 @@ DIALOGS = {
         "_touch_unavailable_page", RECOVERY_DIALOG_PRIORITY, frozenset(ScreenDialog), False, True),
 }
 
-NETWORK_SELECTION_PAGES = (ScreenPage.NETWORK_HOME, ScreenPage.SETUP_NETWORK, ScreenPage.WIFI_SCAN)
+NETWORK_SELECTION_PAGES = (ScreenPage.NETWORK_HOME, ScreenPage.SETUP_NETWORK, ScreenPage.WIFI_SCAN, ScreenPage.IP_SETTINGS)
 
 ACTIVE_PRINT_STATES = frozenset((
     PrintState.PREPARING, PrintState.PRINTING, PrintState.PAUSED,
@@ -1687,6 +1688,9 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 self, "move_return_page", ScreenPage.CONTROL_HOME))
         elif self.page == ScreenPage.RECOVERY_CONFIRM:
             self._show_page(ScreenPage.RECOVERY_PROMPT)
+        elif self.page == ScreenPage.IP_SETTINGS:
+            self.ip_saved = self.ip_draft = None
+            self._show_page(self._network_home_page())
         elif self.page in (ScreenPage.WIFI_SCAN, ScreenPage.WIFI_PASSWORD):
             self._show_page(self._network_home_page() if self.page == ScreenPage.WIFI_SCAN
                             else ScreenPage.WIFI_SCAN)
