@@ -209,6 +209,14 @@ usb_storage_supports_mount() {
 }
 
 
+# File system types to try, in order. FSTYPE probing can be late or
+# unavailable, so keep the order used by typical USB print drives, then try the
+# supported Linux filesystems.
+usb_storage_mount_types() {
+    echo "${1:-vfat msdos ext4 ext3 ext2}"
+}
+
+
 usb_storage_mounted_path() {
     awk -v device="$1" '$1 == device { print $2; exit }' \
         "$USB_STORAGE_PROC_MOUNTS"
@@ -309,13 +317,7 @@ usb_storage_mount_candidate() {
     mount_point="$USB_STORAGE_MOUNT_ROOT/${mount_prefix}-$(basename "$partition")"
     mkdir -p "$mount_point" || return 1
 
-    if [ -n "$filesystem" ]; then
-        candidates="$filesystem"
-    else
-        # FSTYPE probing can be late too. Keep the order used by typical USB
-        # print drives, then try the supported Linux filesystems.
-        candidates="vfat msdos ext4 ext3 ext2"
-    fi
+    candidates=$(usb_storage_mount_types "$filesystem")
 
     for candidate in $candidates; do
         usb_storage_supports_mount "$candidate" || continue

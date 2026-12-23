@@ -278,6 +278,54 @@ class UsbStorageTest(unittest.TestCase):
             "-o bind %s %s" % (existing, target))
         self.assertFalse(self.operation_lock.exists())
 
+    def test_browser_tries_supported_types_when_lsblk_is_missing(self):
+        self.helper.write_text(self.helper.read_text(encoding="utf-8").replace(
+            "USB_STORAGE_LSBLK=%s" % self.lsblk,
+            "USB_STORAGE_LSBLK=%s" % (self.root / "missing-lsblk")),
+            encoding="utf-8")
+        target = self.root / "data" / "USB"
+        target.parent.mkdir()
+        self._script("mount", '[ "$2" = ext4 ]\n')
+        self.environment["PATH"] = "%s:%s" % (
+            self.bin, self.environment["PATH"])
+
+        result = self._run_mount("attach", str(target))
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ATTACHED %s ext4" % (self.dev / "sda2"), result.stdout)
+
+    def test_browser_reuses_mount_when_filesystem_probe_is_empty(self):
+        self.lsblk.write_text("#!/bin/sh\n", encoding="utf-8")
+        existing = self.root / "existing-usb"
+        target = self.root / "data" / "USB"
+        existing.mkdir()
+        target.parent.mkdir()
+        self.proc_mounts.write_text(
+            "%s %s vfat rw 0 0\n" % (self.dev / "sda2", existing),
+            encoding="utf-8")
+        self._script("mount", '[ "$1 $2" = "-o bind" ]\n')
+        self.environment["PATH"] = "%s:%s" % (
+            self.bin, self.environment["PATH"])
+
+        result = self._run_mount("attach", str(target))
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ATTACHED %s vfat" % (self.dev / "sda2"), result.stdout)
+
+    def test_browser_reports_none_when_no_supported_type_mounts(self):
+        self.lsblk.write_text("#!/bin/sh\n", encoding="utf-8")
+        target = self.root / "data" / "USB"
+        target.parent.mkdir()
+        self._script("mount", "exit 1\n")
+        self.environment["PATH"] = "%s:%s" % (
+            self.bin, self.environment["PATH"])
+
+        result = self._run_mount("attach", str(target))
+
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("NONE", result.stdout.splitlines())
+        self.assertFalse(target.exists())
+
     def test_browser_direct_mount_is_writable_for_usb_swap_compatibility(self):
         target = self.root / "data" / "USB"
         target.parent.mkdir()

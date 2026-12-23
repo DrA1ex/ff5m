@@ -113,7 +113,7 @@ usb_browser_detach() {
 
 usb_browser_attach() {
     local target="$1"
-    local source size_kib partition filesystem existing_mount
+    local source size_kib partition filesystem existing_mount candidate
 
     if ! usb_storage_operation_acquire; then
         echo "BUSY"
@@ -160,9 +160,13 @@ usb_browser_attach() {
     while read -r size_kib partition; do
         [ -n "$partition" ] || continue
         filesystem=$(usb_storage_filesystem "$partition")
-        usb_storage_supports_mount "$filesystem" || continue
-
         existing_mount=$(usb_storage_mounted_path "$partition")
+        if [ -z "$filesystem" ] && [ -n "$existing_mount" ]; then
+            filesystem=$(usb_storage_mounted_filesystem "$partition")
+        fi
+        [ -z "$filesystem" ] \
+            || usb_storage_supports_mount "$filesystem" || continue
+
         if [ -n "$existing_mount" ]; then
             if mount -o bind "$existing_mount" "$target"; then
                 if ! usb_browser_attach_mirror "$target"; then
@@ -175,14 +179,16 @@ usb_browser_attach() {
             continue
         fi
 
-        if usb_storage_try_mount "$partition" "$target" "$filesystem" rw; then
+        for candidate in $(usb_storage_mount_types "$filesystem"); do
+            usb_storage_try_mount "$partition" "$target" "$candidate" rw \
+                || continue
             if ! usb_browser_attach_mirror "$target"; then
                 usb_browser_detach "$target" >/dev/null
                 return 1
             fi
-            echo "ATTACHED $partition $filesystem"
+            echo "ATTACHED $partition $candidate"
             return 0
-        fi
+        done
     done < <(usb_storage_candidates)
 
     rmdir "$target" 2>/dev/null || true
