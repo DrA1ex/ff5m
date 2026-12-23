@@ -38,6 +38,10 @@ update_param() {
 
     if [ "$existing" == "__NOT_EXISTS" ]; then
         echo "Adding \"$key\" = \"$value\""
+        # Don't append to an unterminated last line (e.g. the section header).
+        if [ -n "$(tail -c 1 "$CONFIG_FILE")" ]; then
+            echo >> "$CONFIG_FILE"
+        fi
         echo "$key=$value" >> "$CONFIG_FILE"
 
     elif [ "$value" != "$existing" ]; then

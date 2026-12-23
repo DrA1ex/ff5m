@@ -12,6 +12,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).parents[1]
 ZCONF = ROOT / ".shell" / "commands" / "zconf.sh"
+DEFAULT_VARIABLES = ROOT / ".cfg" / "default" / "variables.cfg"
 
 
 def run(*arguments):
@@ -50,6 +51,21 @@ class ConfigScriptTest(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), "MMC")
+
+    def test_set_appends_on_new_line_when_final_newline_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "variables.cfg"
+            for original, expected in (
+                    (DEFAULT_VARIABLES.read_text(), "[Variables]\ncamera=1\n"),
+                    ("[Variables]", "[Variables]\ncamera=1\n"),
+                    ("[Variables]\nsound = 0", "[Variables]\nsound = 0\ncamera=1\n"),
+                    ("[Variables]\n", "[Variables]\ncamera=1\n"),
+                    ("", "camera=1\n")):
+                with self.subTest(original=original):
+                    path.write_text(original)
+                    result = run(path, "--set", "camera=1")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(path.read_text(), expected)
 
     def test_set_rejects_missing_file(self):
         with tempfile.TemporaryDirectory() as directory:
