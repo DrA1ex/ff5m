@@ -84,4 +84,5 @@ This license does not cover the following parts of Forge-X. They keep their own 
 | Forge-X itself: scripts, Python code, macros, configuration, documentation, themes | GNU GPLv3, see [`LICENSE`](LICENSE) |
 | Klipper modules and their patches in `.py/klipper/`, including the `c_helper.so` helper, except the `feather_engine.abi3.so` Component | GNU GPLv3 (derived from Klipper); the source is in [DrA1ex/klipper-ad5m](https://github.com/DrA1ex/klipper-ad5m) |
 | forge-x-streamer, the camera service in `.bin/exec/` | GNU GPL-2.0-or-later, see [Camera](docs/CAMERA.md) |
+| `lsblk` from util-linux 2.33 in `.bin/tools/` | GNU GPL-2.0-or-later and GNU LGPL-2.1-or-later; see [license and corresponding source](LICENSE-UTIL-LINUX.txt) |
 | Linux kernel modules `zram.ko` and `zsmalloc.ko`, and other third-party components | their own licenses (GPL for the kernel modules) |

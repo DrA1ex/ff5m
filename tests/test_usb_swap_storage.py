@@ -3,7 +3,10 @@
 import os
 import pathlib
 import re
+import shutil
+import struct
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -19,6 +22,8 @@ INSTALL_IMAGE_RUNNER = ROOT / ".shell" / "boot" / "install-image-runner.sh"
 STOCK_IDENTITY = ROOT / ".shell" / "boot" / "stock_identity.sh"
 PREPARE_USB = ROOT / ".shell" / "commands" / "zusb.sh"
 MOUNT_USB = ROOT / ".shell" / "commands" / "zusb_mount.sh"
+UPDATE_FIRMWARE = ROOT / ".shell" / "commands" / "zupdate.sh"
+BUNDLED_LSBLK = ROOT / ".bin" / "tools" / "lsblk"
 
 
 class UsbStorageTest(unittest.TestCase):
@@ -33,7 +38,9 @@ class UsbStorageTest(unittest.TestCase):
         self.proc_swaps = self.root / "swaps"
         self.operation_lock = self.root / "usb-operation"
         self.bin = self.root / "bin"
-        for path in (self.sys_block, self.dev, self.mount_root, self.bin):
+        self.mod_tools = self.root / "mod" / ".bin" / "tools"
+        for path in (self.sys_block, self.dev, self.mount_root, self.bin,
+                     self.mod_tools):
             path.mkdir(parents=True)
         self.proc_mounts.write_text("", encoding="utf-8")
         self.proc_swaps.write_text(
@@ -69,7 +76,7 @@ class UsbStorageTest(unittest.TestCase):
             encoding="utf-8")
 
         self.lsblk = self._script(
-            "lsblk", "case \"$*\" in\n"
+            self.mod_tools / "lsblk", "case \"$*\" in\n"
             "  *sda1*) echo ext3 ;;\n"
             "  *sda2*) echo ext4 ;;\n"
             "  *) echo ;;\n"
@@ -100,8 +107,7 @@ class UsbStorageTest(unittest.TestCase):
                 "USB_STORAGE_PROC_MOUNTS=%s" % self.proc_mounts,
             "USB_STORAGE_MOUNT_ROOT=/tmp":
                 "USB_STORAGE_MOUNT_ROOT=%s" % self.mount_root,
-            "USB_STORAGE_LSBLK=lsblk":
-                "USB_STORAGE_LSBLK=%s" % self.lsblk,
+            "/opt/config/mod/.bin/tools/lsblk": str(self.lsblk),
             "USB_STORAGE_UDEVADM=udevadm":
                 "USB_STORAGE_UDEVADM=%s" % self.no_udevadm,
             "USB_STORAGE_OPERATION_LOCK=/tmp/forge-x-usb-operation":
@@ -142,6 +148,18 @@ class UsbStorageTest(unittest.TestCase):
                     "USB_BROWSER_DATA_ROOT=%s" % (self.root / "data"),
                 "USB_BROWSER_CHROOT_ROOT=/data/.mod/.forge-x":
                     "USB_BROWSER_CHROOT_ROOT=",
+            })
+
+        self.firmware_root = self.root / "firmware-chroot"
+        self.firmware_root.mkdir()
+        firmware_common = self.root / "firmware-common.sh"
+        firmware_common.write_text(
+            "MOD=%s\nPY=/opt/config/mod/.py\n" % self.firmware_root
+            + "firmware_download_prompt() { :; }\n", encoding="utf-8")
+        self.update_firmware = self._patched_script(
+            UPDATE_FIRMWARE, "zupdate.sh", {
+                "/opt/config/mod/.shell/common.sh": str(firmware_common),
+                "$SCRIPTS/boot/usb_storage.sh": str(self.helper),
             })
 
         self.install_image = self._patched_script(
@@ -250,10 +268,180 @@ class UsbStorageTest(unittest.TestCase):
     def test_scripts_have_valid_bash_syntax(self):
         subprocess.run(
             ["bash", "-n", str(HELPER), str(INIT_SWAP),
-             str(INIT_BOOT_FLAG), str(PREPARE_USB), str(MOUNT_USB)],
+             str(INIT_BOOT_FLAG), str(PREPARE_USB), str(MOUNT_USB),
+             str(UPDATE_FIRMWARE)],
             check=True)
         self.assertTrue(os.access(PREPARE_USB, os.X_OK))
         self.assertTrue(os.access(MOUNT_USB, os.X_OK))
+
+    def test_bundled_probe_works_without_a_system_lsblk(self):
+        # Simulate the native early-boot PATH with only the required tools and
+        # no stock lsblk. The packaged executable lives outside this PATH.
+        for name in ("bash", "awk"):
+            (self.bin / name).symlink_to(shutil.which(name))
+        self.environment["PATH"] = str(self.bin)
+        self.lsblk.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$*" > "$USB_TEST_PROBE_LOG"\necho ext4\n',
+            encoding="utf-8")
+        probe_log = self.root / "probe-log"
+        self.environment["USB_TEST_PROBE_LOG"] = str(probe_log)
+        result = self._run(HELPER, r'''
+            ! command -v lsblk || exit 10
+            usb_storage_filesystem "$USB_STORAGE_DEV_ROOT/sda2"
+        ''')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout.strip(), "ext4")
+        self.assertEqual(probe_log.read_text(encoding="utf-8").strip(),
+                         "-dnro FSTYPE %s/sda2" % self.dev)
+
+    def test_bundled_probe_ignores_path_and_does_not_fall_back(self):
+        poison_log = self.root / "stock-probe-log"
+        self._script("lsblk", 'touch "$USB_TEST_STOCK_PROBE_LOG"\necho vfat\n')
+        self.environment.update({
+            "PATH": "%s:%s" % (self.bin, self.environment["PATH"]),
+            "USB_TEST_STOCK_PROBE_LOG": str(poison_log),
+        })
+        result = self._run(HELPER, 'usb_storage_filesystem "$USB_STORAGE_DEV_ROOT/sda2"')
+        self.assertEqual(result.stdout.strip(), "ext4")
+        self.assertFalse(poison_log.exists())
+
+        self.lsblk.unlink()
+        result = self._run(HELPER, 'usb_storage_filesystem "$USB_STORAGE_DEV_ROOT/sda2"')
+        self.assertEqual(result.stdout.strip(), "")
+        self.assertFalse(poison_log.exists())
+
+    def test_shipped_lsblk_has_native_printer_abi(self):
+        self.assertTrue(os.access(BUNDLED_LSBLK, os.X_OK))
+        elf = BUNDLED_LSBLK.read_bytes()
+        self.assertEqual(elf[:6], b"\x7fELF\x01\x01")  # ELF32, little endian
+        self.assertEqual(struct.unpack_from("<H", elf, 18)[0], 40)  # EM_ARM
+        flags, = struct.unpack_from("<I", elf, 36)
+        self.assertEqual(flags & 0xFF000000, 0x05000000)  # EABI5
+        self.assertEqual(flags & 0x600, 0x200)  # soft-float calling convention
+        phoff, = struct.unpack_from("<I", elf, 28)
+        phentsize, phnum = struct.unpack_from("<HH", elf, 42)
+        interpreters = []
+        for n in range(phnum):
+            kind, offset, _, _, size = struct.unpack_from(
+                "<IIIII", elf, phoff + n * phentsize)
+            if kind == 3:  # PT_INTERP
+                interpreters.append(elf[offset:offset + size])
+        self.assertEqual(interpreters, [b"/lib/ld-linux.so.3\0"])
+
+    def test_full_sync_installs_bundled_lsblk_as_an_executable_file(self):
+        # Exercise the actual archive and on-printer copy scripts against a
+        # fresh deployment, without SSH, services, or a physical printer.
+        source = self.root / "sync-source"
+        source.mkdir()
+        binary = source / ".bin/tools/lsblk"
+        binary.parent.mkdir(parents=True)
+        shutil.copy2(BUNDLED_LSBLK, binary)
+        shutil.copy2(ROOT / "LICENSE-UTIL-LINUX.txt", source)
+        shutil.copy2(ROOT / "sync.sh", source)
+        (source / "sync_remote.sh").touch()
+        self._script("scp", 'cp "$2" "$USB_SYNC_ARCHIVE"\n')
+        self._script("ssh", "exit 0\n")
+        install = self.root / "install"
+        install.mkdir()
+        existing_tool = install / "mod/.bin/tools/overclocking/manifest-v2.json"
+        existing_tool.parent.mkdir(parents=True)
+        existing_tool.write_bytes(b"existing overclocking data")
+        archive = install / "sync_test.tar.gz"
+        result = subprocess.run(
+            ["bash", "sync.sh", "--host", "test.invalid", "--profile", "all",
+             "--skip-restart"], cwd=source, capture_output=True, text=True,
+            env=dict(self.environment, PATH=str(self.bin) + ":" + self.environment["PATH"],
+                     USB_SYNC_ARCHIVE=str(archive)), check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with tarfile.open(archive, "r:gz") as packaged:
+            item = packaged.getmember("./.bin/tools/lsblk")
+            self.assertTrue(item.isfile())
+            self.assertEqual(item.mode & 0o777, 0o755)
+            self.assertEqual(packaged.extractfile(item).read(), BUNDLED_LSBLK.read_bytes())
+            self.assertIn("./LICENSE-UTIL-LINUX.txt", packaged.getnames())
+            self.assertNotIn("./.bin/exec/lsblk", packaged.getnames())
+
+        remote = install / "sync_remote.sh"
+        script = (ROOT / "sync_remote.sh").read_text(encoding="utf-8")
+        for original, replacement in (
+                ("/opt/config", str(install)),
+                ("/data/.mod/.forge-x/tmp/mod_skip_reboot", str(install / "skip-reboot")),
+                ("/tmp/version_patch", str(install / "version-patch")),
+                ("/etc/motd", str(install / "motd"))):
+            script = script.replace(original, replacement)
+        remote.write_text(script, encoding="utf-8")
+        motd = install / "mod/.shell/motd.sh"
+        motd.parent.mkdir(parents=True)
+        self._script(motd, "exit 0\n")
+        result = subprocess.run(
+            ["bash", "-c", 'sync() { :; }; export -f sync; exec bash "$@"',
+             "sync-test", str(remote), "1", "1", "1", "1", "1", "1",
+             str(install), archive.name, "0", "0"],
+            env=self.environment, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed = install / "mod/.bin/tools/lsblk"
+        self.assertTrue(installed.is_file())
+        self.assertTrue(os.access(installed, os.X_OK))
+        self.assertEqual(installed.read_bytes(), BUNDLED_LSBLK.read_bytes())
+        self.assertTrue((install / "mod/LICENSE-UTIL-LINUX.txt").is_file())
+        self.assertEqual(existing_tool.read_bytes(), b"existing overclocking data")
+
+    def test_download_firmware_update_uses_bundled_fat_probe(self):
+        # Firmware download must reach the chroot downloader on a single FAT
+        # partition even if a stock lsblk would report the wrong filesystem.
+        (self.sys_block / "sda" / "sda2" / "partition").unlink()
+        self.lsblk.write_text("#!/bin/sh\necho vfat\n", encoding="utf-8")
+        poison_log = self.root / "stock-probe-log"
+        self._script("lsblk", 'touch "$USB_TEST_STOCK_PROBE_LOG"\necho ext4\n')
+        existing = self.root / "existing-usb"
+        existing.mkdir()
+        self.proc_mounts.write_text(
+            "%s %s vfat rw 0 0\n" % (self.dev / "sda1", existing),
+            encoding="utf-8")
+        python = self.firmware_root / "bin" / "python3"
+        python.parent.mkdir()
+        self._script(python, "exit 0\n")
+        downloader = self.firmware_root / "opt/config/mod/.py/zupdate.py"
+        downloader.parent.mkdir(parents=True)
+        downloader.touch()
+        event_log = self.root / "firmware-events"
+        self._script("mount", 'echo "mount $*" >> "$USB_TEST_FIRMWARE_LOG"\n')
+        self._script("umount", 'echo "umount $*" >> "$USB_TEST_FIRMWARE_LOG"\n')
+        self._script("chroot", 'echo "chroot $*" >> "$USB_TEST_FIRMWARE_LOG"\n')
+        self._script("sync", ":\n")
+        self.environment.update({
+            "PATH": "%s:%s" % (self.bin, self.environment["PATH"]),
+            "USB_TEST_STOCK_PROBE_LOG": str(poison_log),
+            "USB_TEST_FIRMWARE_LOG": str(event_log),
+        })
+
+        result = subprocess.run(
+            ["bash", str(self.update_firmware), "5M"], env=self.environment,
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            check=False)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        events = event_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(events), 3, events)
+        self.assertTrue(events[0].startswith("mount --bind %s " % existing), events)
+        self.assertIn("/bin/python3 -u /opt/config/mod/.py/zupdate.py Adventurer5M ",
+                      events[1])
+        self.assertTrue(events[2].startswith("umount "), events)
+        self.assertFalse(poison_log.exists())
+        self.assertFalse(self.operation_lock.exists())
+
+        # Unknown filesystem must still reject download, not guess a type or
+        # try the stock executable from PATH.
+        self.lsblk.write_text("#!/bin/sh\necho\n", encoding="utf-8")
+        event_log.unlink()
+        result = subprocess.run(
+            ["bash", str(self.update_firmware), "5M"], env=self.environment,
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            check=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("one FAT32 partition", result.stdout)
+        self.assertFalse(event_log.exists())
+        self.assertFalse(poison_log.exists())
+        self.assertFalse(self.operation_lock.exists())
 
     def test_browser_bind_mount_reuses_existing_storage_mount(self):
         existing = self.root / "existing-usb"
@@ -1001,6 +1189,8 @@ class UsbStorageTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertRegex(result.stdout, r"Found %s: 512[.,]0 MiB" % re.escape(str(self.dev / "sda")))
+        self.assertIn("Current layout: sda2 ext4", result.stdout)
+        self.assertIn("sda1 ext3", result.stdout)
         self.assertIn("_PREPARE_USB_CONFIRM FORMAT=FAT32", result.stdout)
         self.assertIn("_PREPARE_USB_CONFIRM FORMAT=EXT", result.stdout)
         self.assertLess(result.stdout.index("FORMAT=FAT32"),
