@@ -14,7 +14,9 @@ USB_STORAGE_DEV_ROOT=/dev
 USB_STORAGE_PROC_PARTITIONS=/proc/partitions
 USB_STORAGE_PROC_MOUNTS=/proc/mounts
 USB_STORAGE_MOUNT_ROOT=/tmp
-USB_STORAGE_LSBLK=lsblk
+# The native printer firmware may not include lsblk. Use the bundled EABI
+# executable even before common.sh has configured PATH.
+USB_STORAGE_LSBLK=/opt/config/mod/.bin/tools/lsblk
 USB_STORAGE_UDEVADM=udevadm
 USB_STORAGE_OPERATION_LOCK=/tmp/forge-x-usb-operation
 USB_STORAGE_REQUIRE_BLOCK_DEVICES=1
