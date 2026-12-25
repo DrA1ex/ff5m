@@ -13,11 +13,14 @@ home_state = LazyModule("ff5m_ui.home.state")
 
 
 class HomePagesMixin:
+    def _home_page(self):
+        return home_page.get_page(self._quick_enabled(ScreenPage.IDLE_HOME))
+
     def _home_content(self):
-        return home_page.PAGE, home_page.PAGE_TITLE, False
+        return self._home_page(), home_page.PAGE_TITLE, False
 
     def _write_dashboard(self, eventtime):
-        return home_page.write(self, eventtime)
+        return home_page.write(self, eventtime, self._home_page())
 
     def _render_main_menu(self):
         self._component_benchmark_taps = 0

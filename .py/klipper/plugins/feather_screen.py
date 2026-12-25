@@ -139,6 +139,8 @@ class DialogSpec(NamedTuple):
 
 RECOVERY_DIALOG_PRIORITY = 1
 DIALOGS = {
+    ScreenDialog.QUICK_ACTIONS: DialogSpec(
+        "_quick_actions_page", 0, frozenset(), False, False),
     ScreenDialog.PRINT_MORE: DialogSpec(
         "_print_more_page", 0, frozenset(), False, False, backdrop=False),
     ScreenDialog.ACTION_PROMPT: DialogSpec(
@@ -227,6 +229,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
         self.debug = config.getboolean("debug", False)
+        self._init_quick_actions(config)
         self.blending = config.getboolean("blending", True)
         self.raster_acceleration = str(
             config.get("raster_acceleration", "scalar")).strip().lower()
@@ -404,6 +407,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.printer.register_event_handler(
             "mod_params:changed", self.update_notification.on_mod_params_changed)
         self.printer.register_event_handler("mod_params:changed", self._refresh_status_bar)
+        self.printer.register_event_handler("mod_params:changed", self._quick_settings_changed)
         self.printer.register_event_handler("system_time:timezone_changed", self._handle_timezone_changed)
         self.gcode.register_command(
             "FEATHER_ABORT", self.cmd_FEATHER_ABORT,
@@ -1087,14 +1091,17 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                     "screws", "mesh", "z")):
             self._open_calibration_cancel()
             return
-        if ((manager is not None and manager.input_blocked) or
-                (manager is None and
-                 getattr(self, "mod_update_pending", False))):
+        if self._feature_input_blocked():
             logging.info(
                 "[feather_screen] touch ignored while input is blocked: %s",
                 action)
             return
         self._start_touch_action(action)
+
+    def _feature_input_blocked(self):
+        manager = getattr(self, "feature_manager", None)
+        return (manager.input_blocked if manager is not None
+                else getattr(self, "mod_update_pending", False))
 
     def _start_touch_action(self, action):
         """Dispatch a released button after the normal safety gates."""
@@ -1109,7 +1116,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             "operation.cancel.confirm",
             "operation.cancel.back", "operation.cancel.continue",
             "operation.cancel.force")
-        if getattr(self, "command_depth", 0) > 0 and not busy_allowed:
+        if (getattr(self, "command_depth", 0) > 0 and not busy_allowed
+                and not self._quick_touch_during_command(action)):
             logging.info("[feather_screen] touch ignored while command is active: %s",
                          action)
             notice = getattr(self.renderer, "busy_notice", None)
@@ -1348,11 +1356,14 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                 return content
         elif self.page == ScreenPage.IDLE_HOME:
             if self._find_dialog(ScreenDialog.RENDER_ERROR) is not None:
+                self._quick_layout = None
                 return state_ui.render_error_background(), None, False
+            self._quick_prepare_layout()
             return self._home_content()
         elif self.page == ScreenPage.CONTROL_HEAT:
             return self._heat_content()
         elif self.page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
+            self._quick_prepare_layout()
             return self._print_content()
         elif self._model_preview_shown():
             return self._model_preview_content()
@@ -1382,6 +1393,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         due, self._page_values_due = getattr(self, "_page_values_due", False), False
         state_screen = self._state_screen()
         if state_screen is not None:
+            self._quick_layout = None
             state_screen.page.state.update(state_screen.values)
             return
         manager = getattr(self, "feature_manager", None)
@@ -1392,6 +1404,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         if self.page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
             # The printing page's loader turns between due writes.
             self._write_print_values(self.reactor.monotonic(), due)
+            if due:
+                self._quick_layout = self._quick_layout_state()
         elif self._model_preview_shown():
             self._write_model_preview_values(due)
         elif self.page == ScreenPage.EXCLUDE_MODEL:
@@ -1404,6 +1418,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         elif self.page == ScreenPage.IDLE_HOME:
             if self._find_dialog(ScreenDialog.RENDER_ERROR) is None:
                 self._write_dashboard(self.reactor.monotonic())
+                self._quick_layout = self._quick_layout_state()
         elif self.page == ScreenPage.CONTROL_HEAT:
             self._write_heat_values(self.reactor.monotonic())
         elif self.page == ScreenPage.OPERATION_CANCEL:
@@ -1555,8 +1570,11 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.page = page
         root = getattr(self, "_screen_root", None)
         if root is not None and old_page != page:
+            self._quick_page_changed(old_page, page)
             numeric = next((layer for layer in root.layers if layer.kind == ScreenDialog.NUMERIC_INPUT), None)
-            if numeric is not None:
+            # QUICK owns its editor across Printing/Paused; the surface change above
+            # already retired it when leaving QUICK. Other keypads belong to one page.
+            if numeric is not None and "quick_path" not in numeric.content:
                 self._close_dialog(numeric, paint=False)
             if old_page == ScreenPage.NETWORK_PROGRESS:
                 self._close_dialog(ScreenDialog.NETWORK_PROGRESS, paint=False)
@@ -1770,6 +1788,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
     def _handle_operation_begin(self, frame_id, context_type):
         # Only top-level contexts publish this event. An idle browsing page
         # may follow them; an existing workflow always keeps the screen.
+        if self._current_dialog() == ScreenDialog.QUICK_ACTIONS:
+            self._retire_quick_actions()
         self._adopt_external_operation(frame_id, context_type)
 
     def _adopt_external_operation(self, frame_id, context_type):
@@ -2066,7 +2086,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             self._render_dialog()
         return True
 
-    def _run_script(self, command, show_notice=True):
+    def _run_script(self, command, show_notice=True, *, mutex_held=False):
         """Serialize Feather G-code through Klipper's reactor mutex.
 
         run_script_from_command() bypasses the mutex and may recursively enter
@@ -2094,11 +2114,12 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                     if notice is not None:
                         notice("KLIPPER BUSY")
                 self._refresh_emergency_stop()
-            runner = getattr(self.gcode, "run_script", None)
+            runner = None if mutex_held else getattr(self.gcode, "run_script", None)
             if runner is not None:
                 runner(command)
             else:
-                # Lightweight host-test fakes expose only the older method.
+                # A deferred Quick Action already acquired and checked the same
+                # dispatcher mutex. Host-test fakes may expose only this method.
                 self.gcode.run_script_from_command(command)
         finally:
             self.command_depth = max(0, self.command_depth - 1)
@@ -2476,6 +2497,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         update_notification = getattr(self, "update_notification", None)
         if update_notification is not None and self.page == ScreenPage.IDLE_HOME:
             update_notification.maybe_present()
+        self._refresh_quick_actions(eventtime)
         emergency_refreshed = self._refresh_emergency_stop(eventtime)
         self._reconcile_pending_action(eventtime, state, virtual_sd_active)
         prompt = self._find_dialog(ScreenDialog.ACTION_PROMPT)
@@ -2558,28 +2580,28 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             state = "printing"
         return state, phase
 
+    def _observed_print_lifecycle(self, eventtime, stats):
+        state, phase = self._observed_print_state(eventtime, stats)
+        if state == "printing":
+            observed = (PrintState.PREPARING
+                        if (stats["print_duration"] == 0
+                            and not self._restored_print_active(eventtime))
+                        else PrintState.PRINTING)
+        elif state == "paused":
+            observed = (PrintState.PREPARING
+                        if phase == TimelapsePhase.HELD
+                        else PrintState.PAUSED)
+        elif state in ("complete", "cancelled", "error") and self.virtual_sdcard.is_active():
+            observed = self.print_state
+        else:
+            # Terminal SD states are operationally idle once the file stops.
+            observed = PrintState.IDLE
+        return state, phase, observed
+
     def _reconcile_print_state(self, eventtime, stats=None):
         if stats is None:
             stats = self.print_stats.get_status(eventtime)
-        state, phase = self._observed_print_state(eventtime, stats)
-        if state == "printing":
-            new_state = (PrintState.PREPARING
-                         if (stats["print_duration"] == 0
-                             and not self._restored_print_active(eventtime))
-                         else PrintState.PRINTING)
-        elif state == "paused":
-            new_state = (PrintState.PREPARING
-                         if phase == TimelapsePhase.HELD
-                         else PrintState.PAUSED)
-        elif state in ("complete", "cancelled", "error"):
-            if self.virtual_sdcard.is_active():
-                return state
-            # Terminal virtual_sd states are operationally idle. Keeping a
-            # separate FINISHED controller state left controls looking active
-            # while rejecting or delaying taps after cancel.
-            new_state = PrintState.IDLE
-        else:
-            new_state = PrintState.IDLE
+        state, _phase, new_state = self._observed_print_lifecycle(eventtime, stats)
         if new_state != self.print_state:
             self._change_print_state(new_state, state)
         return state

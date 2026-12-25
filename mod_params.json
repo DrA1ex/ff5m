@@ -289,6 +289,8 @@
         "parameters": [
           "feather_theme",
           "feather_status_bar",
+          "feather_quick_on_home",
+          "feather_quick_on_print",
           "feather_preview_back_to_files",
           "feather_print_model_preview",
           "feather_print_model_preview_pending",
@@ -404,6 +406,18 @@
       },
       {
         "parameter": "feather_status_bar",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": "FEATHER"
+      },
+      {
+        "parameter": "feather_quick_on_home",
+        "depends_on": "display",
+        "operator": "equals",
+        "value": "FEATHER"
+      },
+      {
+        "parameter": "feather_quick_on_print",
         "depends_on": "display",
         "operator": "equals",
         "value": "FEATHER"
@@ -820,6 +834,22 @@
         "VANILLA": "Original single-color status bar"
       },
       "order": 49999
+    },
+    {
+      "key": "feather_quick_on_home",
+      "type": "bool",
+      "default": 1,
+      "label": "Quick Actions on Home",
+      "description": "Show QUICK on the Home screen.",
+      "order": 50000
+    },
+    {
+      "key": "feather_quick_on_print",
+      "type": "bool",
+      "default": 1,
+      "label": "Quick Actions on Print",
+      "description": "Show QUICK during prints or pauses.",
+      "order": 50000
     },
     {
       "key": "feather_preview_back_to_files",

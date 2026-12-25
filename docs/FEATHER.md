@@ -14,6 +14,10 @@ Press **MENU** on the home screen to open **PRINT FILES**, **CONTROL**, **FILAME
 
 The first touch after the panel dims only wakes the display. Touch again to use a control.
 
+## Quick Actions
+
+Tap **QUICK** on Home or Print to access the light, air circulation (AD5M Pro), idle-only power controls, and your own shortcuts. Home and Print can each hide the shortcut independently in **Settings → Interface options**. See [Quick Actions](QUICK.md) for customization.
+
 ## Starting a print
 
 1. Open **MENU → PRINT FILES** and select a G-code file from the printer or a connected USB drive. Use refresh if a newly uploaded file is missing.

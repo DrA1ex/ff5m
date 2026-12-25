@@ -71,3 +71,4 @@ class ScreenDialog(Enum):
     NETWORK_PROGRESS = 8
     HEAT_TARGET = 9
     NUMERIC_INPUT = 10
+    QUICK_ACTIONS = 11

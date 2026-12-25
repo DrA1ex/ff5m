@@ -16,6 +16,7 @@ from feather.screen.pages.printing import PrintingPagesMixin
 from feather.screen.pages.files import FileBrowserPagesMixin
 from feather.files import FileEntry, FileTaskSuperseded
 from feather.features.manager import LazyFeatureManager
+from feather.quick.controller import QuickActionsPagesMixin
 from feather.screen.model_preview import ModelPreviewEntryMixin
 from ff5m_ui.model_preview.actions import PreviewAction, PreviewRoute
 from ff5m_ui.printing import runtime as PRINTING
@@ -28,14 +29,17 @@ from tests.feather_render_test_helper import paint_content, refused_render, show
 from tests.feather_typer_loop import TyperLoop, wait_for
 
 
-class LiveController(Controller, PrintingPagesMixin):
+class LiveController(Controller, PrintingPagesMixin, QuickActionsPagesMixin):
     _show_page = FEATHER.FeatherScreen._show_page
+    _close_dialog = FEATHER.FeatherScreen._close_dialog
+    _find_dialog = FEATHER.FeatherScreen._find_dialog
     _go_back = FEATHER.FeatherScreen._go_back
     _handle_continuous_touch = FEATHER.FeatherScreen._handle_continuous_touch
     _process_touch_events = FEATHER.FeatherScreen._process_touch_events
     _change_print_state = FEATHER.FeatherScreen._change_print_state
     page_for_print_state = FEATHER.FeatherScreen.page_for_print_state
     _observed_print_state = FEATHER.FeatherScreen._observed_print_state
+    _observed_print_lifecycle = FEATHER.FeatherScreen._observed_print_lifecycle
     _clock_duration = staticmethod(FEATHER.FeatherScreen._clock_duration)
 
     def __init__(self):

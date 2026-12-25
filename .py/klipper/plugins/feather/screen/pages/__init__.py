@@ -10,6 +10,7 @@ from .action_prompt import ActionPromptPagesMixin
 from .files import FileBrowserPagesMixin
 from .exclude_objects import ExcludeObjectsPagesMixin
 from .home import HomePagesMixin
+from feather.quick.controller import QuickActionsPagesMixin
 from .mod_editor import ModEditorPagesMixin
 from .mod_settings import ModSettingsPagesMixin
 from .print_cancel import PrintCancelPagesMixin
@@ -20,6 +21,7 @@ from .settings import SettingsPagesMixin
 
 class FeatherPagesMixin(
         HomePagesMixin,
+        QuickActionsPagesMixin,
         FileBrowserPagesMixin,
         PrintingPagesMixin,
         ExcludeObjectsPagesMixin,

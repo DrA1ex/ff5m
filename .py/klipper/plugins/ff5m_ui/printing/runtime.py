@@ -27,8 +27,9 @@ def _page_module():
     return importlib.import_module(name)
 
 
-def get_page():
-    return _page_module().PAGE
+def get_page(show_quick=True):
+    module = _page_module()
+    return module.PAGE if show_quick else module.plain_page()
 
 
 _GEOMETRY = []

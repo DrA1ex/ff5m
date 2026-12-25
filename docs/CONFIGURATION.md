@@ -243,11 +243,11 @@ variable_material_1: 'PLA'
 variable_material_1_heating: {
     'nozzle': 215,
     'bed': 60
-}
+    }
 variable_material_1_cold_pull: {
     'hot': 220,
     'cold': 100
-}
+    }
 ```
 
 - `heating_slots` defines materials available for heating, loading, and calibration.

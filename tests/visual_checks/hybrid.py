@@ -38,7 +38,8 @@ PREPARATION_CASES = _ui_test_module("preparation_visuals").CASES
 UI_SUITE_LABELS = frozenset((
     "baseline",
     "ui-home-filled",
-    "ui-home",
+    "ui-home", "ui-quick-actions", "ui-quick-actions-pending", "ui-quick-actions-completed", "ui-quick-actions-print",
+    "ui-quick-labels-off", "ui-quick-labels-on", "ui-quick-labels-nested-off", "ui-quick-labels-nested-on",
     "ui-main-menu",
     "ui-message-over-menu",
     "ui-message-background-held",

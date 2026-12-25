@@ -5,6 +5,7 @@ You can add your own macros, change almost any Forge-X or Klipper setting, show 
 **Jump to:**
 [Where your changes are stored](#where-your-changes-are-stored) ·
 [Add or override settings and macros (`user.cfg`)](#add-or-override-settings-and-macros-usercfg) ·
+[Quick Actions on Home and Print](#quick-actions-on-home-and-print) ·
 [Your own dialogs on the Feather screen](#your-own-dialogs-on-the-feather-screen) ·
 [Your own Klipper packages](#your-own-klipper-packages) ·
 [Run your own programs from G-code](#run-your-own-programs-from-g-code) ·
@@ -20,7 +21,7 @@ You can add your own macros, change almost any Forge-X or Klipper setting, show 
 | What | Where | When it is applied |
 | --- | --- | --- |
 | Klipper settings and macros | `mod_data/user.cfg` (Fluidd/Mainsail: **Configuration → mod_data**) | After a Klipper restart |
-| Your own Klipper packages (Python modules) | `mod_data/plugins/<package>/` | After a printer reboot |
+| Your own Klipper packages (Python modules) | `mod_data/plugins/<package>/` | After `APPLY_PLUGINS` or a printer reboot |
 | Moonraker settings | `mod_data/user.moonraker.conf` | After a Moonraker restart |
 | Startup services | `/data/.mod/.forge-x/etc/init.d/S*` (over SSH) | At boot |
 
@@ -60,6 +61,12 @@ trigger_value: 700
 **Replace a Forge-X macro:** write a section with the same name and your own `gcode:`. This replaces the whole macro, including its safety checks and anything other Forge-X macros expect from it. Macros whose names start with `_` are internal and may change between Forge-X versions, so check your overrides after each update.
 
 For material presets, see [Material slots](CONFIGURATION.md#material-slots). For the list of Forge-X settings, see [Configuration](CONFIGURATION.md).
+
+## Quick Actions on Home and Print
+
+Feather's **QUICK** button opens built-in light, air circulation (AD5M Pro), and power controls, plus your own shortcuts. Add commands, live readings, toggles, numeric inputs, nested menus, and grouped layouts without touching Forge-X's files.
+
+The [Quick Actions guide](QUICK.md) explains how to add or replace shortcuts, use live Klipper values and install menus supplied by plugins. See the [plugin catalog](PLUGINS.md) for the Chamber Quick example package.
 
 ## Your own dialogs on the Feather screen
 
@@ -114,6 +121,8 @@ A script started with `RUN_SHELL_COMMAND` can also show a dialog. Set `linewise:
 
 Since Forge-X 1.4.2 you can add your own Klipper Python modules (extras), for example a driver for extra hardware or a plugin from another project, and even replace stock Klipper modules. Each package is a folder in `mod_data/plugins/` (Fluidd/Mainsail: **Configuration → mod_data**; over SSH: `/opt/config/mod_data/plugins/`). Forge-X links it into Klipper at boot, and it survives Forge-X updates.
 
+Find ready-to-install examples in the [plugin catalog](PLUGINS.md).
+
 A package can contain any of these parts:
 
 ```text
@@ -156,7 +165,7 @@ Reboot the printer, then run `HELLO_WORLD` in the console.
 
 How it works:
 
-- **Apply changes with a reboot.** After adding, changing, or removing a package, reboot the printer while it is idle. A Klipper `RESTART` is not enough, because it does not relink the Python files.
+- **Apply changes with `APPLY_PLUGINS`.** After adding, changing, or removing a package, run the macro while the printer is idle. It updates plugin links and configuration and restarts Klipper. If the package requires changes to Moonraker, reboot the printer instead. A Klipper `RESTART` is not enough, because it does not relink the Python files.
 - **Keep the package's configuration in its `config.cfg`**, not in `user.cfg`. Then disabling the package also removes its configuration, and Klipper does not fail on a section whose module is gone. `config.cfg` may include other files from the same folder, for example `[include settings.cfg]`.
 - **Disable a package** by creating an empty file named `disabled` in its folder and rebooting. Delete the file and reboot to enable it again.
 - **`patches/`** follows the paths inside `klippy/`, for example `extras/fan.py` or `toolhead.py`. The original file is kept and restored when you remove the patch. Forge-X's own patches are protected: replacing them needs the experimental `user_plugins_override_patches` option.

@@ -1117,6 +1117,13 @@ class RunnerContractTest(unittest.TestCase):
             index = next(
                 index for index, candidate in enumerate(steps)
                 if candidate is step)
+            if step["action"] == "nav.quick":
+                from feather.quick.actions import QuickCommand, action
+                self.assertEqual(steps[index + 1]["label"], "ui-quick-actions")
+                self.assertEqual(
+                    (steps[index + 2]["action"], steps[index + 2]["page"]),
+                    (action(QuickCommand.CLOSE).wire_id, FEATHER.ScreenPage.IDLE_HOME))
+                continue
             self.assertEqual(
                 (steps[index + 1]["action"], steps[index + 1]["page"]),
                 ("nav.back", FEATHER.ScreenPage.IDLE_HOME))
@@ -1125,6 +1132,7 @@ class RunnerContractTest(unittest.TestCase):
             (step["action"], step["page"])
             for step in home_steps)
         self.assertEqual(destinations, {
+            "nav.quick": FEATHER.ScreenDialog.QUICK_ACTIONS,
             "home.last_job": FEATHER.ScreenPage.FILE_CONFIRM,
             "nav.heat": FEATHER.ScreenPage.CONTROL_HEAT,
             "nav.network": FEATHER.ScreenPage.NETWORK_HOME,
@@ -1760,7 +1768,7 @@ class RunnerContractTest(unittest.TestCase):
             for package in HYBRID.FINGERPRINT.UI_FINGERPRINT_PACKAGES:
                 (plugins / package).mkdir(parents=True)
             reader = plugins / "feather/gcode_info.py"
-            reader.parent.mkdir()
+            reader.parent.mkdir(exist_ok=True)
             with mock.patch.object(UI_TEST, "__file__", str(plugins / "feather_ui_test/runner.py")):
                 before = HYBRID.ui_fingerprint(root)
                 reader.write_text("metadata version A\n")

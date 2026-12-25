@@ -103,6 +103,20 @@ class ModParameterTest(ModParameterFixture, unittest.TestCase):
         self.manager._reload()
         self.assertEqual(self.manager.variables[key], "list")
 
+    def test_quick_entrances_default_on_and_save_independently(self):
+        home, printing = "feather_quick_on_home", "feather_quick_on_print"
+        self.assertIs(self.manager.get_status(0)["variables"][home], True)
+        self.assertIs(self.manager.get_status(0)["variables"][printing], True)
+        for key, other in ((home, printing), (printing, home)):
+            with self.subTest(key=key):
+                self.manager.set_value(key, 0)
+                self.manager._reload()
+                current = self.manager.get_status(0)["variables"]
+                self.assertIs(current[key], False)
+                self.assertIs(current[other], True)
+                self.manager.set_value(key, 1)
+                self.manager._reload()
+
     def test_preview_back_to_files_defaults_on_and_round_trips_through_storage(self):
         self.assertTrue(self.manager.variables["feather_preview_back_to_files"])
         for enabled in (False, True):

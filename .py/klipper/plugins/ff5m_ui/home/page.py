@@ -5,6 +5,7 @@
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 from enum import Enum
+from functools import lru_cache
 
 from ui import ThemeColor, ThemeRole
 from ui.bindings import bind, derived
@@ -15,6 +16,7 @@ from ..keys import AppPage
 from ..screen import ScreenPage
 from ..styles import UI_STYLES, UiStyle
 from .actions import FILAMENT, HEAT, JOB, LAST_JOB, MENU, MOVE, NETWORK
+from feather.quick.launcher import launcher
 from .components import BOTTOM_VALUE, NETWORK_CARD, TEMPERATURE_CARD
 from .state import HomeState, collect_dashboard, dashboard_values
 
@@ -121,7 +123,10 @@ def _job_panel():
     ).size(750, 112).offset(25, 220).ref(HomeRef.JOB)
 
 
-def create_page():
+def create_page(show_quick=True):
+    nozzle_x, bed_x, temp_width = (75, 313, 222) if show_quick else (25, 282, 235)
+    net_x, net_width, net_text = (551, 224, 202) if show_quick else (539, 236, 210)
+    quick = (launcher().height(132).offset(25, 72).ref("home.quick"),) if show_quick else ()
     nozzle_target = bind(HomeState.NOZZLE_TARGET)
     bed_target = bind(HomeState.BED_TARGET)
     root = Overlay(
@@ -134,20 +139,23 @@ def create_page():
         ).size(142, 46).offset(18, 8).repaint_boundary().ref(HomeRef.CLOCK),
         Button(MENU, "MENU").style(UiStyle.BUTTON_BOLD_8)
         .size(132, 38).offset(650, 11).ref(HomeRef.MENU),
+        *quick,
         TEMPERATURE_CARD(
             instance_key=HomeRef.NOZZLE,
-            x=25, title="NOZZLE", border=ThemeRole.TEMPERATURE_NOZZLE,
+            x=nozzle_x, width=temp_width, inner_width=temp_width - 6,
+            title="NOZZLE", border=ThemeRole.TEMPERATURE_NOZZLE,
             value=derived(_temperature, bind(HomeState.NOZZLE), nozzle_target),
             status=derived(_heat_status, nozzle_target),
             status_color=derived(_nozzle_color, nozzle_target), ref=HomeRef.NOZZLE),
         TEMPERATURE_CARD(
             instance_key=HomeRef.BED,
-            x=282, title="BED", border=ThemeRole.TEMPERATURE_BED,
+            x=bed_x, width=temp_width, inner_width=temp_width - 6, title="BED", border=ThemeRole.TEMPERATURE_BED,
             value=derived(_temperature, bind(HomeState.BED), bed_target),
             status=derived(_heat_status, bed_target),
             status_color=derived(_bed_color, bed_target), ref=HomeRef.BED),
         NETWORK_CARD(
             instance_key=HomeRef.NETWORK,
+            x=net_x, width=net_width, inner_width=net_width - 6, max_width=net_text,
             name=bind(HomeState.NETWORK_NAME),
             address=bind(HomeState.NETWORK_ADDRESS), ref=HomeRef.NETWORK),
         _job_panel(),
@@ -173,8 +181,8 @@ def create_page():
             value=bind(HomeState.HOMED_AXES),
             color=derived(_homed_color, bind(HomeState.HOMED_AXES)),
             x=543, width=232, text_x=27, max_width=160, ref=HomeRef.TOOLHEAD),
-        Hitbox(HEAT).size(492, 132).offset(25, 72),
-        Hitbox(NETWORK).size(236, 132).offset(539, 72),
+        Hitbox(HEAT).size(bed_x + temp_width - nozzle_x, 132).offset(nozzle_x, 72),
+        Hitbox(NETWORK).size(net_width, 132).offset(net_x, 72),
         Hitbox(JOB).size(750, 112).offset(25, 220),
         Hitbox(LAST_JOB).size(257, 97).offset(25, 345),
         Hitbox(FILAMENT).size(259, 97).offset(283, 345),
@@ -191,14 +199,22 @@ def create_page():
 PAGE = create_page()
 
 
-def write(host, eventtime):
-    """Write the dashboard into the page when it changed; return whether it did."""
+@lru_cache(maxsize=1)
+def plain_page():
+    return create_page(show_quick=False)
+
+
+def get_page(show_quick=True):
+    return PAGE if show_quick else plain_page()
+
+
+def write(host, eventtime, page=PAGE):
+    """Populate the selected surface, including when its layout just changed."""
     current = collect_dashboard(host, eventtime)
-    if current == host._last_dashboard:
-        return False
+    changed = current != host._last_dashboard
     host._last_dashboard = current
-    PAGE.state.update(dashboard_values(current))
-    return True
+    page.state.update(dashboard_values(current))
+    return changed
 
 
 def update(host, eventtime):

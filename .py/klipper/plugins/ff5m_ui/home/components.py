@@ -19,6 +19,8 @@ class HomeComponent(Enum):
 
 
 X = Param("x")
+WIDTH = Param("width")
+INNER_WIDTH = Param("inner_width")
 TITLE = Param("title", field=Text.creation_contract.field("value"))
 BORDER = Param("border", field=Frame.creation_contract.field("border"))
 VALUE = Param("value", field=Text.creation_contract.field("value"))
@@ -28,48 +30,49 @@ REF = Param("ref")
 
 TEMPERATURE_CARD = ComponentTemplate(
     HomeComponent.TEMPERATURE_CARD,
-    parameters=(X, TITLE, BORDER, VALUE, STATUS, STATUS_COLOR, REF),
+    parameters=(X, WIDTH, INNER_WIDTH, TITLE, BORDER, VALUE, STATUS, STATUS_COLOR, REF),
     root=Frame(
         Overlay(
             Text(param(TITLE), color=param(BORDER)).style(UiStyle.TEXT)
-            .size(235, 40).offset(0, 8),
+            .size(param(WIDTH), 40).offset(0, 8),
             Overlay(
                 Fill(ThemeColor.PANEL),
                 Text(param(VALUE)).style(UiStyle.VALUE)
-                .size(229, 34).offset(0, 10),
+                .size(param(INNER_WIDTH), 34).offset(0, 10),
                 Text(param(STATUS), color=param(STATUS_COLOR)).style(UiStyle.TEXT)
-                .size(229, 34).offset(0, 52),
-            ).size(229, 87).offset(3, 40).repaint_boundary(),
+                .size(param(INNER_WIDTH), 34).offset(0, 52),
+            ).size(param(INNER_WIDTH), 87).offset(3, 40).repaint_boundary(),
         ),
         border=param(BORDER), background=ThemeColor.PANEL, line_width=2,
-    ).size(235, 132).offset(param(X), 72).ref(param(REF)),
+    ).size(param(WIDTH), 132).offset(param(X), 72).ref(param(REF)),
 )
 
 
 NETWORK_NAME = Param("name", field=Text.creation_contract.field("value"))
 NETWORK_ADDRESS = Param("address", field=Text.creation_contract.field("value"))
 
+NETWORK_MAX_WIDTH = Param("max_width", field=Text.creation_contract.field("max_width"))
 NETWORK_CARD = ComponentTemplate(
     HomeComponent.NETWORK_CARD,
-    parameters=(NETWORK_NAME, NETWORK_ADDRESS, REF),
+    parameters=(X, WIDTH, INNER_WIDTH, NETWORK_NAME, NETWORK_ADDRESS, NETWORK_MAX_WIDTH, REF),
     root=Frame(
         Overlay(
             Text("NETWORK").style(UiStyle.PRIMARY)
-            .size(236, 40).offset(0, 8),
+            .size(param(WIDTH), 40).offset(0, 8),
             Overlay(
                 Fill(ThemeColor.PANEL),
                 Text(
                     param(NETWORK_NAME),
-                    max_width=210, truncate=True,
-                ).style(UiStyle.TEXT).size(230, 34).offset(0, 10),
+                    max_width=param(NETWORK_MAX_WIDTH), truncate=True,
+                ).style(UiStyle.TEXT).size(param(INNER_WIDTH), 34).offset(0, 10),
                 Text(
                     param(NETWORK_ADDRESS),
-                    max_width=210, truncate=True,
-                ).style(UiStyle.PRIMARY).size(230, 34).offset(0, 52),
-            ).size(230, 87).offset(3, 40).repaint_boundary(),
+                    max_width=param(NETWORK_MAX_WIDTH), truncate=True,
+                ).style(UiStyle.PRIMARY).size(param(INNER_WIDTH), 34).offset(0, 52),
+            ).size(param(INNER_WIDTH), 87).offset(3, 40).repaint_boundary(),
         ),
         border=ThemeColor.PRIMARY, background=ThemeColor.PANEL, line_width=2,
-    ).size(236, 132).offset(539, 72).ref(param(REF)),
+    ).size(param(WIDTH), 132).offset(param(X), 72).ref(param(REF)),
 )
 
 

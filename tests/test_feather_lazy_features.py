@@ -218,6 +218,8 @@ class Config:
         self.blending = blending
         self.raster_acceleration = raster_acceleration
         self.preview_cache_kb = preview_cache_kb
+    def get_prefix_sections(self, prefix):
+        return []
     def get_printer(self):
         return self.printer
     def getboolean(self, name, default=False):

@@ -26,7 +26,7 @@ Repository: https://github.com/DrA1ex/ff5m
 - Camera: low-memory forge-x-streamer, hardware JPEG encoding, autodetection, reconnect, on-demand capture and live controls; screen mirroring with remote touch. Built-in timelapse (layer/time/progress, optional parking and final photo) is off by default. Optional Telegram bot runs externally.
 - Memory: Feather uses less RAM than Stock; Moonraker and Guppy limit glibc malloc arenas. Swap: eMMC (default), USB or ZRAM.
 - Recovery: stock fallback, dual boot, diagnostics, configuration backup/reset, uninstall, stock/factory/recovery images, UART/U-Boot/FEL. CPU, eMMC and Extra RAM tuning uses trial/confirmation in Recovery and persists after uninstall or firmware replacement; restore stock hardware settings before changing firmware.
-- Customization: user.cfg, mod_data/plugins/, Feather action:prompt dialogs, shell commands, custom chroot /etc/init.d services, user.moonraker.conf, Entware and Headless custom displays. Keep user changes outside shipped files.
+- Customization: user.cfg, mod_data/plugins/, Feather Quick Actions and action:prompt dialogs, shell commands, custom chroot /etc/init.d services, user.moonraker.conf, Entware and Headless custom displays. Keep user changes outside shipped files.
 
 ## Engineering architecture
 
@@ -81,6 +81,8 @@ Forge-X builds on Klipper Mod (xblax/flashforge_ad5m_klipper_mod); its Stock scr
 - [Slicing](docs/SLICING.md): start/end G-code, thumbnails, Moonraker, 3MF, layer tracking and MD5
 - [Configuration](docs/CONFIGURATION.md): parameters, system tuning and backups
 - [Customizing and extending Forge-X](docs/EXTENDING.md): user configuration, macros, packages, dialogs and services
+- [Quick Actions](docs/QUICK.md): shortcuts, live status, toggle, keypad, dynamic pickers and plugin groups
+- [Example plugins](docs/PLUGINS.md): standalone example package ZIP attachments
 - [Macros](docs/MACROS.md): command reference
 - [Telegram bot](docs/TELEGRAM.md): external bot setup
 
@@ -100,6 +102,7 @@ Forge-X builds on Klipper Mod (xblax/flashforge_ad5m_klipper_mod); its Stock scr
 - [Source map](openwiki/source-map.md)
 - [Testing and change guide](openwiki/testing-and-change-guide.md)
 - [Feather runtime](openwiki/workflows/feather-runtime.md)
+- [Feather Quick Actions](openwiki/workflows/feather-quick.md): grammar, sidecars, conditions, queue, keypad including live min/max, picker identity/FXI1 and layout contracts
 - [Klipper patching](openwiki/workflows/klipper-patching.md)
 - [Klipper extensions](openwiki/workflows/klipper-extensions.md)
 - [Configuration and printing](openwiki/workflows/configuration-and-printing.md)

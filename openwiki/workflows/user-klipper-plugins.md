@@ -6,6 +6,8 @@ them after Forge-X's own files during [normal initialization](../../.shell/init-
 This implementation extends the 1.4.2 overlay and config batch; it adds no boot
 guard, daemon or separate patch application path.
 
+Feather menu-only contributions can use the separate `quick.cfg` sidecar beside a selected package's `config.cfg`; see [Feather Quick Actions](feather-quick.md) for the manifest and parser contract. Do not include the sidecar manually.
+
 ## Package layout
 
 ```text

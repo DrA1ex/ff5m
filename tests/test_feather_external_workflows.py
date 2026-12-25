@@ -183,6 +183,17 @@ class ExternalWorkflowTest(unittest.TestCase):
                 self.finish()
         self.assertEqual(self.host.page, Page.CONTROL_HOME)
 
+    def test_external_operation_retires_quick_and_keeps_normal_calibration_ui(self):
+        blank_page(self.host)
+        self.host._show_dialog(Dialog.QUICK_ACTIONS, content={
+            "mode": "menu", "choice": None, "title": "QUICK ACTIONS", "lines": (),
+            "footer": (), "items": (), "tone": "info"})
+        self.begin("pid_bed")
+        self.assertIsNone(self.host._find_dialog(Dialog.QUICK_ACTIONS))
+        self.assertIsNotNone(self.feature())
+        self.assertEqual(self.host.page, Page.CALIBRATION_PROGRESS)
+        self.finish()
+
     def test_existing_workflow_pages_keep_priority(self):
         for page in (
                 Page.PRINTING, Page.PAUSED, Page.CALIBRATION_PROGRESS,
@@ -200,7 +211,8 @@ class ExternalWorkflowTest(unittest.TestCase):
                 self.assertIsNone(self.feature())
 
         self.host._init_network_ui()
-        for dialog in Dialog:
+        # Quick is a transient Home menu, not an owning workflow.
+        for dialog in (kind for kind in Dialog if kind != Dialog.QUICK_ACTIONS):
             with self.subTest(dialog=dialog):
                 blank_page(self.host)
                 self.host._clear_dialogs()

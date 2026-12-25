@@ -114,7 +114,7 @@ The printer runs vendor firmware on a Linux kernel, not a general-purpose Linux 
 - [Low-memory camera streaming](/docs/CAMERA.md) with forge-x-streamer.
 - Built-in [timelapse](/docs/CAMERA.md#timelapse) and [Telegram bot integration](/docs/TELEGRAM.md).
 - [OTA updates](/docs/INSTALL.md#ota-updates) for Forge-X, Fluidd, and Mainsail.
-- [Custom macros, modules, dialogs, and services](/docs/EXTENDING.md).
+- [Custom macros, modules, dialogs, and services](/docs/EXTENDING.md), [Quick Actions](/docs/QUICK.md), and [Plugins](/docs/PLUGINS.md).
 - Root access, zsh, oh-my-zsh, and Entware.
 - [Buzzer and MIDI melodies](/docs/PRINTING.md#sound).
 
@@ -152,7 +152,7 @@ Learn more about [Klipper fixes](/docs/KLIPPER.md), [development and testing](/d
 
 **Reference**
 
-- [F.A.Q.](/docs/FAQ.md) · [Klipper fixes and AD5M-specific hardening](/docs/KLIPPER.md) · [Customizing and extending Forge-X](/docs/EXTENDING.md)
+- [F.A.Q.](/docs/FAQ.md) · [Klipper fixes and AD5M-specific hardening](/docs/KLIPPER.md) · [Customizing and extending Forge-X](/docs/EXTENDING.md) · [Quick Actions](/docs/QUICK.md) · [Plugins](/docs/PLUGINS.md)
 
 **For contributors**
 

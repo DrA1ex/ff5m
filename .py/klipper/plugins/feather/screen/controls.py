@@ -22,17 +22,16 @@ from ff5m_ui.home.actions import HomeNavigate, HomeRoute
 from ff5m_ui.heat import runtime as heat_ui
 from ff5m_ui.heat.actions import HeatCommand
 from ff5m_ui.z_offset.constants import Z_WEIGHT_DANGER
+from feather.quick.actions import QuickCommand
 from feather.control import joystick as joystick_ui
 from feather.screen.pagination import Pagination, pagination_footer
 from feather.screen import prompt_titles
 
 
-home_ui = LazyModule("ff5m_ui.home.page")
 joystick_motion = LazyModule("feather.control.motion")
 keyboard_ui = LazyModule("feather.screen.keyboard")
 move_ui = LazyModule("ff5m_ui.move.runtime")
 preview_actions = LazyModule("ff5m_ui.model_preview.actions")
-printing_ui = LazyModule("ff5m_ui.printing.runtime")
 z_offset_ui = LazyModule("ff5m_ui.z_offset.runtime")
 PRINT_MORE_ROUTES = (PrintingRoute.MORE_CLOSE, PrintingRoute.MORE_FILAMENT,
                      PrintingRoute.MORE_EXCLUDE, PrintingRoute.MORE_HEAT)
@@ -443,11 +442,11 @@ class FeatherControlsMixin:
             state = getattr(self, "model_preview", None)
             return state["page_tree"] if state is not None else None
         if self.page == ScreenPage.IDLE_HOME:
-            return home_ui.PAGE
+            return self._home_page()
         if self.page == ScreenPage.CONTROL_HEAT:
             return self._heat_page()
         if self.page in (ScreenPage.PRINTING, ScreenPage.PAUSED):
-            return printing_ui.get_page()
+            return self._printing_page()
         if self.page == ScreenPage.CONTROL_MOVE:
             return self._move_page()
         if self.page == ScreenPage.SAFE_Z_BRIEFING:
@@ -483,6 +482,9 @@ class FeatherControlsMixin:
         raise KeyError("Unsupported application page navigation: %s" % target)
 
     def _handle_home_navigation(self, route):
+        if route == HomeRoute.QUICK:
+            self._open_quick_actions()
+            return
         if route == HomeRoute.MENU:
             self._show_page(ScreenPage.MAIN_MENU)
             return
@@ -550,6 +552,9 @@ class FeatherControlsMixin:
             return
         if isinstance(action, DialogAction):
             self._handle_dialog_action(action.route)
+            return
+        if isinstance(action, Command) and isinstance(action.key, QuickCommand):
+            self._handle_quick_action(action)
             return
         if isinstance(action, Command) and action.key == Prompt.RUN:
             if action.payload:
@@ -1813,6 +1818,8 @@ class FeatherControlsMixin:
             return
         self._finish_action_prompt_group()
         if self._action_prompt_is_recovery():
+            if self._current_dialog() == ScreenDialog.QUICK_ACTIONS:
+                self._retire_quick_actions()
             self._prompt_draft["pending_recovery_show"] = True
             self._present_pending_recovery_prompt()
             return

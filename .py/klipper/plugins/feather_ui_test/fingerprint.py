@@ -52,7 +52,7 @@ UI_FINGERPRINT_FILES = (
     "feather/testing/operation_context_fixtures.py",
     "feather/update_notification.py",
 )
-UI_FINGERPRINT_PACKAGES = ("ui", "ff5m_ui", "feather_ui_test")
+UI_FINGERPRINT_PACKAGES = ("ui", "ff5m_ui", "feather_ui_test", "feather/quick")
 
 
 def ui_fingerprint(plugins_root):

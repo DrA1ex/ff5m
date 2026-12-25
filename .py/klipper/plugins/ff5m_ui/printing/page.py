@@ -5,7 +5,9 @@
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 from enum import Enum
+from functools import lru_cache
 
+from feather.quick.launcher import launcher
 from ui import ThemeColor
 from ui.bindings import bind, derived
 from ui.components import Button, Disc, Fill, Image, PathText, ProgressBar, Stroke, Text
@@ -64,7 +66,7 @@ def _enabled(value):
     return "enabled" if value else "disabled"
 
 
-def _details(compact=False):
+def _details(compact=False, show_quick=True):
     progress_value = bind(PrintingState.PROGRESS)
 
     information = Column(
@@ -114,16 +116,16 @@ def _details(compact=False):
         right_label="HEIGHT", right_value=bind(PrintingState.HEIGHT), right_ref=PrintingRef.HEIGHT,
     )
 
-    # The details' own background lets a changed value repaint alone.
+    gap = 0 if compact else 2
+    metrics = (Fill(ThemeColor.BORDER).height(1), timing,
+               Fill(ThemeColor.BORDER).height(1), position)
+    if show_quick:
+        # Reserve space only inside these two rows, never for progress or preview.
+        values = Column(*metrics, gap=gap).height("content").margin(left=55)
+        metrics = (Overlay(values, launcher().margin(left=5).ref("printing.quick")).height("content"),)
+
     return Overlay(Fill(ThemeColor.BACKGROUND), Column(
-        information,
-        progress,
-        Spacer(),
-        Fill(ThemeColor.BORDER).height(1),
-        timing,
-        Fill(ThemeColor.BORDER).height(1),
-        position,
-        gap=0 if compact else 2,
+        information, progress, Spacer(), *metrics, gap=gap,
     )).ref(PrintingRef.DETAILS)
 
 
@@ -182,7 +184,7 @@ def _buttons():
     ).margin(left=20, right=20).ref(PrintingRef.BUTTONS)
 
 
-def create_page(bounds=PAGE_BOUNDS):
+def create_page(bounds=PAGE_BOUNDS, show_quick=True):
     compact = bounds.height < PAGE_BOUNDS.height
     header = Grid(
         matrix=((
@@ -194,7 +196,7 @@ def create_page(bounds=PAGE_BOUNDS):
 
     content = Column(
         Grid(
-            matrix=((_details(compact=compact), _preview()),),
+            matrix=((_details(compact=compact, show_quick=show_quick), _preview()),),
             columns=(Flex(2), FLEX), rows=Equal(1), gap=(24, 0),
         ).margin(left=20, top=0, right=20, bottom=0).ref(PrintingRef.BODY),
         _buttons().height(48 if compact else 68),
@@ -214,3 +216,8 @@ def create_page(bounds=PAGE_BOUNDS):
 
 
 PAGE = create_page()
+
+
+@lru_cache(maxsize=1)
+def plain_page():
+    return create_page(show_quick=False)

@@ -29,6 +29,7 @@ from ui import Button, SetValue, StateStore, action_wire_id
 from . import memory
 from . import preparation_visuals
 from . import shaper_visuals
+from .quick import QuickFixture
 from .context_fixtures import (
     CONTEXT_TYPES, VISUAL_CONTEXTS, visual_context_cases,
 )
@@ -86,6 +87,7 @@ class ScenarioCatalog:
 
     def __init__(self, run):
         self.run = run
+        self.quick_fixture = QuickFixture(self)
         self.motion_origin = None
         self.motion_expected = None
         self.motion_rehome_z = None
@@ -266,10 +268,20 @@ class ScenarioCatalog:
 
     def _steps_ui(self, steps):
         self._add_call(steps, "ui-pause-timer", self._pause_ui_timer)
+        self._add_call(steps, "quick-test-enable-layouts", self.quick_fixture.enable_layouts)
         self._add_render_capture(
             steps, "ui-home-filled", self._render_filled_home)
         self._add_call(steps, "ui-home", lambda: self._show(ScreenPage.IDLE_HOME))
         self._add_capture(steps, "ui-home")
+        # UI-only: open/close Quick, never run power or user macros.
+        self._add_tap(steps, "nav.quick", ScreenDialog.QUICK_ACTIONS, label="ui-home-quick")
+        self._add_capture(steps, "ui-quick-actions")
+        from feather.quick.actions import QuickCommand, action as quick_action
+        self._add_tap(steps, quick_action(QuickCommand.CLOSE).wire_id,
+                      ScreenPage.IDLE_HOME, label="ui-home-quick-back")
+        self.quick_fixture.steps(steps)
+        self.quick_fixture.pending_steps(steps)
+        self.quick_fixture.print_steps(steps)
         self._add_tap(
             steps, "nav.menu", ScreenPage.MAIN_MENU,
             label="ui-open-main-menu")
@@ -2291,6 +2303,7 @@ class ScenarioCatalog:
             self.host._update, self.reactor.NOW)
 
     def restore_synthetic_state(self):
+        self.quick_fixture.restore()
         if self._motion_move_mode is not None:
             self.host.move_mode = self._motion_move_mode
             self._motion_move_mode = None

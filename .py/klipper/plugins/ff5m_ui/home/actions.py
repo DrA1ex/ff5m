@@ -12,6 +12,7 @@ from ui.actions import Action
 
 class HomeRoute(Enum):
     MENU = "nav.menu"
+    QUICK = "nav.quick"
     HEAT = "nav.heat"
     NETWORK = "nav.network"
     JOB = "nav.job"
@@ -40,6 +41,7 @@ class HomeNavigate(Action):
 
 
 MENU = HomeNavigate(HomeRoute.MENU)
+QUICK = HomeNavigate(HomeRoute.QUICK)
 HEAT = HomeNavigate(HomeRoute.HEAT)
 NETWORK = HomeNavigate(HomeRoute.NETWORK)
 JOB = HomeNavigate(HomeRoute.JOB)
@@ -49,6 +51,6 @@ MOVE = HomeNavigate(HomeRoute.MOVE)
 
 
 __all__ = (
-    "FILAMENT", "HEAT", "JOB", "LAST_JOB", "MENU", "MOVE", "NETWORK",
+    "FILAMENT", "HEAT", "JOB", "LAST_JOB", "MENU", "MOVE", "NETWORK", "QUICK",
     "HomeNavigate", "HomeRoute",
 )

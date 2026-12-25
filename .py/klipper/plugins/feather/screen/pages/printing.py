@@ -73,7 +73,7 @@ class PrintingPagesMixin:
         the page holds."""
         if not self._page_paint_allowed(ScreenPage.PRINTING, ScreenPage.PAUSED):
             return
-        state = printing_ui.get_page().state
+        state = self._printing_page().state
         if values is not None and all(state.get(key) == value for key, value in values.items()):
             return
         self._paint_page_values()
@@ -148,14 +148,17 @@ class PrintingPagesMixin:
             if target != ScreenPage.TIMELAPSE_WAIT:
                 self._show_page(target)
 
+    def _printing_page(self):
+        return printing_ui.get_page(self._quick_enabled(ScreenPage.PRINTING))
+
     def _print_content(self):
         paused = self.page_for_print_state() == ScreenPage.PAUSED
-        return printing_ui.get_page(), "PAUSED" if paused else "PRINTING", False
+        return self._printing_page(), "PAUSED" if paused else "PRINTING", False
 
     def _write_print_values(self, eventtime, due):
         """Inside the screen's transaction: every value of the printing page when
         due, else only the loader's disc, which its timer turns."""
-        page = printing_ui.get_page()
+        page = self._printing_page()
         if not due:
             preview = getattr(self, "_gcode_preview", None)
             if preview is not None and preview.get("status") == "loading":

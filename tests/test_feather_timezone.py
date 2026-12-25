@@ -23,6 +23,7 @@ class FeatherTimezoneTest(SystemTimeFixture, unittest.TestCase):
         reactor.register_async_callback = reactor.register_callback
         config = SimpleNamespace(
             get_printer=lambda: self.printer,
+            get_prefix_sections=lambda prefix: [],
             get=lambda name, default=None: str(self.root / "history.json") if name == "print_history_path" else default,
             getboolean=lambda name, default: default,
             getfloat=lambda name, default, **kwargs: default)

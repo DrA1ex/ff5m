@@ -2163,6 +2163,54 @@
                 "theme colors"
             ]
         },
+        "printer:ui-quick-actions": {
+            "description": "Native Quick menu opened from Home; UI-only, no printer command is executed.",
+            "required": ["Compact QUICK ACTIONS title", "CLOSE footer control separated from the action rows", "existing Feather theme and modal frame", "readable configured action buttons with chevrons on submenu entries", "generous vertical space around action rows", "unchanged Home dashboard outside the dimmed modal"],
+            "forbidden": ["swipe affordance", "invented chamber-heater action", "overlapping controls", "clipped important content"],
+            "allowed_variations": ["live LED and fan state", "Pro-only AIR visibility", "user-configured favorites", "theme colors"]
+        },
+        "printer:ui-quick-labels-off": {
+            "description": "Quick on Home with read-only flag and temperature labels before the fixture toggle changes.",
+            "required": ["FLAG: OFF and a live BED value as plain text rows", "FIXTURE LIGHT: OFF as a separate button", "visible CLOSE footer"],
+            "forbidden": ["button borders around the labels", "clipped text", "overlapping controls"],
+            "allowed_variations": ["live bed temperature", "live LED and fan state", "theme colors"]
+        },
+        "printer:ui-quick-labels-on": {
+            "description": "Quick on Home after the fixture toggle updates the status readout.",
+            "required": ["FLAG: ON and a live BED value as plain text rows", "FIXTURE LIGHT: ON as a separate button", "visible CLOSE footer"],
+            "forbidden": ["button borders around the labels", "clipped text", "overlapping controls"],
+            "allowed_variations": ["completion toast", "live bed temperature", "theme colors"]
+        },
+        "printer:ui-quick-labels-nested-off": {
+            "description": "Nested Quick menu mixing active buttons, a live label and an unavailable label.",
+            "required": ["FIXTURE NESTED title", "FIXTURE COMMAND and SET FLAG: OFF buttons", "FLAG: OFF and MISSING: ? as plain text rows", "BACK footer"],
+            "forbidden": ["button borders around the labels", "clipped text", "overlapping controls"],
+            "allowed_variations": ["theme colors"]
+        },
+        "printer:ui-quick-labels-nested-on": {
+            "description": "Nested Quick menu after a keep-open fixture command changes a live value.",
+            "required": ["FIXTURE NESTED title", "SET FLAG: ON button", "FLAG: ON and MISSING: ? as plain text rows", "BACK footer"],
+            "forbidden": ["button borders around the labels", "clipped text", "overlapping controls"],
+            "allowed_variations": ["completion toast", "theme colors"]
+        },
+        "printer:ui-quick-actions-pending": {
+            "description": "Quick menu with a fixture toggle waiting for the real G-code dispatcher.",
+            "required": ["FIXTURE LIGHT with a separate PENDING line in the busy button style", "PRINTER BUSY. ACTION QUEUED UNTIL COMMANDS FINISH toast above the dialog", "available unrelated actions and CLOSE footer"],
+            "forbidden": ["overlapping controls", "clipped important content"],
+            "allowed_variations": ["live LED state", "theme colors"]
+        },
+        "printer:ui-quick-actions-completed": {
+            "description": "Quick menu after the queued fixture toggle executed.",
+            "required": ["FIXTURE LIGHT: ON in the available button style", "CLOSE footer"],
+            "forbidden": ["PENDING label", "clipped important content"],
+            "allowed_variations": ["completion toast", "live LED state", "theme colors"]
+        },
+        "printer:ui-quick-actions-print": {
+            "description": "Quick menu over the printing screen with only print-eligible actions.",
+            "required": ["Compact QUICK ACTIONS title", "readable available action buttons", "FLAG: OFF and a live BED value as plain text rows", "generous space around the body and CLOSE footer"],
+            "forbidden": ["POWER command", "overlapping controls", "clipped important content"],
+            "allowed_variations": ["live LED and fan state", "user-configured favorites", "theme colors"]
+        },
         "printer:ui-home":
         {
             "description": "Real-printer normal home screen.",

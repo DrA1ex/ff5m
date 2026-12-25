@@ -2,6 +2,8 @@
 
 This is the low-level runtime reference for Feather. For display selection, operator behavior, and recovery, see [Screen modes and first-party Feather](screens-and-feather.md).
 
+For the Quick Actions grammar, plugin sidecar format, controller and dispatch contracts see [Feather Quick Actions](feather-quick.md).
+
 ## Framework dependency and updates
 
 The UI framework is vendored at `.py/klipper/plugins/ui` from the
