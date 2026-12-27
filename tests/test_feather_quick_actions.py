@@ -342,6 +342,48 @@ class QuickWorkflowTest(unittest.TestCase):
         tap(host, wire)
         self.assertEqual(host.gcode.commands, before)
 
+    def test_defaults_disabled_shows_only_custom_actions_or_an_empty_menu(self):
+        import configparser
+        import tempfile
+        from pathlib import Path
+        from feather.quick.config import load_actions
+        from tests.test_klipper_plugins import configfile
+
+        custom = '''
+[feather_quick user.tools]
+items:
+  menu "TOOLS"
+    command "STATUS"
+      keep_open: yes
+      gcode: STATUS
+    end
+  end
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            for contribution in ('', custom):
+                with self.subTest(custom=bool(contribution)):
+                    host, capture = screen(pro=True)
+                    host.macros['STATUS'] = object()
+                    parser = configparser.RawConfigParser()
+                    parser.read_string('[feather_screen]\nquick_actions_defaults: no\n' + contribution)
+                    cfg = configfile.ConfigWrapper(None, parser, {}, 'feather_screen')
+                    host.quick_actions = load_actions(cfg, manifest=Path(tmp)/'plugins.cfg')
+                    click(host, 44, 138)
+                    self.assertEqual(host._current_dialog(), ScreenDialog.QUICK_ACTIONS)
+                    for key in (Key.LIGHT, Key.AIR, Key.POWER):
+                        self.assertNotIn(action(key).wire_id, host.renderer.shown_actions())
+                    if contribution:
+                        tap(host, action(Key.SUBMENU, (0,)).wire_id)
+                        tap(host, action(Key.MACRO, (0, 0)).wire_id)
+                        self.assertEqual(host.gcode.commands, ['STATUS'])
+                        self.assertEqual(host._current_dialog(), ScreenDialog.QUICK_ACTIONS)
+                        self.assertTrue(capture.latest.has_text('TOOLS'))
+                        tap(host, action(Key.MENU).wire_id)
+                    else:
+                        self.assertTrue(capture.latest.has_text('NO ACTIONS AVAILABLE'))
+                    tap(host, action(Key.CLOSE).wire_id)
+                    self.assertIsNone(host._current_dialog())
+
     def test_independent_wrap_rows_mixed_with_labels_paginate_without_losing_actions(self):
         blocks = """row
 label "BED": { printer.heater_bed.temperature }

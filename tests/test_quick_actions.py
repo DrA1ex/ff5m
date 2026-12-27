@@ -290,6 +290,54 @@ class QuickPluginConfigTest(unittest.TestCase):
     def load(self, cfg='[feather_screen]\n'):
         return load_actions(self.config(cfg), manifest=self.manifest)
 
+    def test_disable_defaults_keeps_append_and_named_groups_without_a_primary_list(self):
+        self.package('tools', '[feather_quick plugin.tools]\nitems: command "PLUGIN": STATUS\n')
+        entries = self.load('''[feather_screen]
+quick_actions_defaults: no
+quick_actions_append:
+  menu "TOOLS"
+    command "POSITION"
+      keep_open: yes
+      gcode: GET_POSITION
+    end
+  end
+[feather_quick user.local]
+items: command "USER": HELP
+''')
+        self.assertEqual([e.label for e in entries], ['TOOLS', 'PLUGIN', 'USER'])
+        self.assertEqual(entries[0].children[0].command, 'GET_POSITION')
+        self.assertTrue(entries[0].children[0].keep_open)
+
+    def test_defaults_flag_only_changes_the_implicit_primary_list(self):
+        for flag, expected in (('yes', ['LIGHT', 'AIR', 'POWER']),
+                               ('no', []), ('false', [])):
+            with self.subTest(flag=flag):
+                cfg = '[feather_screen]\nquick_actions_defaults: %s\n' % flag
+                self.assertEqual([e.kind for e in self.load(cfg)], expected)
+                entries = self.load(cfg + 'quick_actions: LIGHT\n  POSITION | GET_POSITION\n')
+                self.assertEqual([e.label or e.kind for e in entries], ['LIGHT', 'POSITION'])
+
+    def test_invalid_primary_does_not_restore_disabled_defaults(self):
+        with self.assertLogs(level='WARNING'):
+            entries = self.load('[feather_screen]\nquick_actions_defaults: no\n'
+                                'quick_actions: INVALID\nquick_actions_append: command "OK": STATUS\n')
+        self.assertEqual([e.label for e in entries], ['OK'])
+
+    def test_invalid_defaults_flag_logs_and_does_not_prevent_startup(self):
+        from tests.test_klipper_plugins import configfile
+        from types import SimpleNamespace
+        cfg = self.config('[feather_screen]\nquick_actions_defaults: invalid\n'
+                          'quick_actions_append: command "OK": STATUS\n')
+        with self.assertLogs(level='WARNING') as logs:
+            entries = load_actions(cfg, manifest=self.manifest)
+        self.assertIn('quick_actions_defaults', '\n'.join(logs.output))
+        self.assertEqual([e.label or e.kind for e in entries], ['LIGHT', 'AIR', 'POWER', 'OK'])
+        parser = configfile.PrinterConfig.__new__(configfile.PrinterConfig)
+        parser.printer = SimpleNamespace(lookup_objects=lambda: [])
+        parser.deprecated = {}
+        parser.autosave = self.config('')
+        parser.check_unused_options(cfg)
+
     def test_only_overlay_selected_packages_contribute_and_user_entries_survive(self):
         cfg = ('[feather_screen]\nquick_actions_append: command "USER": USER_MACRO\n'
                '[feather_quick user.local]\nitems: label "LOCAL": 1\n')

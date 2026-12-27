@@ -16,7 +16,7 @@ Feather alone owns the display. Use the existing modal stack and screen render t
 
 ## Grammar and contribution order
 
-The primary `[feather_screen] quick_actions` is always the legacy grammar. Its defaults, in order, are LIGHT, AIR, POWER. Other legacy entries use `LABEL | GCODE`. The legacy append grammar also accepts `LABEL | MENU` with following `> LABEL | MACRO` shortcuts, and `LABEL | TOGGLE | STATUS OBJECT | FIELD | ON MACRO | OFF MACRO`. Built-ins are valid only in the primary list. Legacy root entries including a legacy append are limited to eight; each legacy submenu to five shortcuts. A primary list must be nonempty.
+The primary `[feather_screen] quick_actions` is always the legacy grammar. Its defaults, in order, are LIGHT, AIR, POWER. Other legacy entries use `LABEL | GCODE`. The legacy append grammar also accepts `LABEL | MENU` with following `> LABEL | MACRO` shortcuts, and `LABEL | TOGGLE | STATUS OBJECT | FIELD | ON MACRO | OFF MACRO`. Built-ins are valid only in the primary list. Legacy root entries including a legacy append are limited to eight; each legacy submenu to five shortcuts. An explicitly configured primary list must be nonempty. The boolean `quick_actions_defaults` (default `yes`) controls only the implicit defaults; `no` allows a menu with no primary actions, without affecting append or named groups. An explicit valid primary list takes precedence.
 
 The first nonblank line of `quick_actions_append` determines whether that entire contribution uses the block grammar or the legacy grammar; do not mix the two. Named groups always use blocks. Indentation defines the containing INI value, not Quick's nesting: each explicit block ends with `end`. Blank lines are ignored. Keywords are case-insensitive.
 
@@ -36,7 +36,7 @@ The first nonblank line of `quick_actions_append` determines whether that entire
 A label block without a value is a static line. A row or wrap belongs directly to a menu/root; another row, wrap or separator cannot be its immediate child. A child menu may itself contain layout blocks. The entry tree stores layout metadata on actual children rather than creating extra touch paths. Maximum nested menu depth is three. Each contribution accepts at most 128 nonblank lines. Caption sources accept up to 256 printable characters in block syntax; rendered captions (including combined label/value and fallback) accept 1–24 printable characters and are uppercased. Command sources and their rendered commands are limited to 256 characters without control characters; they must begin with a fixed identifier and fit one line. Direct SHUTDOWN and REBOOT are reserved for confirmed POWER. Duplicate fields/invalid fields and duplicate actions in the same list are rejected.
 
 Contribution ordering:
-1. Primary legacy list, then user append; if primary parsing fails, load defaults. If append fails, retain the valid primary.
+1. Primary legacy list, then user append; if primary parsing fails, use the configured default behavior (built-ins or no primary actions). An invalid defaults flag is logged and falls back to `yes`. If append fails, retain the primary.
 2. Named groups from the actual printer configuration, then package sidecars as discovered from the overlay manifest. The first valid group for an ID wins. All surviving named groups are appended in sorted section-ID order, not file or include order. A bad group is logged and skipped independently.
 3. Visibility, conditions and hardware checks are applied during render/touch, not by structurally templating the parser.
 

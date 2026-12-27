@@ -321,10 +321,20 @@ def load_actions(config, macro_env=None, manifest=None):
     """An optional menu contribution must never prevent the printer from starting."""
     templates = QuickTemplates(macro_env)
     try:
-        entries = _primary(config.get("quick_actions", DEFAULT_ACTIONS), templates)
+        use_defaults = config.getboolean("quick_actions_defaults", True)
     except Exception as exc:
-        logging.warning("QUICK: [feather_screen] using default quick_actions: %s", exc)
-        entries = _primary(DEFAULT_ACTIONS, templates)
+        # Consume the invalid optional value so Klipper's unused-option check
+        # does not turn a recoverable Quick configuration error into a startup error.
+        config.get("quick_actions_defaults", "yes")
+        logging.warning("QUICK: [feather_screen] using default quick_actions_defaults: %s", exc)
+        use_defaults = True
+    fallback = DEFAULT_ACTIONS if use_defaults else None
+    try:
+        primary = config.get("quick_actions", fallback)
+        entries = _primary(primary, templates) if primary is not None else []
+    except Exception as exc:
+        logging.warning("QUICK: [feather_screen] using fallback quick_actions: %s", exc)
+        entries = _primary(fallback, templates) if fallback is not None else []
     try:
         entries = _with_append(entries, config.get("quick_actions_append", ""), templates)
     except Exception as exc:

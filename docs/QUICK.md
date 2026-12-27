@@ -161,6 +161,20 @@ quick_actions:
   POSITION | GET_POSITION
 ```
 
+To remove all default shortcuts and use only your own actions, set `quick_actions_defaults: no` (default: `yes`):
+
+```ini
+[feather_screen]
+quick_actions_defaults: no
+quick_actions_append:
+  command "STATUS"
+    keep_open: yes
+    gcode: STATUS
+  end
+```
+
+`quick_actions`, `quick_actions_append`, named groups and plugins continue to work as usual.
+
 To leave the standard menu unchanged use `quick_actions_append` instead. Legacy lists allow at most eight total entries and five shortcuts in a legacy submenu. The newer append blocks and named groups paginate automatically; each contribution accepts up to 128 nonblank lines.
 
 ## Add a separate menu from a plugin
@@ -180,6 +194,6 @@ items:
 
 Only selected user packages are read. The `quick.cfg` file is a regular UTF-8 INI file without BOM; do not include it manually or put macros in it. The optional `when` expression hides the entire group unless true. Give groups unique IDs; they are appended in ID order after the built-in and user entries. You can also define named groups in `user.cfg` on versions supporting them. Restart the printer after installing a package.
 
-Older Forge-X versions without this Quick group support ignore the sidecar; no `[feather_screen]` section is needed in the package. Invalid optional groups are logged and skipped, while an invalid `quick_actions` list falls back to the defaults. If something is missing, check the Klipper log for lines beginning with `QUICK:`.
+Older Forge-X versions without this Quick group support ignore the sidecar; no `[feather_screen]` section is needed in the package. Invalid optional groups and `quick_actions` lists are logged and ignored. If something is missing, check the Klipper log for lines beginning with `QUICK:`.
 
 For plugin installation and recovery see [Extending Forge-X](EXTENDING.md#your-own-klipper-packages). For exact implementation and syntax contracts see [Feather Quick Actions (OpenWiki)](../openwiki/workflows/feather-quick.md).
