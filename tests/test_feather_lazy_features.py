@@ -288,6 +288,28 @@ controller.gcode.respond_raw("// action:forge_x_shutting_down")
 assert controller.renderer.output_frozen
 """)
 
+    def test_print_screen_leaves_model_import_to_the_worker(self):
+        self.run_clean("""
+import sys
+from tests.test_feather_print_preview import DeferredPreviewWorker, FEATHER, PrintState, ScreenPage, _controller
+
+worker = DeferredPreviewWorker()
+controller = _controller('/data/model.gcode', worker)
+controller._setting = lambda name, default=None: default
+controller.print_state = PrintState.IDLE
+controller.page = ScreenPage.UPDATE_NOTIFICATION
+controller.debug = False
+controller.toast_until, controller.toast_message = 0, ''
+controller.update_notification = FEATHER.ForgeXUpdateNotification(controller, None)
+controller._change_print_state(PrintState.PREPARING, 'printing')
+assert controller.page == ScreenPage.PRINTING
+assert 'print.cancel' in controller.renderer.shown_actions()
+assert 'feather.model_preview' not in sys.modules
+controller.reactor.flush_callbacks()
+assert 'feather.model_preview' not in sys.modules
+assert len(worker.submitted) == 1
+""")
+
     def test_model_preview_first_open_loads_only_the_requested_layout(self):
         for mode in ("lab", "file", "print"):
             with self.subTest(mode=mode):
@@ -319,7 +341,7 @@ with tempfile.TemporaryDirectory() as directory:
         controller._open_selected_model_preview()
     else:
         controller._open_print_model_preview()
-    assert 'feather.model_preview' in sys.modules
+    assert 'feather.model_preview' not in sys.modules
     assert 'ff5m_ui.model_preview.common' in sys.modules
     wanted = 'page' if mode == 'lab' else 'print_page'
     other = 'print_page' if mode == 'lab' else 'page'

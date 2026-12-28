@@ -6,11 +6,12 @@
 
 import pathlib
 import shlex
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from tests.test_feather_model_preview import Controller, PAGE, Session
+from tests.test_feather_model_preview import Controller, PAGE, Session, capture_models
 from tests.test_feather_screen import FEATHER, StatusObject
 from feather.screen.pages.printing import PrintingPagesMixin
 from feather.screen.pages.files import FileBrowserPagesMixin
@@ -91,9 +92,7 @@ class LazyLiveController(ModelPreviewEntryMixin, LiveController):
 
 class PrintModelPreviewTest(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch("feather.model_preview.ModelPreview", Session)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.models = capture_models(self)
         self.controller = LazyLiveController()
         self.controller._open_print_model_preview()
         self.state = self.controller.model_preview
@@ -145,7 +144,7 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.assertEqual(len(self.controller.renderer.capture.submitted) - submitted, 1)
         self.controller.file_worker.finish(0)
         self.tick(self.controller.reactor.now)
-        self.assertEqual(self.state["session"].frames[-1][0], 150)
+        self.assertEqual(self.models[-1].frames[-1][0], 150)
 
     def test_display_receipts_send_latest_drag_position_at_100_fps(self):
         track = self.track(PreviewRoute.YAW_JOYSTICK)
@@ -268,11 +267,11 @@ class PrintModelPreviewTest(unittest.TestCase):
 
     def test_preview_and_motion_z_use_the_same_complete_slider(self):
         from ui import Slider
-        from ff5m_ui.move.joystick.page import PAGE as joystick_page
+        from ff5m_ui.move.joystick.page import create_page as create_joystick_page
 
         refs = PAGE.common_ui.PreviewRef
         controls = [self.state["page_tree"].node(ref) for ref in (refs.YAW_PAD, refs.TILT_PAD)]
-        controls.append(joystick_page.node("z.panel"))
+        controls.append(create_joystick_page().node("z.panel"))
         self.assertTrue(all(type(control) is Slider for control in controls))
         frame = self.controller.renderer.capture.latest
         for ref in (refs.YAW_PAD, refs.TILT_PAD):
@@ -309,7 +308,7 @@ class PrintModelPreviewTest(unittest.TestCase):
 
     def test_model_follows_layers_and_updates_live_information(self):
         next_tick = self.tick(self.initial_tick)
-        session = self.state["session"]
+        session = self.models[-1]
         self.assertEqual(session.frames[-1][1], round(57 * 0.2))
         image = self.state["page_tree"].rect(PAGE.common_ui.PreviewRef.IMAGE)
         self.assertEqual(session.viewport, (image.width, image.height))
@@ -325,21 +324,21 @@ class PrintModelPreviewTest(unittest.TestCase):
 
     def test_layer_drag_overrides_live_progress_without_reopening_session(self):
         next_tick = self.tick(self.initial_tick)
-        session = self.state["session"]
+        session = self.models[-1]
         track = self.track(PreviewRoute.LAYER_JOYSTICK)
         self.touch(PreviewRoute.LAYER_JOYSTICK, "begin", (track.center_x, track.bottom))
         self.touch(PreviewRoute.LAYER_JOYSTICK, "end", (track.center_x, track.bottom))
         self.tick(self.controller.reactor.now)
         self.assertEqual(session.frames[-1][1], 1)
         self.assertTrue(session.hide_pending[-1])
-        self.assertIs(self.state["session"], session)
+        self.assertEqual(self.models, [session])
         self.assertTrue(self.controller.renderer.capture.latest.has_text("1/57"))
         self.controller.print_stats.status["info"]["current_layer"] = 5
         self.touch(PreviewRoute.LAYER_JOYSTICK, "begin", (track.center_x, track.y))
         self.touch(PreviewRoute.LAYER_JOYSTICK, "end", (track.center_x, track.y))
         self.tick(self.controller.reactor.now)
         self.assertEqual(session.frames[-1][1], session.layers)
-        self.assertIs(self.state["session"], session)
+        self.assertEqual(self.models, [session])
 
     def test_live_status_keeps_the_innermost_steps_of_a_long_path(self):
         next_tick = self.tick(self.initial_tick)
@@ -407,7 +406,7 @@ class PrintModelPreviewTest(unittest.TestCase):
                 self.assertEqual(self.state["yaw"], angle)
                 self.touch(PreviewRoute.YAW_JOYSTICK, "end", position)
                 next_tick = self.tick(self.state["frame_at"])
-                self.assertEqual(self.state["session"].frames[-1][0], angle)
+                self.assertEqual(self.models[-1].frames[-1][0], angle)
                 self.tick(next_tick + 1)
                 self.assertEqual(self.state["yaw"], angle)
                 self.assertEqual(self.state["pitch"], 30)
@@ -416,7 +415,7 @@ class PrintModelPreviewTest(unittest.TestCase):
 
     def test_static_view_does_not_redraw_until_a_physical_layer_changes(self):
         next_tick = self.tick(self.initial_tick)
-        session = self.state["session"]
+        session = self.models[-1]
         self.controller.print_stats.status["info"]["current_layer"] = 2.001
         self.tick(next_tick)
         self.assertEqual(len(session.frames), 1)
@@ -429,7 +428,7 @@ class PrintModelPreviewTest(unittest.TestCase):
             self.assertEqual(self.state["pitch"], angle)
             self.touch(PreviewRoute.PITCH_JOYSTICK, "end", position)
             self.tick(self.state["frame_at"])
-            self.assertEqual(self.state["session"].pitches[-1], angle)
+            self.assertEqual(self.models[-1].pitches[-1], angle)
             self.assertEqual(self.state["yaw"], 0)
 
     def test_lost_release_preserves_camera_and_both_knob_positions(self):
@@ -500,8 +499,8 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.controller._handle_model_preview_action("model.reset")
         self.assertEqual(self.knobs(), initial)
         self.tick(self.state["frame_at"])
-        self.assertEqual(self.state["session"].frames[-1][0], 0)
-        self.assertEqual(self.state["session"].pitches[-1], 30)
+        self.assertEqual(self.models[-1].frames[-1][0], 0)
+        self.assertEqual(self.models[-1].pitches[-1], 30)
         self.controller._open_print_model_preview()
         self.state = self.controller.model_preview
         self.assertEqual(self.knobs(), initial)
@@ -516,8 +515,8 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.assertLess(yaw.x + yaw.width // 2, self.track(PreviewRoute.YAW_JOYSTICK).center_x)
         self.assertGreater(tilt.y + tilt.height // 2, self.track(PreviewRoute.PITCH_JOYSTICK).center_y)
         self.tick(self.initial_tick)
-        self.assertEqual(self.state["session"].frames[-1][0], -90)
-        self.assertEqual(self.state["session"].pitches[-1], -30)
+        self.assertEqual(self.models[-1].frames[-1][0], -90)
+        self.assertEqual(self.models[-1].pitches[-1], -30)
         self.controller._handle_model_preview_action("model.style.0")
         self.assertEqual(self.knobs(), [yaw, tilt])
 
@@ -536,8 +535,8 @@ class PrintModelPreviewTest(unittest.TestCase):
                            (tilt.center_x, tilt.y if sign > 0 else tilt.bottom))
                 self.assertEqual(self.knobs(), initial_knobs)
                 self.tick(self.state["frame_at"])
-                self.assertEqual(self.state["session"].frames[-1][0], sign * 150)
-                self.assertEqual(self.state["session"].pitches[-1], sign * 70)
+                self.assertEqual(self.models[-1].frames[-1][0], sign * 150)
+                self.assertEqual(self.models[-1].pitches[-1], sign * 70)
                 self.controller._handle_model_preview_action("model.reset")
                 self.assertEqual(self.state["yaw"], sign * 150)
                 self.assertEqual(self.state["pitch"], sign * 70)
@@ -555,7 +554,7 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.assertEqual(self.tick(102, finish=False), self.controller.reactor.NEVER)
         self.controller.file_worker.finish(0)
         self.tick(102)
-        session = self.state["session"]
+        session = self.models[-1]
         self.assertEqual(session.frames, [(0, round(57 * .2)), (0, round(57 * .2))])
         self.assertEqual(session.pitches, [30, -70])
         self.tick(103)
@@ -574,7 +573,7 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.assertIs(timer, self.state["render_timer"])
         self.assertEqual(deadline, now)
         self.tick(now)
-        self.assertEqual([yaw for yaw, _layers in self.state["session"].frames], [0, 150])
+        self.assertEqual([yaw for yaw, _layers in self.models[-1].frames], [0, 150])
 
     def read_touch_events(self, lines):
         events = typer_events(self.controller.renderer.decode_action, *lines)
@@ -599,7 +598,7 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.assertEqual(len(self.controller.file_worker.submitted), 1)
         self.controller.file_worker.finish(0)
         self.tick(self.controller.reactor.now)
-        self.assertEqual(self.state["session"].frames[-1][0], 150)
+        self.assertEqual(self.models[-1].frames[-1][0], 150)
 
     def test_slider_bursts_preserve_receipt_and_gesture_order(self):
         yaw = self.controller.renderer._wire_action(PreviewAction(PreviewRoute.YAW_JOYSTICK))
@@ -671,9 +670,9 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.controller.file_worker.finish(1)
         self.assertEqual(self.controller.reactor.updates[-1][1], initial + .005)
         self.tick(initial + .005)
-        self.assertEqual([yaw for yaw, _layers in self.state["session"].frames], [0, -150, 0])
+        self.assertEqual([yaw for yaw, _layers in self.models[-1].frames], [0, -150, 0])
         self.tick(self.state["frame_at"])
-        self.assertEqual(len(self.state["session"].frames), 3)
+        self.assertEqual(len(self.models[-1].frames), 3)
 
     def test_wake_gesture_and_modal_input_do_not_rotate(self):
         self.controller._wake_if_dimmed.return_value = True
@@ -687,6 +686,19 @@ class PrintModelPreviewTest(unittest.TestCase):
         self.assertEqual(self.state["yaw"], 0)
         self.assertIsNone(self.state["touch_action"])
 
+    def test_missing_model_module_can_still_display_the_embedded_thumbnail(self):
+        from feather.previews import decode_fxi1
+        from tests.test_feather_print_preview import _preview_fixture_blob
+
+        image = decode_fxi1(_preview_fixture_blob())
+        image["bounds"] = (18, 20)
+        with mock.patch.dict(sys.modules, {"feather.model_preview": None}), \
+                mock.patch("feather.previews.load_preview", return_value=image):
+            self.tick(self.initial_tick)
+            self.assertIsNone(self.state["error"])
+            self.assertTrue(self.state["blob"])
+            self.assertFalse(self.models)
+
     def test_failed_live_model_uses_one_thumbnail_and_follows_progress_after_resume(self):
         from feather.previews import decode_fxi1
         from tests.test_feather_print_preview import _preview_fixture_blob
@@ -699,7 +711,7 @@ class PrintModelPreviewTest(unittest.TestCase):
             first = self.state["blob"]
             self.assertTrue(first)
             self.assertIsNone(self.state["error"])
-            self.assertIsNone(self.state["session"])
+            self.assertTrue(self.models[0].cancelled)
             self.controller._change_print_state(PrintState.PAUSED, "paused")
             self.tick(self.initial_tick + 1)
             self.controller._change_print_state(PrintState.PRINTING, "printing")
@@ -712,13 +724,14 @@ class PrintModelPreviewTest(unittest.TestCase):
 
     def test_pause_resume_keep_view_and_back_closes_it_for_current_print_state(self):
         self.tick(self.initial_tick)
-        session = self.state["session"]
+        session = self.models[-1]
         self.controller.print_stats.status["state"] = "paused"
         self.controller._change_print_state(PrintState.PAUSED, "paused")
         self.assertEqual(self.controller.page, ScreenPage.PRINT_PREVIEW)
         self.controller.print_stats.status["state"] = "printing"
         self.controller._change_print_state(PrintState.PRINTING, "printing")
-        self.assertIs(self.controller.model_preview["session"], session)
+        self.assertFalse(session.cancelled)
+        self.assertEqual(self.models, [session])
         self.controller.print_stats.status["state"] = "paused"
         self.controller._change_print_state(PrintState.PAUSED, "paused")
         self.controller._go_back()
@@ -729,7 +742,7 @@ class PrintModelPreviewTest(unittest.TestCase):
 
     def test_completion_closes_preview_before_showing_the_result(self):
         self.tick(self.initial_tick)
-        session = self.state["session"]
+        session = self.models[-1]
         self.controller.print_stats.status["state"] = "complete"
         self.controller._change_print_state(PrintState.IDLE, "complete")
         self.assertEqual(self.controller.page, ScreenPage.IDLE_HOME)
@@ -792,9 +805,7 @@ class LazyFileController(ModelPreviewEntryMixin, FileController):
 
 class PreviewOnTheLoopTest(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch("feather.model_preview.ModelPreview", Session)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.models = capture_models(self)
         self.controller = LazyLiveController()
         self.controller.renderer = FEATHER.FeatherRenderer()
         self.typer = TyperLoop(self.controller.renderer)
@@ -810,8 +821,10 @@ class PreviewOnTheLoopTest(unittest.TestCase):
             state = controller.model_preview
             controller.reactor.now = state["render_timer"][1]
             controller._model_preview_frame_tick(controller.reactor.now)
+            self.assertFalse(self.models)
             controller.file_worker.finish(len(controller.file_worker.submitted) - 1)
             self.assertTrue(self.typer.drew("--batch image "))
+            self.assertEqual(len(self.models), 1)
             yaw = state["places"][PAGE.common_ui.PreviewRef.YAW_PAD][1]
             wire = controller.renderer._wire_action(PreviewAction(PreviewRoute.YAW_JOYSTICK))
             self.typer.take(lambda events: False, timeout=0.2)
@@ -875,9 +888,7 @@ class PrintConfirmationOnTheLoopTest(unittest.TestCase):
 
 class SelectedFileModelPreviewTest(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch("feather.model_preview.ModelPreview", Session)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.models = capture_models(self)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = pathlib.Path(folder.name) / "part.gcode"
@@ -1002,13 +1013,13 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
     def test_file_preview_honors_configured_type_without_exposing_mode_buttons(self):
         self.controller._setting = lambda name, default=None: "SOLID" if name == "feather_preview_type" else default
         state = self.open()
-        self.assertEqual(PAGE.model_runtime.MODEL_STYLES[state["settings"][0]], "SOLID")
+        self.assertEqual(PAGE.previews.MODEL_STYLES[state["settings"][0]], "SOLID")
         self.controller.params.set_value.assert_not_called()
         self.controller.file_worker.finish(0)
         self.controller.reactor.now = state["frame_at"]
         self.controller._model_preview_frame_tick(state["frame_at"])
         self.controller.file_worker.finish(1)
-        self.assertEqual(state["session"].settings[0], state["settings"][0])
+        self.assertEqual(self.models[-1].settings[0], state["settings"][0])
 
     def test_selected_file_falls_back_to_an_opaque_thumbnail_without_retrying_model(self):
         from feather.previews import decode_fxi1
@@ -1068,7 +1079,7 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
         refs, keys = PAGE.common_ui.PreviewRef, PAGE.common_ui.PreviewState
         self.assertEqual(page.state[keys.LAYER_FRACTION], 1.0)
         self.assertEqual(page.state[keys.FILE_LAYERS], "57/57")
-        session = state["session"]
+        session = self.models[-1]
         track = page.node(refs.LAYER_PAD).track_bounds(page.rect(refs.LAYER_PAD))
         wire = self.controller.renderer._wire_action(PreviewAction(PreviewRoute.LAYER_JOYSTICK))
 
@@ -1086,7 +1097,7 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
         self.controller._model_preview_frame_tick(self.controller.reactor.now)
         self.controller.file_worker.finish(3)
         self.assertEqual([frame[1] for frame in session.frames], [57, 1, 57])
-        self.assertIs(state["session"], session)
+        self.assertEqual(self.models, [session])
         self.assertEqual(page.state[keys.FILE_LAYERS], "57/57")
 
     def test_file_details_and_full_model_do_not_depend_on_current_print_progress(self):
@@ -1103,7 +1114,7 @@ class SelectedFileModelPreviewTest(unittest.TestCase):
         self.controller.reactor.now = state["frame_at"]
         self.controller._model_preview_frame_tick(state["frame_at"])
         self.controller.file_worker.finish(1)
-        self.assertEqual(state["session"].frames[-1][1], Session.layers)
+        self.assertEqual(self.models[-1].frames[-1][1], Session.layers)
         self.assertEqual(state["printed"], Session.layers)
         self.controller._run_script.assert_not_called()
 

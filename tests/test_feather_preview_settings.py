@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tests.test_feather_workflows import base_controller
-from tests.test_feather_model_preview import Session, Reactor
+from tests.test_feather_model_preview import Reactor, capture_models
 from tests.test_feather_print_preview import DeferredPreviewWorker
 from tests.test_mod_params import MOD_PARAMS, ROOT
 from tests.feather_render_test_helper import RenderCapture, touchable_actions
@@ -85,9 +85,7 @@ class PreviewSettingsTest(unittest.TestCase):
         controller.last_action_time, controller.command_depth = -100, 0
         controller.selected_file = FileEntry(self.path.name, str(self.path), size=self.path.stat().st_size)
         self.controller = controller
-        patcher = mock.patch("feather.model_preview.ModelPreview", Session)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.models = capture_models(self)
         controller._open_selected_model_preview()
         self.state = controller.model_preview
         self.feature = controller.feature_manager.peek("model_preview")
@@ -224,7 +222,7 @@ class PreviewSettingsTest(unittest.TestCase):
 
     def test_style_selection_uses_the_mod_editor_and_changes_only_on_apply(self):
         self.load_frame()
-        session = self.state["session"]
+        session = self.models[-1]
         feature = self.open_settings()
         self.edit("type")
         self.assertEqual(self.controller.page, ScreenPage.PARAMETER_OPTIONS)
@@ -266,13 +264,13 @@ class PreviewSettingsTest(unittest.TestCase):
 
     def test_unprinted_layers_setting_is_persisted_without_reopening_geometry(self):
         self.load_frame()
-        session = self.state["session"]
+        session = self.models[-1]
         self.assertTrue(session.hide_pending[-1])
         self.open_settings()
         self.edit("pending")
         self.option("FADED")
         self.assertFalse(self.state["hide_pending"])
-        self.assertIs(self.state["session"], session)
+        self.assertEqual(self.models, [session])
         self.tap("nav.back")
         self.feature._model_preview_frame_tick(self.controller.reactor.now)
         self.controller.file_worker.finish(len(self.controller.file_worker.submitted) - 1)
@@ -354,7 +352,7 @@ class PreviewSettingsTest(unittest.TestCase):
 
     def test_storage_failure_preserves_the_running_preview_and_allows_retry(self):
         self.load_frame()
-        session, settings = self.state["session"], self.state["settings"]
+        session, settings = self.models[-1], self.state["settings"]
         feature = self.open_settings()
         self.edit("fit")
         self.option("VIEW", apply=False)
@@ -363,7 +361,8 @@ class PreviewSettingsTest(unittest.TestCase):
                 feature._handle_mod_action("mod.apply")
         self.assertFalse(feature.mod_update_pending)
         self.assertEqual(self.state["settings"], settings)
-        self.assertIs(self.state["session"], session)
+        self.assertFalse(session.cancelled)
+        self.assertEqual(self.models, [session])
         self.tap("mod.apply")
         self.assertTrue(self.state["settings"][4])
 
@@ -377,13 +376,14 @@ class PreviewSettingsTest(unittest.TestCase):
         self.tap("nav.back")
         self.assertTrue(any(timer is self.state["monitor_timer"] for timer, when in self.controller.reactor.updates))
         self.feature._model_preview_frame_tick(self.controller.reactor.now)
-        session = self.state["session"]
+        self.assertFalse(self.models)
         self.open_settings()
         batches = len(self.capture.batches)
         self.controller.file_worker.finish(len(self.controller.file_worker.submitted) - 1)
         self.assertEqual(len(self.capture.batches), batches)
         self.tap("nav.back")
-        self.assertIs(self.state["session"], session)
+        self.assertEqual(len(self.models), 1)
+        self.assertFalse(self.models[0].cancelled)
 
     def test_density_parameters_are_style_specific_and_use_shared_editors(self):
         feature = self.open_settings()
@@ -405,7 +405,7 @@ class PreviewSettingsTest(unittest.TestCase):
 
     def test_cache_toggle_and_resolution_changes_retire_the_previous_session(self):
         self.load_frame()
-        session = self.state["session"]
+        session = self.models[-1]
         self.open_settings()
         self.edit("cache")
         self.assertFalse(self.state["use_cache"])
@@ -464,7 +464,7 @@ class PreviewSettingsTest(unittest.TestCase):
         self.load_frame()
         self.open_settings()
         self.edit("scale")
-        session = self.state["session"]
+        session = self.models[-1]
         self.controller._show_page(ScreenPage.FILE_CONFIRM)
         self.assertIsNone(self.controller.model_preview)
         self.assertTrue(session.cancelled)
@@ -496,38 +496,28 @@ class PreviewSettingsTest(unittest.TestCase):
         self.assertEqual(self.controller.page, ScreenPage.PRINTING)
 
     def test_fit_change_during_an_inflight_frame_renders_the_new_fit_after_return(self):
-        class FitSession(Session):
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, **kwargs)
-                self.fits = []
-
-            def render(self, *args, **kwargs):
-                self.fits.append(self.settings[4])
-                return super().render(*args, **kwargs)
-
-        with mock.patch("feather.model_preview.ModelPreview", FitSession):
-            self.controller.file_worker.finish(0)
-            self.controller.reactor.now += 0.1
-            self.feature._model_preview_frame_tick(self.controller.reactor.now)
-            session = self.state["session"]
-            self.open_settings()
-            self.edit("fit")
-            self.option("VIEW")
-            self.tap("nav.back")
-            self.controller.file_worker.finish(len(self.controller.file_worker.submitted) - 1)
-            self.controller.reactor.now += 0.1
-            self.feature._model_preview_frame_tick(self.controller.reactor.now)
-            self.controller.file_worker.finish(len(self.controller.file_worker.submitted) - 1)
+        self.controller.file_worker.finish(0)
+        self.controller.reactor.now += 0.1
+        self.feature._model_preview_frame_tick(self.controller.reactor.now)
+        self.open_settings()
+        self.edit("fit")
+        self.option("VIEW")
+        self.tap("nav.back")
+        self.controller.file_worker.finish(len(self.controller.file_worker.submitted) - 1)
+        session = self.models[-1]
+        self.controller.reactor.now += 0.1
+        self.feature._model_preview_frame_tick(self.controller.reactor.now)
+        self.controller.file_worker.finish(len(self.controller.file_worker.submitted) - 1)
         self.assertEqual(session.fits, [False, True])
-        self.assertIs(self.state["session"], session)
+        self.assertEqual(self.models, [session])
 
     def test_stale_worker_completion_cannot_publish_after_a_style_change(self):
         self.controller.file_worker.finish(0)
         self.controller.reactor.now += 0.1
         self.feature._model_preview_frame_tick(self.controller.reactor.now)
         work, ready = self.controller.file_worker.submitted[-1]
-        old = self.state["session"]
         blob = work()
+        old = self.models[-1]
         self.open_settings()
         self.style("MODEL_EDGES")
         ready(blob, None)

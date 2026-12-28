@@ -373,6 +373,21 @@ class PrintStatusUpdateTest(unittest.TestCase):
 
 
 class PrintPreviewLayoutTest(unittest.TestCase):
+    def test_file_open_and_quick_changes_reuse_the_prepared_print_page(self):
+        controller = _controller("/data/part.gcode", DeferredPreviewWorker())
+        page = printing_ui.get_page()
+        setting = controller._setting
+        with mock.patch.object(PRINTING_PAGE, "create_page", wraps=PRINTING_PAGE.create_page) as build:
+            for enabled in (False, True, False, True):
+                controller._setting = lambda name, default=None: (
+                    enabled if name == "feather_quick_on_print" else setting(name, default))
+                controller._render_screen()
+                self.assertIs(controller._printing_page(), page)
+                self.assertEqual("nav.quick" in controller.renderer.shown_actions(), enabled)
+                self.assertEqual(controller.capture.latest.text("ELAPSED").x, 75 if enabled else 20)
+                self.assertEqual(page.rect(printing_ui.PrintingRef.PREVIEW_BOX), printing_ui.PREVIEW_BOX)
+            build.assert_not_called()
+
     def test_preview_decode_starts_after_the_page_frame_unless_cancelled(self):
         worker = DeferredPreviewWorker()
         controller = _controller("/data/part.gcode", worker)
@@ -409,15 +424,15 @@ class PrintPreviewLayoutTest(unittest.TestCase):
                 controller = _controller(path, worker)
                 controller._render_screen()
                 controller.reactor.flush_callbacks()
-                box = printing_ui.rect(printing_ui.PrintingRef.PREVIEW_BOX)
+                box = printing_ui.get_page().rect(printing_ui.PrintingRef.PREVIEW_BOX)
                 worker.finish(0)
             finally:
                 pathlib.Path(path).unlink()
 
-        self.assertEqual(printing_ui.rect(printing_ui.PrintingRef.PREVIEW_BOX), box)
+        self.assertEqual(printing_ui.get_page().rect(printing_ui.PrintingRef.PREVIEW_BOX), box)
         drawing = "\n".join(controller.batches[-1])
         self.assertIn("--batch image ", drawing)
-        panel_x = printing_ui.rect(printing_ui.PrintingRef.PREVIEW).x
+        panel_x = printing_ui.get_page().rect(printing_ui.PrintingRef.PREVIEW).x
         for command in controller.batches[-1]:
             match = re.match(r"--batch (?:fill|stroke|text|image) -p (\d+) (\d+)", command)
             self.assertIsNotNone(match, command)
@@ -523,7 +538,7 @@ class PrintPreviewLayoutTest(unittest.TestCase):
         controller._update_print_progress(101)
         drawing = "\n".join(controller.batches[0])
         self.assertIn('50%', drawing)
-        track = printing_ui.rect(printing_ui.PrintingRef.PROGRESS)
+        track = printing_ui.get_page().rect(printing_ui.PrintingRef.PROGRESS)
         self.assertIn("stroke -p %d %d" % (track.x, track.y), drawing)
 
     def test_page_keeps_controls_left_and_panel_right(self):
@@ -532,7 +547,7 @@ class PrintPreviewLayoutTest(unittest.TestCase):
         controller.reactor.flush_callbacks()
         drawing = "\n".join(controller.batches[0])
 
-        panel = printing_ui.rect(printing_ui.PrintingRef.PREVIEW)
+        panel = printing_ui.get_page().rect(printing_ui.PrintingRef.PREVIEW)
         panel_x, panel_y, panel_width, panel_height = panel.as_tuple()
         self.assertIn(
             "fill -p %d %d -s %d %d" % (
@@ -550,7 +565,7 @@ class PrintPreviewLayoutTest(unittest.TestCase):
                 action)
         filename = [line for line in drawing.splitlines()
                     if "missing.gcode" in line][0]
-        details = printing_ui.rect(printing_ui.PrintingRef.DETAILS)
+        details = printing_ui.get_page().rect(printing_ui.PrintingRef.DETAILS)
         self.assertLessEqual(int(re.search(
             r"--max-width (\d+)", filename).group(1)) + details.x,
             panel_x - 12)
@@ -576,7 +591,7 @@ class PrintPreviewLayoutTest(unittest.TestCase):
 
         controller._update_print_progress(100)
 
-        panel_x = printing_ui.rect(printing_ui.PrintingRef.PREVIEW).x
+        panel_x = printing_ui.get_page().rect(printing_ui.PrintingRef.PREVIEW).x
         for batch in controller.batches:
             for command in batch:
                 match = re.match(
@@ -593,6 +608,51 @@ class PrintPreviewLayoutTest(unittest.TestCase):
 
 
 class PrintPreviewLifecycleTest(unittest.TestCase):
+    def test_missing_model_module_uses_thumbnail_or_finishes_without_preview(self):
+        for path, status in (("/data/model.gcode", "ready"), ("/data/no-preview.gcode", "failed")):
+            with self.subTest(path=path), PreviewHelper(), mock.patch.dict(sys.modules, {"feather.model_preview": None}):
+                worker = DeferredPreviewWorker()
+                controller = _controller(path, worker)
+                controller._setting = lambda name, default=None: default
+                controller._render_screen()
+                controller.reactor.flush_callbacks()
+                worker.finish(0)
+                worker.finish(1)
+                self.assertEqual(controller._gcode_preview["status"], status)
+                self.assertIsNone(controller._gcode_preview_loader_timer)
+                self.assertIn("print.cancel", controller.renderer.shown_actions())
+
+    def test_cancel_before_model_worker_starts_never_opens_a_session(self):
+        worker = DeferredPreviewWorker()
+        controller = _controller("/data/model.gcode", worker)
+        controller._setting = lambda name, default=None: default
+        with mock.patch("feather.model_preview.ModelPreview") as factory:
+            controller._render_screen()
+            controller.reactor.flush_callbacks()
+            controller._cancel_gcode_preview()
+            worker.finish(0)
+            factory.assert_not_called()
+            self.assertIsNone(controller._gcode_preview)
+
+    def test_cancel_while_opening_model_prevents_render_and_fallback(self):
+        worker = DeferredPreviewWorker()
+        controller = _controller("/data/model.gcode", worker)
+        controller._setting = lambda name, default=None: default
+        model = mock.Mock()
+
+        def open_model(*args, **kwargs):
+            controller._cancel_gcode_preview()
+            return model
+
+        with mock.patch("feather.model_preview.ModelPreview", side_effect=open_model) as factory:
+            controller._render_screen()
+            controller.reactor.flush_callbacks()
+            worker.finish(0)
+            factory.assert_called_once()
+            model.render.assert_not_called()
+            self.assertIsNone(controller._gcode_preview)
+            self.assertEqual(len(worker.submitted), 1)
+
     def test_model_preview_is_default_and_runs_only_on_worker_at_layer_update_cadence(self):
         worker = DeferredPreviewWorker()
         worker.submit_write = mock.Mock(return_value=True)
@@ -626,13 +686,14 @@ class PrintPreviewLifecycleTest(unittest.TestCase):
             controller.reactor.flush_callbacks()
             self.assertEqual(len(worker.submitted), 1)
             session.render.assert_not_called()
+            factory.assert_not_called()
+            worker.finish(0)
             factory.assert_called_once()
             args, kwargs = factory.call_args
-            self.assertEqual(args[:4], ("/data/model.gcode",
-                model_preview.model_settings(controller._setting), width, height))
+            self.assertEqual((args[0], args[2], args[3]), ("/data/model.gcode", width, height))
+            self.assertEqual(args[1][:5], (0, 256, 55, 20, True))
             self.assertFalse(kwargs["use_cache"])
             self.assertTrue(kwargs["keep_resident"])
-            worker.finish(0)
             self.assertEqual(session.render.call_args[0][0], 55)
             self.assertEqual(session.render.call_args[1],
                              {"scale": 1.5, "layer_fraction": .5, "hide_pending": False})
@@ -996,7 +1057,7 @@ class PrintPreviewLifecycleTest(unittest.TestCase):
             command for batch in controller.batches for command in batch]
         image = next(command for command in commands
                      if command.startswith("--batch image "))
-        box = printing_ui.rect(printing_ui.PrintingRef.PREVIEW_BOX)
+        box = printing_ui.get_page().rect(printing_ui.PrintingRef.PREVIEW_BOX)
         self.assertIn("-p %d %d" % (
             box.x + (box.width - width) // 2,
             box.y + (box.height - height) // 2), image)

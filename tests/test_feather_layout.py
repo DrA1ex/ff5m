@@ -516,9 +516,21 @@ class PrintingLayoutTest(unittest.TestCase):
                 (0, 0))
 
     # The pages are laid out of their own: the shared page the screen shows keeps no layout once the screen
-    # arranges it (printing.rect lays one out for the same reason).
+    # arranges it.
     def test_printing_page_composition_is_spacing_driven(self):
         self._assert_composition(create_printing_page())
+
+    def test_compact_printing_page_shows_the_whole_quick_label(self):
+        for width, height in ((640, 400), (720, 420)):
+            with self.subTest(width=width):
+                page = create_printing_page(Rect(0, 0, width, height))
+                renderer = FeatherRenderer()
+                frame = RenderFrame(page.draw(renderer), renderer)
+                button = next(box for box in renderer.hitboxes if box.action == "nav.quick")
+                letters = [text.value for text in frame.texts
+                           if text.x == button.x + button.width // 2
+                           and button.y <= text.y < button.y + button.height]
+                self.assertEqual(letters, list("QUICK"))
 
     def test_smaller_viewport_reflows_proportional_regions(self):
         reference = create_printing_page()

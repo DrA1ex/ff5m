@@ -15,6 +15,8 @@ from .state import PrintingState
 
 _LAZY_EXPORTS = {
     "PREVIEW_IMAGE_PADDING": "page",
+    "PREVIEW_BOX": "page",
+    "set_quick": "page",
     "PrintingRef": "page",
 }
 
@@ -27,23 +29,8 @@ def _page_module():
     return importlib.import_module(name)
 
 
-def get_page(show_quick=True):
-    module = _page_module()
-    return module.PAGE if show_quick else module.plain_page()
-
-
-_GEOMETRY = []
-
-
-def rect(ref):
-    """Where ref lies on the printing page. The shown page has no layout of its own
-    while the frame loop arranges it, and these places do not move with its values,
-    so a page laid out once answers."""
-    if not _GEOMETRY:
-        page = _page_module().create_page()
-        page.prepare_layout()
-        _GEOMETRY.append(page)
-    return _GEOMETRY[0].rect(ref)
+def get_page():
+    return _page_module().PAGE
 
 
 def __getattr__(name):
@@ -52,5 +39,5 @@ def __getattr__(name):
 
 __all__ = (
     "PREVIEW_IMAGE_PADDING", "PrintingAction", "PrintingRef",
-    "PrintingRoute", "PrintingState", "get_page", "rect",
+    "PrintingRoute", "PrintingState", "get_page", "PREVIEW_BOX", "set_quick",
 )

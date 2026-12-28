@@ -106,6 +106,54 @@ def show_print(host, page=ScreenPage.PRINTING):
 
 
 class HomeQuickTouchTest(unittest.TestCase):
+    def test_print_opens_with_its_configured_inset_without_reapplying_styles(self):
+        from ff5m_ui.printing import page as printing
+
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), mock.patch.object(printing, "PAGE", printing.create_page()):
+                host, capture = screen(state="printing", print_quick=enabled)
+                host._prepare_print_layout()
+                page = host._printing_page()
+                self.assertEqual(page.rect(printing.PrintingRef.ELAPSED).x, 75 if enabled else 20)
+                self.assertEqual(page.resolve_action("nav.quick") is not None, enabled)
+                with mock.patch.object(page.styles, "apply", wraps=page.styles.apply) as apply:
+                    show_print(host)
+                    self.assertIs(host._printing_page(), page)
+                    self.assertEqual(capture.latest.text("ELAPSED").x, 75 if enabled else 20)
+                    self.assertEqual(quick_hitbox(host) is not None, enabled)
+                    apply.assert_not_called()
+
+    def test_quick_changed_on_home_is_ready_before_entering_print(self):
+        from ff5m_ui.printing import page as printing
+
+        with mock.patch.object(printing, "PAGE", printing.create_page()):
+            host, capture = screen(state="printing")
+            host.params.variables[QUICK_ON_PRINT] = False
+            frames = len(capture.submitted)
+            host._quick_settings_changed()
+            self.assertEqual(len(capture.submitted), frames)
+            page = host._printing_page()
+            with mock.patch.object(page.styles, "apply", wraps=page.styles.apply) as apply:
+                host._quick_settings_changed()
+                show_print(host)
+                self.assertIsNone(quick_hitbox(host))
+                self.assertEqual(capture.latest.text("ELAPSED").x, 20)
+                apply.assert_not_called()
+
+    def test_quick_changed_after_a_print_is_ready_on_reopening(self):
+        host, capture = screen(state="printing")
+        show_print(host)
+        page = host._printing_page()
+        for enabled in (False, True):
+            host._show_page(ScreenPage.IDLE_HOME)
+            host.params.variables[QUICK_ON_PRINT] = enabled
+            host._quick_settings_changed()
+            with mock.patch.object(page.styles, "apply", wraps=page.styles.apply) as apply:
+                host._show_page(ScreenPage.PRINTING)
+                self.assertEqual(capture.latest.text("ELAPSED").x, 75 if enabled else 20)
+                self.assertEqual(quick_hitbox(host) is not None, enabled)
+                apply.assert_not_called()
+
     def test_quick_letters_are_upright_and_stacked_on_home_and_print(self):
         host, capture = screen(state='printing')
         def assert_label(bounds):
@@ -299,7 +347,7 @@ class HomeQuickTouchTest(unittest.TestCase):
         self.assertIsNone(quick_hitbox(host))
 
     def test_disabled_print_layout_keeps_all_unrelated_geometry_even_when_compact(self):
-        from ff5m_ui.printing.page import PrintingRef, create_page
+        from ff5m_ui.printing.page import PrintingRef, create_page, set_quick
         from ui.layout import Rect
         fixed = (PrintingRef.HEADER, PrintingRef.FILENAME, PrintingRef.STATUS,
                  PrintingRef.PROGRESS, PrintingRef.PROGRESS_VALUE, PrintingRef.PREVIEW,
@@ -307,7 +355,8 @@ class HomeQuickTouchTest(unittest.TestCase):
                  PrintingRef.MORE, PrintingRef.CANCEL)
         for bounds in (Rect(0, 0, 800, 442), Rect(0, 0, 640, 400)):
             with self.subTest(bounds=bounds):
-                default, plain = create_page(bounds), create_page(bounds, show_quick=False)
+                default, plain = create_page(bounds), create_page(bounds)
+                set_quick(plain, False)
                 for page in (default, plain):
                     page.prepare_layout()
                 for ref in fixed:
@@ -318,7 +367,15 @@ class HomeQuickTouchTest(unittest.TestCase):
                 self.assertEqual(default.rect(PrintingRef.ELAPSED).x, 75)
                 self.assertEqual(default.rect(PrintingRef.LAYER).x, 75)
                 self.assertLessEqual(button.bottom, default.rect(PrintingRef.PREVIEW).bottom)
-                self.assertNotIn('nav.quick', {item.wire_id for item in plain.actions.values()})
+                renderer = FEATHER.FeatherRenderer()
+                capture = RenderCapture(renderer)
+                renderer.send(plain.draw(renderer))
+                self.assertIsNone(tapped_action(capture.latest.hitboxes, button.x + 1, button.y + 1))
+                self.assertEqual(plain.rect(PrintingRef.ELAPSED).x, 20)
+                set_quick(plain, True)
+                renderer.send(plain.draw(renderer))
+                self.assertEqual(tapped_action(capture.latest.hitboxes, button.x + 1, button.y + 1), 'nav.quick')
+                self.assertEqual(plain.rect(PrintingRef.ELAPSED).x, 75)
 
     def test_menu_is_retired_when_external_navigation_leaves_home(self):
         host, _ = screen()

@@ -67,8 +67,10 @@ class QuickActionsPagesMixin:
             self._page_values_due = True
 
     def _quick_settings_changed(self):
-        # The event carries no changed key. Compare only the flag for the
-        # active surface against its last populated layout.
+        # A change in Settings can precede the very first print.
+        if self.page not in (ScreenPage.PRINTING, ScreenPage.PAUSED):
+            self._prepare_print_layout()
+        # The event carries no changed key. Repaint only the active surface.
         root = getattr(self, "_screen_root", None)
         if self.page not in QUICK_SETTINGS or root is None or self.renderer.output_frozen:
             return

@@ -55,6 +55,7 @@ class Session:
         self.frames = []
         self.scales = []
         self.pitches = []
+        self.fits = []
         self.hide_pending = []
         self.cancelled = False
 
@@ -65,6 +66,7 @@ class Session:
         self.scales.append(scale)
         self.hide_pending.append(hide_pending)
         self.pitches.append(self.settings[3])
+        self.fits.append(self.settings[4])
         blob = (struct.pack("<4sBBBBHHII", b"FXI1", 1, 0, 8, 4, 16, 16, 128, 128)
                 + struct.pack("<8I", *range(8)) + bytes(128))
         return ((0, 0, blob),)
@@ -74,6 +76,21 @@ class Session:
 
     def close(self):
         pass
+
+
+def capture_models(test):
+    """Record the models the file worker opens during this test."""
+    models = []
+
+    def create(*args, **kwargs):
+        model = Session(*args, **kwargs)
+        models.append(model)
+        return model
+
+    patcher = mock.patch("feather.model_preview.ModelPreview", create)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+    return models
 
 
 class Controller(PAGE.ModelPreviewPagesMixin, FeatherControlsMixin):
@@ -122,9 +139,7 @@ class Controller(PAGE.ModelPreviewPagesMixin, FeatherControlsMixin):
 
 class ModelPreviewPacingTest(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch("feather.model_preview.ModelPreview", Session)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.models = capture_models(self)
         self.controller = Controller()
         self.controller._open_model_preview(FileEntry("part.gcode", "/data/part.gcode"))
         self.state = self.controller.model_preview
@@ -147,7 +162,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
         next_tick = self.initial_tick
         for _ in range(30):
             next_tick = self.tick(next_tick)
-        self.assertEqual(len(self.state["session"].frames), 30)
+        self.assertEqual(len(self.models[-1].frames), 30)
         self.assertGreaterEqual(self.status_count(), 5)
         self.assertLessEqual(self.status_count(), 6)
 
@@ -175,7 +190,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
                         self.controller._resolve_semantic_ui_action("model.pitch_" + direction))
                     self.assertEqual(self.state["pitch"], endpoint)
                 self.tick(self.controller.reactor.now + 0.1)
-                self.assertEqual(self.state["session"].pitches[-1], endpoint)
+                self.assertEqual(self.models[-1].pitches[-1], endpoint)
 
     def test_late_timer_keeps_original_cadence(self):
         self.state["rotation"] = True
@@ -190,7 +205,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
         next_tick = self.tick(late)
         self.assertGreater(next_tick, late)
         self.assertLessEqual(next_tick - late, 1 / 30)
-        self.assertEqual(len(self.state["session"].frames), 1)
+        self.assertEqual(len(self.models[-1].frames), 1)
 
     def test_busy_worker_suspends_timer_and_completion_wakes_it(self):
         self.state["rotation"] = True
@@ -245,7 +260,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.controller._handle_model_preview_action("model.reset")
         self.tick(self.controller.reactor.updates[-1][1])
         self.assertIsNone(self.state["error"])
-        self.assertEqual(len(self.state["session"].frames), 1)
+        self.assertEqual(len(self.models[-1].frames), 1)
 
     def test_old_style_completion_does_not_wake_or_redraw_new_session(self):
         self.tick(self.initial_tick, finish=False)
@@ -274,7 +289,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
             progress.append(self.state["printed"])
         self.assertEqual(progress[:4], [57, 56, 56, 55])
         self.assertEqual(progress[-4:], [1, 0, 0, 1])
-        self.assertEqual(len(self.state["session"].frames), 59)
+        self.assertEqual(len(self.models[-1].frames), 59)
         self.assertEqual(len(self.controller.renderer.batches) - batches, 58)
         self.assertTrue(self.state["build"])
 
@@ -285,14 +300,14 @@ class ModelPreviewPacingTest(unittest.TestCase):
         next_tick = self.initial_tick + 1 / 30
         for _ in range(4):
             next_tick = self.tick(next_tick)
-        self.assertEqual([printed for _yaw, printed in self.state["session"].frames], [57, 57, 56, 56, 55])
+        self.assertEqual([printed for _yaw, printed in self.models[-1].frames], [57, 57, 56, 56, 55])
 
     def test_rotation_and_build_generate_each_frame_with_cache(self):
         self.state["rotation"] = self.state["build"] = True
         next_tick = self.initial_tick
         for _ in range(4):
             next_tick = self.tick(next_tick)
-        frames = self.state["session"].frames
+        frames = self.models[-1].frames
         self.assertEqual([printed for _yaw, printed in frames], [57, 57, 56, 56])
         self.assertEqual(len({yaw for yaw, _printed in frames}), 4)
 
@@ -301,7 +316,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.controller._handle_model_preview_action("model.build")
         self.controller.renderer.color = lambda _color: "123456"
         self.tick(next_tick)
-        self.assertEqual(len(self.state["session"].frames), 2)
+        self.assertEqual(len(self.models[-1].frames), 2)
         self.assertEqual(self.state["printed"], 57)
 
     def test_cached_build_from_full_reverses_at_zero_and_stop_resume_preserves_progress(self):
@@ -316,17 +331,17 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.assertEqual(progress[:4], [57, 56, 56, 55])
         self.assertEqual(progress[-4:], [1, 0, 0, 1])
         self.controller._handle_model_preview_action("model.build")
-        frames = len(self.state["session"].frames)
+        frames = len(self.models[-1].frames)
         for _ in range(4):
             next_tick = self.tick(next_tick)
         self.assertEqual(self.state["printed"], 1)
-        self.assertEqual(len(self.state["session"].frames), frames)
+        self.assertEqual(len(self.models[-1].frames), frames)
         self.controller._handle_model_preview_action("model.build")
         next_tick = self.tick(next_tick)
-        self.assertEqual(len(self.state["session"].frames), frames)
+        self.assertEqual(len(self.models[-1].frames), frames)
         self.tick(next_tick)
         self.assertEqual(self.state["printed"], 2)
-        self.assertEqual(len(self.state["session"].frames), frames + 1)
+        self.assertEqual(len(self.models[-1].frames), frames + 1)
 
     def test_reset_during_cached_build_restores_upward_progress_and_requests_a_frame(self):
         next_tick = self.tick(self.initial_tick)
@@ -335,10 +350,10 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.controller._handle_model_preview_action("model.build")
         next_tick = self.tick(next_tick)
         self.controller._handle_model_preview_action("model.reset")
-        frames = len(self.state["session"].frames)
+        frames = len(self.models[-1].frames)
         next_tick = self.tick(next_tick)
         self.assertEqual(self.state["printed"], 0)
-        self.assertEqual(len(self.state["session"].frames), frames + 1)
+        self.assertEqual(len(self.models[-1].frames), frames + 1)
         self.tick(next_tick)
         self.assertEqual(self.state["printed"], 1)
 
@@ -370,7 +385,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.assertFalse(frame.has_action("model.file"))
 
         next_tick = self.tick(self.initial_tick)
-        previous_session = self.state["session"]
+        previous_session = self.models[-1]
         bounds = voxel.bounds
         wire_id = tapped_action(frame.hitboxes, bounds.x + bounds.width // 2, bounds.y + bounds.height // 2)
         self.controller._dispatch_semantic_ui_action(self.controller._resolve_semantic_ui_action(wire_id))
@@ -379,8 +394,9 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.assertEqual(capture.latest.button(wire_id).state, "selected")
         self.assertTrue(previous_session.cancelled)
         self.tick(next_tick)
-        self.assertEqual(self.state["session"].settings[0], 5)
-        self.assertTrue(self.state["session"].frames)
+        self.assertEqual(len(self.models), 2)
+        self.assertEqual(self.models[-1].settings[0], 5)
+        self.assertTrue(self.models[-1].frames)
 
     def test_frame_updates_keep_controls_and_only_paint_the_preview_and_status(self):
         renderer = self.controller.renderer
@@ -420,14 +436,14 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.assertFalse(self.state["accepted"])
         self.tick(next_tick)
         self.assertTrue(self.state["accepted"])
-        self.assertEqual(len(self.state["session"].frames), 2)
+        self.assertEqual(len(self.models[-1].frames), 2)
         self.assertTrue(self.controller.renderer.capture.submitted[-1].receipt.startswith("mpl:"))
         self.assertTrue(any("LAYERS 57/57" in text.value
                             for text in self.controller.renderer.capture.latest.texts))
 
     def test_static_preview_publishes_full_model_on_its_first_frame(self):
         next_tick = self.tick(self.initial_tick)
-        session = self.state["session"]
+        session = self.models[-1]
         self.assertEqual(session.frames[0][1], session.layers)
         self.assertEqual(self.state["printed"], session.layers)
         self.assertTrue(any("LAYERS 57/57" in text.value
@@ -441,14 +457,14 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.controller._handle_model_preview_action("model.layer_up")
         self.tick(next_tick)
         self.assertEqual([printed for _, printed in session.frames], [57, 55, 57])
-        self.assertIs(self.state["session"], session)
+        self.assertEqual(self.models, [session])
 
     def test_failed_receipt_retries_static_frame_and_old_session_receipts_are_ignored(self):
         next_tick = self.tick(self.initial_tick)
         token = self.controller.renderer.capture.submitted[-1].receipt
         self.controller._model_preview_render_receipt(RenderReceipt(token, False, 10, 5, 5))
         self.tick(next_tick)
-        self.assertEqual(len(self.state["session"].frames), 2)
+        self.assertEqual(len(self.models[-1].frames), 2)
         self.controller._handle_model_preview_action("model.style.0")
         before = self.state["render_key"]
         self.controller._model_preview_render_receipt(RenderReceipt(token, True, 10, 5, 5))
@@ -457,7 +473,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
 
     def test_close_unregisters_timers_and_retires_session_once(self):
         self.tick(self.initial_tick)
-        session = self.state["session"]
+        session = self.models[-1]
         self.controller._close_model_preview()
         self.controller._close_model_preview()
         self.assertCountEqual(self.controller.reactor.removed,
@@ -476,17 +492,27 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.controller._handle_model_preview_action("model.reset")
         self.tick(next_tick)
         self.assertIsNone(self.state["error"])
-        self.assertEqual(len(self.state["session"].frames), 1)
+        self.assertEqual(len(self.models[-1].frames), 1)
 
     def test_invalid_frame_also_retires_the_resident_process(self):
-        self.tick(self.initial_tick, finish=False)
-        session = self.state["session"]
+        self.tick(self.initial_tick)
+        session = self.models[-1]
+        self.state["rotation"] = True
         with mock.patch.object(session, "render", side_effect=RuntimeError("invalid palette")):
-            self.controller.file_worker.finish(0)
+            self.tick(self.initial_tick + 1)
         self.assertEqual(self.state["error"], "invalid palette")
         self.assertTrue(session.cancelled)
-        self.assertIsNone(self.state["session"])
         self.controller.file_worker.submit_write.assert_called_once_with(session.close)
+
+    def test_missing_model_module_reports_failure_and_can_retry(self):
+        with mock.patch.dict(sys.modules, {"feather.model_preview": None}):
+            next_tick = self.tick(self.initial_tick)
+        self.assertTrue(self.controller.renderer.capture.latest.has_text("FAILED"))
+        self.assertFalse(self.models)
+        self.controller._handle_model_preview_action("model.reset")
+        self.tick(next_tick)
+        self.assertIsNone(self.state["error"])
+        self.assertTrue(self.state["blob"])
 
     def test_camera_layer_and_scale_buttons_are_vertical_pairs_with_plus_on_top(self):
         frame = self.controller.renderer.capture.latest
@@ -506,13 +532,13 @@ class ModelPreviewPacingTest(unittest.TestCase):
 
     def test_scale_changes_request_a_new_frame_without_reopening_the_cached_model(self):
         next_tick = self.tick(self.initial_tick)
-        session = self.state["session"]
+        session = self.models[-1]
         action = self.controller._resolve_semantic_ui_action("model.scale_up")
         self.controller._dispatch_semantic_ui_action(action)
         self.assertEqual(self.state["scale"], 1.05)
         self.assertTrue(self.controller.renderer.capture.latest.has_text("SCALE 105%"))
         self.tick(next_tick)
-        self.assertIs(self.state["session"], session)
+        self.assertEqual(self.models, [session])
         self.assertEqual(session.scales, [1.0, 1.05])
         self.controller.file_worker.submit_write.assert_not_called()
 
@@ -546,7 +572,7 @@ class ModelPreviewPacingTest(unittest.TestCase):
         self.controller._handle_model_preview_action("model.style.4")
         self.assertIsNone(self.state["error"])
         self.tick(self.state["frame_at"])
-        self.assertEqual(len(self.state["session"].frames), 1)
+        self.assertEqual(len(self.models[-1].frames), 1)
 
 
 if __name__ == "__main__":

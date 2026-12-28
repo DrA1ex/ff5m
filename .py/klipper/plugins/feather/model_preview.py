@@ -12,38 +12,12 @@ import subprocess
 import tempfile
 import time
 
-from feather.previews import PreviewCancelled, mask_rows, preview_masks, _parse_argb
+from feather.previews import BAND_BYTES, FXI_HEADER, PreviewCancelled, _parse_argb
 
 
 MODEL_EXECUTABLE = "/opt/config/mod/.bin/exec/model_preview"
 MODEL_CACHE_DIR = "/data/.tmp/feather-model-preview"
-BAND_BYTES = 7168  # Leave room for the palette and command in an 8 KiB write.
-FXI_HEADER = struct.Struct("<4sBBBBHHII")
 SOLID_COLORS = 1 + 2 * 33  # Panel, printed and pending ramps.
-MODEL_STYLES = ("SOLID", "STACKED", "POINTS", "MODEL_EDGES", "LAYER_LINES", "VOXEL")
-
-
-def model_settings(setting, style=None):
-    if style is None:
-        style = str(setting("feather_preview_type", "LAYER_LINES")).upper()
-    if style not in MODEL_STYLES:
-        return None
-    yaw = float(setting("feather_preview_yaw", 0))
-    if not -180 <= yaw <= 180:
-        yaw = (yaw + 180) % 360 - 180
-    grid_key = "feather_preview_voxel_grid" if style == "VOXEL" else "feather_preview_grid"
-    density_key = {"STACKED": "feather_preview_stacked_density", "POINTS": "feather_preview_points_density"}.get(style)
-    return (
-        MODEL_STYLES.index(style),
-        int(setting(grid_key, "192")),
-        yaw,
-        float(setting("feather_preview_pitch", 30)),
-        str(setting("feather_preview_fit", "TURN")).upper() == "VIEW",
-        float(setting("feather_preview_rotation_speed", 24)),
-        int(setting("feather_preview_fps", 30)),
-        float(setting("feather_preview_scale", 1.0)),
-        int(setting(density_key, 30 if style == "POINTS" else 100)) if density_key else 0,
-    )
 
 
 def model_frame_bands(blob, width, height, colors):
@@ -68,33 +42,6 @@ def model_frame_bands(blob, width, height, colors):
         y += rows
     if y != height:
         raise RuntimeError("Model preview returned an incomplete frame")
-    return tuple(bands)
-
-
-def thumbnail_bands(image, layer_state, primary, pending, panel):
-    bands = []
-    for color, row in preview_masks(image, layer_state, pending, primary):
-        mask = dict(image, packed=mask_rows(image, row))
-        # ModelFrame covers its bounds. Clear old pixels in the first pass only.
-        background = 0 if bands else _parse_argb(panel)
-        bands.extend(_image_bands(mask, (background, _parse_argb(color))))
-    return tuple(bands)
-
-
-def _image_bands(image, colors):
-    width, height, bpp = image["width"], image["height"], image["bpp"]
-    # Keep each band byte aligned even at odd widths.
-    align = 8 // bpp
-    rows = max(1, BAND_BYTES // width) * align
-    palette = struct.pack("<%dI" % len(colors), *colors)
-    bands = []
-    for y in range(0, height, rows):
-        count = min(rows, height - y)
-        start = y * width // align
-        size = (count * width + align - 1) // align
-        payload = image["packed"][start:start + size]
-        header = FXI_HEADER.pack(b"FXI1", 1, 0, len(colors), bpp, width, count, size, size)
-        bands.append((0, y, header + palette + payload))
     return tuple(bands)
 
 

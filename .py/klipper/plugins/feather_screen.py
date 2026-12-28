@@ -593,6 +593,7 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         self.startup_restarting = False
         self.renderer.thaw_output()
         self.params = self.printer.lookup_object("mod_params")
+        self._prepare_print_layout()
         self.file_view = self._configured_file_view()
         self.extruder = self.printer.lookup_object("extruder")
         self.heater_bed = self.printer.lookup_object("heater_bed")
@@ -656,7 +657,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
 
         self._ensure_renderer_started()
         self._stop_startup_animation()
-        printing_ui.get_page().prepare_layout()
         self.print_state = PrintState.IDLE
         self._show_ready_page()
         self.update_notification.start()
@@ -1929,7 +1929,8 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
         }.get(getattr(self, "print_state", None), "PRINTING"),)
 
     def _build_safety_registry(self):
-        registry = SafetyRegistry(excluded_routes=(ScreenPage.IDLE_HOME,))
+        # The file view and rescan controls occupy the header action slot.
+        registry = SafetyRegistry(excluded_routes=(ScreenPage.IDLE_HOME, ScreenPage.FILE_BROWSER))
         registry.register_source("print-job", self._safety_print_active)
         registry.register_source("heaters", self._safety_heaters_active)
         registry.register_source(
@@ -2680,6 +2681,26 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
                     PrintState.PREPARING, PrintState.PRINTING,
                     PrintState.PAUSED)):
             self._record_current_print()
+        if (old_state == PrintState.IDLE
+                and new_state in (PrintState.PREPARING, PrintState.PRINTING,
+                                  PrintState.PAUSED)):
+            root = getattr(self, "_screen_root", None)
+            if root is not None:
+                for dialog in tuple(root.layers):
+                    if (dialog.kind == ScreenDialog.MESSAGE
+                            and dialog.content.get("print_result")):
+                        self._close_dialog(dialog)
+            # Retire the previous file before any observer can show the new
+            # print and schedule its preview, even for the same path.
+            self._cancel_gcode_preview()
+            self.cancel_requested = False
+            self._estimated_layer = None
+            self._progress_floor = 0.0
+            self._progress_source = None
+            restored = self._restored_print_active(self.state_time)
+            self._progress_start = (0.0, 0.0) if restored else None
+            self._m73_active = False
+
         self._notify_features(
             "on_print_state_changed", old_state, new_state, stats_state)
         update_notification = getattr(self, "update_notification", None)
@@ -2696,26 +2717,6 @@ class FeatherScreen(ModelPreviewEntryMixin, FeatherPagesMixin, FeatherControlsMi
             self._cancel_network_operation()
         if self.debug:
             logging.info("[feather_screen] %s -> %s", old_state.name, new_state.name)
-        if (old_state == PrintState.IDLE
-                and new_state in (PrintState.PREPARING, PrintState.PRINTING,
-                                  PrintState.PAUSED)):
-            root = getattr(self, "_screen_root", None)
-            if root is not None:
-                for dialog in tuple(root.layers):
-                    if (dialog.kind == ScreenDialog.MESSAGE
-                            and dialog.content.get("print_result")):
-                        self._close_dialog(dialog)
-            # Preview identity is scoped to one print. The new preview state
-            # observes file metadata once, rather than on periodic callbacks,
-            # so a replaced file under the same path misses the old cache.
-            self._cancel_gcode_preview()
-            self.cancel_requested = False
-            self._estimated_layer = None
-            self._progress_floor = 0.0
-            self._progress_source = None
-            restored = self._restored_print_active(self.state_time)
-            self._progress_start = (0.0, 0.0) if restored else None
-            self._m73_active = False
         if (new_state in ACTIVE_PRINT_STATES
                 and self._timelapse_phase() == TimelapsePhase.WAITING
                 and self.page not in (ScreenPage.TIMELAPSE_WAIT,

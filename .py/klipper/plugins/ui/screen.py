@@ -99,17 +99,6 @@ class _PageSlot(Overlay):
         self.children = self._nodes()
         self._adopt(*self.children)
 
-    def apply_header(self, renderer):
-        """Inside the screen's transaction: the header's values, and its new tree for a new header action."""
-        if self.header is None or not self.header.apply(renderer):
-            return
-        for node in self.children:
-            if node is not self._frame:
-                node.parent = None
-        self.children = self._nodes()
-        self._adopt(*self.children)
-        self.invalidate_layout()
-
     def drew(self, layout):
         """The screen drew the slot and published its layout."""
         self.page.screen_drew(layout)
@@ -557,10 +546,10 @@ class ScreenRoot:
             shown = self._shown
             sources, changed = self._screen_layers(layers + ((self._toast,) if self._toast is not None else ()))
             slot = sources[0][1] if isinstance(sources[0][1], _PageSlot) else None
-            if slot is not None:
-                slot.apply_header(self.renderer)
+            if slot is not None and slot.header is not None:
+                slot.header.apply(self.renderer)
             header_action = getattr(self.renderer, "_header_action", None)
-            # A page's slot alone takes a new header action as its own relayout (apply_header).
+            # A page header updates its own action inside the slot.
             redraw = (force or self._screen_redraw or (self._rebuild and not changed)
                       or (header_action != self._header_action and (slot is None or bool(layers))))
             if self._screen_redraw:

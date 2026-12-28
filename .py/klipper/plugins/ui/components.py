@@ -390,6 +390,10 @@ class Section(Component):
 
 
 class Button(Component):
+    """The stacked layout centers upright characters in a single column.
+    It shows the leading glyphs that fit and omits subtitles.
+    """
+
     covers_bounds = True
     property_schema = property_schema(
         _property(
@@ -411,7 +415,7 @@ class Button(Component):
             "accent", None, group="Appearance", storage="kwargs",
             nullable=True),
         _select(
-            "button_layout", ("center", "row"), "center",
+            "button_layout", ("center", "row", "stacked"), "center",
             group="Behavior", source="layout", storage="kwargs",
             runtime_name="layout"))
 

@@ -1015,6 +1015,26 @@ class SetupTest(unittest.TestCase):
         c._init()
         c._update_cycle(c.reactor.now)
 
+    def test_ready_applies_saved_quick_preference_before_the_first_print(self):
+        from ff5m_ui.printing import page as printing
+        from feather.quick.controller import QUICK_ON_PRINT
+
+        self.manager.set_value(QUICK_ON_PRINT, 0)
+        c = self.host
+        with mock.patch.object(printing, "PAGE", printing.create_page()) as page:
+            self.start_with_resurrection(self.folder / "checkpoint.json")
+            c.print_stats.status.update(state="printing", print_duration=12.0)
+            c.print_state = FEATHER.PrintState.PRINTING
+            c.virtual_sdcard.active = True
+            c.virtual_sdcard.get_status = lambda now: {"progress": 0.1}
+            del c._print_content, c._write_print_values
+            c._prepare_gcode_preview = lambda: None
+            with mock.patch.object(page.styles, "apply", wraps=page.styles.apply) as apply:
+                c._show_page(ScreenPage.PRINTING)
+                self.assertEqual(self.capture.latest.text("ELAPSED").x, 20)
+                self.assertNotIn("nav.quick", shown_actions(c._screen_root))
+                apply.assert_not_called()
+
     def test_recovery_defers_the_wizard_until_the_next_start_without_a_checkpoint(self):
         c = self.host
         checkpoint = self.folder / "checkpoint.json"

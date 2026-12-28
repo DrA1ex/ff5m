@@ -33,6 +33,7 @@ from feather_ui_test import resources as RESOURCES  # noqa: E402
 import feather_screen as FEATHER  # noqa: E402
 from feather.files import FileEntry  # noqa: E402
 from feather.features.manager import LazyFeatureManager  # noqa: E402
+from ff5m_ui import dialogs as dialog_ui  # noqa: E402
 from ff5m_ui.home import page as HOME_PAGE  # noqa: E402
 from ui.font_metrics import get_font_metrics  # noqa: E402
 from tests.visual_checks import hybrid as HYBRID  # noqa: E402
@@ -1275,23 +1276,32 @@ class RunnerContractTest(unittest.TestCase):
                 "exit-warning", "saved")},
             {label for label in captures if label.startswith("ui-extruder-")})
 
-    def test_dialog_layout_snapshot_replaces_previous_message(self):
-        host = FEATHER.FeatherScreen.__new__(FEATHER.FeatherScreen)
-        host.renderer = FEATHER.FeatherRenderer()
-        host.print_state = FEATHER.PrintState.IDLE
-        host.page = FEATHER.ScreenPage.NETWORK_PROGRESS
-        host._paint_page = lambda: host.renderer.send(
-            host.renderer.begin_page("Network"))
-        capture = RenderCapture(host.renderer)
-        def show_page(page):
-            host.page = page
-            root = host._ensure_screen_root()
-            root.invalidate()
-            root.paint()
+    def test_dialog_capture_rejects_menu_input_even_if_the_button_was_drawn(self):
+        run = UI_TEST.UITestRun(mock.Mock())
+        run.reactor.monotonic.return_value = 10.0
+        run.running = True
+        run._schedule = mock.Mock()
+        run.worker = mock.Mock()
+        step = next(step for step in run.scenarios.build_steps("UI")
+                    if step["kind"] == "capture" and step["label"] == "ui-dialog-five-lines")
+        run._screen_metadata = lambda: {
+            "buttons": {"message.ok": {"label": "CONTINUE"}},
+            "hitboxes": [{"action": "global.wake"}, {"action": "nav.control"}],
+        }
 
-        host._show_page = show_page
-        scenarios = SCENARIOS.ScenarioCatalog(
-            type("Run", (), {"host": host})())
+        run._capture(step)
+        run.on_render_receipt(mock.Mock(token=run.step_runtime["capture_receipt"], success=True), 10.0)
+        with self.assertRaisesRegex(RuntimeError, "message.ok"):
+            run._capture(step)
+        run.worker.capture.assert_not_called()
+
+    def test_dialog_snapshots_replace_the_previous_message_and_survive_redraw(self):
+        from tests.test_feather_screen_loop import home_controller
+
+        host = home_controller()
+        host.print_state = FEATHER.PrintState.IDLE
+        capture = RenderCapture(host.renderer)
+        scenarios = UI_TEST.UITestRun(host).scenarios
 
         scenarios._render_single_action_message()
         self.assertTrue(capture.latest.has_text(
@@ -1302,16 +1312,27 @@ class RunnerContractTest(unittest.TestCase):
         self.assertTrue(capture.latest.has_text("SHORT MESSAGE"))
         self.assertFalse(capture.latest.has_text(
             "Moonraker returned an error. Check the printer connection."))
-        self.assertIsNone(host._current_dialog())
+
+        scenarios._render_dialog_variant("five-lines")
+        host._show_page(FEATHER.ScreenPage.MAIN_MENU)
+        self.assertTrue(capture.latest.has_text("MAIN MENU"))
+        self.assertTrue(capture.latest.has_text("FIVE LINE MESSAGE"))
+        self.assertTrue(capture.latest.has_text("FIFTH LINE MUST STAY ABOVE THE BUTTON."))
+        self.assertEqual(capture.latest.button("message.ok").label, "CONTINUE")
+        self.assertEqual({r[0] for r in scenarios.shown_regions()}, {"global.wake", "message.ok"})
 
         scenarios._render_dialog_variant("paged-second")
 
         self.assertTrue(capture.latest.has_text("MESSAGE LINE 9."))
-        self.assertFalse(capture.latest.has_text("SHORT MESSAGE"))
+        self.assertFalse(capture.latest.has_text("FIVE LINE MESSAGE"))
 
         scenarios._render_dialog_variant("nine-lines-second")
         self.assertTrue(capture.latest.has_text("LINE 9 REMAINS VISIBLE."))
-        self.assertIn("dialog.test.prev", capture.latest.buttons)
+        self.assertIn(dialog_ui.PREVIOUS_PAGE.wire_id, {r[0] for r in scenarios.shown_regions()})
+
+        scenarios._render_print_result_snapshot("finished")
+        self.assertTrue(capture.latest.has_text("PRINT FINISHED"))
+        self.assertFalse(capture.latest.has_text("NINE LINE MESSAGE"))
 
     def test_print_result_and_long_error_snapshots_render_native_dialogs(self):
         host = FEATHER.FeatherScreen.__new__(FEATHER.FeatherScreen)

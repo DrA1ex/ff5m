@@ -1340,6 +1340,9 @@ class Param:
         return "Param(%r)" % self.name
 
 
+_TEMPLATE_ARGUMENTS = object()
+
+
 class ParamRef:
     """Framework expression referring to one ComponentTemplate parameter."""
 
@@ -1349,6 +1352,14 @@ class ParamRef:
         if not isinstance(parameter, Param):
             raise TypeError("param() requires a Param")
         self.parameter = parameter
+
+    def __deepcopy__(self, memo):
+        # Only an instance copy resolves references. Ordinary copies (including
+        # Designer's declaration copies) keep their expressions.
+        arguments = memo.get(_TEMPLATE_ARGUMENTS)
+        if arguments is not None:
+            return arguments[self.parameter.name]
+        return ParamRef(copy.deepcopy(self.parameter, memo))
 
 
 def param(parameter):
@@ -1361,23 +1372,18 @@ def _template_id(value):
     return value.value
 
 
-def _substitute_param_value(value, arguments):
-    """value with its parameters replaced by their arguments; a value that holds none stays the same object (it is
-    the clone's own, or shared and never changed)."""
+def _resolve_copy_parameters(value, arguments):
+    # A custom copy hook may reconstruct a node without deep-copying its fields.
     if isinstance(value, ParamRef):
         return arguments[value.parameter.name]
-    if isinstance(value, Node):
-        return value
     if isinstance(value, (tuple, list)):
-        items = [_substitute_param_value(item, arguments) for item in value]
-        if all(new is old for new, old in zip(items, value)):
-            return value
-        return tuple(items) if isinstance(value, tuple) else items
-    if isinstance(value, dict):
-        items = [(key, _substitute_param_value(item, arguments)) for key, item in value.items()]
-        if all(new is old for (_key, new), old in zip(items, value.values())):
-            return value
-        return dict(items)
+        items = [_resolve_copy_parameters(item, arguments) for item in value]
+        if any(before is not after for before, after in zip(value, items)):
+            return tuple(items) if isinstance(value, tuple) else items
+    elif isinstance(value, dict):
+        items = {key: _resolve_copy_parameters(item, arguments) for key, item in value.items()}
+        if any(value[key] is not item for key, item in items.items()):
+            return items
     return value
 
 
@@ -1391,36 +1397,31 @@ def _materialize_insets(value):
     return Insets.all(value)
 
 
-def _substitute_layout_params(node, arguments):
-    options = node.layout_options
-    width = _substitute_param_value(options.width, arguments)
-    height = _substitute_param_value(options.height, arguments)
-    grow = _substitute_param_value(options.grow, arguments)
-    margin = _substitute_param_value(options.margin, arguments)
-    padding = _substitute_param_value(options.padding, arguments)
-    horizontal = _substitute_param_value(options.horizontal, arguments)
-    vertical = _substitute_param_value(options.vertical, arguments)
-    offset_x = _substitute_param_value(options.offset_x, arguments)
-    offset_y = _substitute_param_value(options.offset_y, arguments)
-    allow_overflow = _substitute_param_value(options.allow_overflow, arguments)
-
-    options.width = node._size_value(width)
-    options.height = node._size_value(height)
-    options.grow = int(grow)
-    if options.grow < 0:
-        raise ValueError("Element grow must be non-negative")
-    options.margin = _materialize_insets(margin)
-    options.padding = _materialize_insets(padding)
-    options.horizontal = horizontal
-    options.vertical = vertical
-    options.offset_x = int(offset_x)
-    options.offset_y = int(offset_y)
-    options.allow_overflow = bool(allow_overflow)
+def _finalize_template_layout(source, node, arguments):
+    # The native clone shares the layout block. A copied expression still
+    # occupies a foreign slot until its concrete value is written back.
+    original = source.layout_options
+    for name in LAYOUT_FIELDS:
+        expression = getattr(original, name)
+        if not isinstance(expression, ParamRef):
+            continue
+        value = arguments[expression.parameter.name]
+        if name in ("width", "height"):
+            value = node._size_value(value)
+        elif name in ("margin", "padding"):
+            value = _materialize_insets(value)
+        elif name in ("grow", "offset_x", "offset_y"):
+            value = int(value)
+            if name == "grow" and value < 0:
+                raise ValueError("Element grow must be non-negative")
+        elif name == "allow_overflow":
+            value = bool(value)
+        setattr(node.layout_options, name, value)
 
 
 def _finalize_template_node(node):
     """Apply deferred constructor semantics after ParamRef substitution."""
-    deferred = dict(node._template_constructor_params)
+    deferred = node._template_constructor_params
 
     if isinstance(node, StateCase):
         node.predicate = node._binding_predicate()
@@ -1436,9 +1437,7 @@ def _finalize_template_node(node):
                 or len(node.rows) != node._grid_row_count):
             raise ValueError("Grid tracks must match the visual extent")
 
-    source_specs = {}
-    for spec in getattr(node, "property_schema", ()):
-        source_specs.setdefault(spec.source.name or spec.name, []).append(spec)
+    source_specs = _source_specs(type(node)) if deferred else {}
     for source_name, raw_value in deferred.items():
         specs = source_specs.get(source_name, ())
         if not specs:
@@ -1500,10 +1499,8 @@ class ComponentTemplate:
             raise TypeError("Missing component parameter(s): %s" % ", ".join(missing))
         if extra:
             raise TypeError("Unknown component parameter(s): %s" % ", ".join(extra))
-        arguments = dict((name, kwargs[name]) for name in expected)
-        # Parameters belong to the shared declaration. Instantiation substitutes
-        # their references; copying their editor schemas serves no runtime use.
-        root = _clone_template_root(self.root, shared=self.parameters)
+        arguments = {name: kwargs[name] for name in expected}
+        root, pairs = _clone_template(self.root, arguments, self.parameters)
         definition_root_source = getattr(root, "_source", None)
 
         instance_source = _capture_construction(
@@ -1521,24 +1518,26 @@ class ComponentTemplate:
             instance_token = "runtime:" + uuid.uuid4().hex
         scope = "%s[%s]" % (_template_id(self.id), instance_token)
 
-        for node in root.walk():
-            _substitute_layout_params(node, arguments)
-            original_key = node.key
-            if isinstance(original_key, ParamRef):
-                node.key = arguments[original_key.parameter.name]
-            elif original_key is not None:
-                local = original_key.value if isinstance(original_key, Enum) else original_key
-                node.key = "%s::%s" % (scope, local)
-            elif node is root and instance_key is not None:
+        for source, node in pairs:
+            # A custom copier may change the tree. Resolve its own declarations once.
+            if source is node:
+                for name, value in _attributes(node):
+                    if name in ("parent", "key", "_source"):
+                        continue
+                    resolved = _resolve_copy_parameters(value, arguments)
+                    if resolved is not value:
+                        setattr(node, name, resolved)
+            _finalize_template_layout(source, node, arguments)
+            key = source.key
+            if isinstance(key, ParamRef):
+                node.key = arguments[key.parameter.name]
+            elif key is None and node is root and instance_key is not None:
                 node.key = scope
+            elif key is not None:
+                local = key.value if isinstance(key, Enum) else key
+                node.key = "%s::%s" % (scope, local)
 
-            for name, value in _attributes(node):
-                if name in ("parent", "key", "_source"):
-                    continue
-                replaced = _substitute_param_value(value, arguments)
-                if replaced is not value:
-                    setattr(node, name, replaced)
-            _share_authored(node)  # the substitution made new dicts
+            _share_authored(node)
             _finalize_template_node(node)
 
             metadata = {
@@ -1547,7 +1546,7 @@ class ComponentTemplate:
                 "root": node is root,
                 "instance_key": instance_key,
                 "instance_scope": scope,
-                "parameters": dict(arguments) if node is root else None,
+                "parameters": arguments if node is root else None,
             }
             node._component_template_instance = metadata
             node._component_template = self
@@ -1724,16 +1723,20 @@ _IMMUTABLE = (Rect, Insets, Flex, EqualTracks, Enum,
               ItemBinding, DirectBinding, StructureContract, StructureSourceContract)
 
 
-def _clone_template_root(root, shared=()):
+def _clone_template_root(root):
+    clone, _ = _clone_template(root)
+    return clone
+
+
+def _clone_template(root, arguments=None, parameters=()):
     """Clone ordinary node fields and dictionaries without reconstructing every scalar field.
 
     Preserve Python's copy protocol for custom slots, allocation and copy hooks.
-    One memo keeps parent links and shared fields scoped to the cloned subtree;
-    the objects in shared (a component's parameter declarations) stay shared.
+    One memo scopes parent links, shared fields and parameter references to
+    this instance. ListView copies have no arguments and keep declarations.
     This is the one way a template's tree is instantiated: ListView items and
     ComponentTemplate instances.
     """
-    seed = {id(value): value for value in shared}
     nodes = tuple(root.walk())
     for cls in {type(node) for node in nodes}:
         if (cls.__new__ is not NodeBase.__new__
@@ -1744,14 +1747,17 @@ def _clone_template_root(root, shared=()):
                 or cls.__reduce_ex__ is not object.__reduce_ex__
                 or cls.__getstate__ is not Node.__getstate__
                 or cls.__setstate__ is not Node.__setstate__):
-            return copy.deepcopy(root, seed)
-    memo = dict(seed)
+            # Copy hooks must treat shared declarations as read-only. Arguments are resolved on the copied tree.
+            memo = {id(parameter): parameter for parameter in parameters}
+            clone = copy.deepcopy(root, memo)
+            return clone, ((node, node) for node in clone.walk())
+    memo = {} if arguments is None else {_TEMPLATE_ARGUMENTS: arguments}
     clones = tuple(NodeBase.__new__(type(node)) for node in nodes)
     memo.update(zip(map(id, nodes), clones))
     # The authoring values stay shared, as nothing changes them in place, unless a dict holds a value of the
     # template (a node or a derived binding).
     _copy_records(nodes, clones, functools.partial(copy.deepcopy, memo=memo), _IMMUTABLE, _AUTHORING_NAMES)
-    return clones[0]
+    return clones[0], zip(nodes, clones)
 
 
 class ListView(List):
@@ -2699,8 +2705,9 @@ class DeclarativePage(Tree):
         self._layout_prepared = False
         self._layout_bounds = self.bounds
         self._layout_metrics_key = get_font_metrics().cache_key
-        if self.initialized:
-            self.root.clear_dirty()
+        # Construction has already arranged the styled tree. The first
+        # frame still initializes bindings when no state was supplied.
+        self.root.clear_dirty()
 
     def __getstate__(self):
         # A copy builds its own frames: the frame builder holds the frames this
@@ -2997,6 +3004,8 @@ class DeclarativePage(Tree):
         """A screen no longer shows the page: the page keeps none of the layout it published, which holds the
         screen's other nodes, as a page drawn by a frame loop holds none."""
         self.layout = LayoutResult()
+        self._draw_layout = None
+        self.initialized = self._layout_prepared = False
 
     def commit(self, everything=False, initialize=False):
         """Run the Python work of the state's changes before the update pass.

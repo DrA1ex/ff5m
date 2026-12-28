@@ -922,9 +922,12 @@ class UITestRun:
         del self.capture_receipts[token]
         if not bool(getattr(receipt, "success", False)):
             raise RuntimeError("Typer failed to present frame before capture")
+        metadata = self._screen_metadata()
+        required = step.get("required_action")
+        if required and not any(region["action"] == required for region in metadata["hitboxes"]):
+            raise RuntimeError("Presented frame has no hitbox for %s" % required)
         self.step_runtime["capture_pending"] = True
         self.capture_number += 1
-        metadata = self._screen_metadata()
         if step.get("case_id"):
             metadata["case_id"] = step["case_id"]
         self._event("CAPTURE_QUEUED %s eventtime=%.6f" % (

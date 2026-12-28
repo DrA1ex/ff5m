@@ -339,7 +339,7 @@ class ModParameterTest(ModParameterFixture, unittest.TestCase):
             self.assertEqual(self.manager.variables["feather_preview_scale"], 3.0)
 
     def test_preview_camera_accepts_signed_positions_and_wraps_legacy_turns(self):
-        from feather.model_preview import model_settings
+        from feather.previews import model_settings
         for yaw, pitch, expected_yaw in ((-180, -90, -180), (0, 30, 0), (180, 90, 180), (270, 0, -90)):
             self.manager.set_value("feather_preview_yaw", yaw)
             self.manager.set_value("feather_preview_pitch", pitch)

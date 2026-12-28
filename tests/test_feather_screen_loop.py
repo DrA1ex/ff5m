@@ -834,6 +834,50 @@ class ScreenLoopTest(unittest.TestCase):
 
         self.assertIn("print.cancel", shown_actions(controller._screen_root))
 
+    def test_quick_keeps_its_label_on_press_and_releases_its_space_when_hidden(self):
+        from tests.test_feather_print_preview import DeferredPreviewWorker, _controller
+
+        controller = _controller("/data/model.gcode", DeferredPreviewWorker())
+        controller.renderer = FEATHER.FeatherRenderer()
+        typer = TyperLoop(controller.renderer)
+        self.addCleanup(typer.close)
+        typer.start()
+        controller._render_screen()
+        self.assertTrue(typer.drew("nav.quick"))
+
+        def letters():
+            frame = RenderFrame(typer.history()[-1], controller.renderer)
+            return [frame.text(c) for c in "QUICK"]
+
+        def press(event):
+            before = len(typer.history())
+            typer.tell("button %s %s" % (typer.wire("nav.quick"), event))
+            self.assertTrue(typer.drew('-t "Q"', after=before))
+            return letters()
+
+        original = letters()
+        held = press("down")
+        self.assertEqual([(c.x, c.y) for c in held], [(c.x, c.y) for c in original])
+        self.assertNotEqual(held[0].color, original[0].color)
+        before = len(typer.history())
+        controller.renderer.toast("ACTION COMPLETE")
+        self.assertTrue(typer.drew("ACTION COMPLETE", after=before))
+        self.assertEqual(letters(), held)
+        before = len(typer.history())
+        controller.renderer.hide_toast()
+        self.assertTrue(typer.drew('-t "Q"', after=before))
+        self.assertEqual(letters(), held)
+        self.assertEqual(press("up"), original)
+
+        setting = controller._setting
+        controller._setting = lambda name, default=None: False if name == "feather_quick_on_print" else setting(name, default)
+        before = len(typer.history())
+        controller._quick_settings_changed()
+        self.assertTrue(typer.drew("ELAPSED", after=before))
+        self.assertNotIn("nav.quick", shown_actions(controller._screen_root))
+        self.assertIn("print.cancel", shown_actions(controller._screen_root))
+        self.assertEqual(RenderFrame(typer.history()[-1], controller.renderer).text("ELAPSED").x, 20)
+
     def test_the_loop_draws_more_over_the_printing_page_with_abort(self):
         from tests.test_feather_print_preview import DeferredPreviewWorker, PreviewHelper, _controller, _write_gcode
         with PreviewHelper():

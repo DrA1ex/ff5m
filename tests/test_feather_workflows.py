@@ -3197,7 +3197,7 @@ class PrintWorkflowTest(unittest.TestCase):
                     controller._write_print_values = lambda eventtime, due: printing_ui.get_page().state.update(
                         {printing_ui.PrintingState.STATUS: parts})
                     FEATHER.FeatherScreen._render_screen(controller)
-                    bounds = printing_ui.rect(printing_ui.PrintingRef.STATUS)
+                    bounds = printing_ui.get_page().rect(printing_ui.PrintingRef.STATUS)
                     text = next(text for text in capture.latest.texts if text.y == bounds.y)
                     metrics = get_font_metrics()
                     self.assertFalse(text.wrap)

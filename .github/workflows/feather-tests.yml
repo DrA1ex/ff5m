@@ -44,9 +44,9 @@ jobs:
       - name: Install the Feather native engine
         env:
           GH_TOKEN: ${{ secrets.FEATHER_RUNTIME_TOKEN }}
-          RUNTIME_RELEASE: runtime-v119.0.0
-          ENGINE_WHEEL: feather_engine-119.0.0-cp37-abi3-manylinux_2_28_x86_64.whl
-          ENGINE_SHA256: 11d1aacc5a686cbdf40fe3527166bc7775cd89dbbef0f35d883b6d77e4a481cb
+          RUNTIME_RELEASE: runtime-v120.0.1
+          ENGINE_WHEEL: feather_engine-120.0.1-cp37-abi3-manylinux_2_28_x86_64.whl
+          ENGINE_SHA256: f86576a2974f755a7ea8b913ffbf342fefae67881d9ead321ab2a927e3569625
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::error::Set the FEATHER_RUNTIME_TOKEN secret: a token with Contents: read on DrA1ex/feather-ui-designer"

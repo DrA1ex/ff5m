@@ -16,7 +16,7 @@ from ff5m_ui.print_state import PrintState
 from feather.files import FileTaskSuperseded
 from feather.previews import (
     PREVIEW_EXECUTABLE, PREVIEW_MASK_SIZE, PREVIEW_TIMEOUT, PreviewCancelled,
-    colorize_preview, layer_progress, load_preview,
+    ModelSession, colorize_preview, layer_progress, load_preview, model_settings,
 )
 
 
@@ -40,7 +40,7 @@ def _loader_radius(preview):
 
 
 def _gcode_preview_image_rect():
-    box = printing_ui.rect(printing_ui.PrintingRef.PREVIEW_BOX)
+    box = printing_ui.PREVIEW_BOX
     padding = max(0, printing_ui.PREVIEW_IMAGE_PADDING)
     # Keep the raster/cache contract shared with file tiles as containers grow.
     width = min(PREVIEW_MASK_SIZE[0], max(1, box.width - 2 * padding))
@@ -149,7 +149,14 @@ class PrintingPagesMixin:
                 self._show_page(target)
 
     def _printing_page(self):
-        return printing_ui.get_page(self._quick_enabled(ScreenPage.PRINTING))
+        return printing_ui.get_page()
+
+    def _prepare_print_layout(self):
+        """Apply the saved Quick setting before a print can start."""
+        page = self._printing_page()
+        if page.root.parent is None and printing_ui.set_quick(page, self._quick_enabled(ScreenPage.PRINTING)):
+            page.prepare_layout()
+            page.commit()
 
     def _print_content(self):
         paused = self.page_for_print_state() == ScreenPage.PAUSED
@@ -164,6 +171,7 @@ class PrintingPagesMixin:
             if preview is not None and preview.get("status") == "loading":
                 page.state.update({printing_ui.PrintingState.LOADER_RADIUS: _loader_radius(preview)})
             return
+        printing_ui.set_quick(page, self._quick_enabled(ScreenPage.PRINTING))
         paused = self.page_for_print_state() == ScreenPage.PAUSED
         print_stats = getattr(self, "print_stats", None)
         stats = (print_stats.get_status(eventtime)
@@ -193,7 +201,7 @@ class PrintingPagesMixin:
         bands = ()
         if preview["status"] == "ready":
             x, y, _width, _height = _gcode_preview_image_rect()
-            box = printing_ui.rect(printing_ui.PrintingRef.PREVIEW_BOX)
+            box = printing_ui.PREVIEW_BOX
             if preview.get("model") is not None:
                 bands = tuple((x - box.x + dx, y - box.y + dy, blob)
                               for dx, dy, blob in preview["render_blobs"])
@@ -254,9 +262,8 @@ class PrintingPagesMixin:
             preview["status"] = "failed"
             self._stop_gcode_preview_loader()
             return preview
-        # Decoding competes with the reactor thread for the GIL. Submit it in
-        # a later reactor dispatch so the page frame that needs it, and any
-        # motion timer due after that frame, run first.
+        # Submit after the screen transaction. A later reactor dispatch
+        # does not wait for the panel to present the frame.
         self.reactor.register_callback(
             lambda _eventtime: self._submit_gcode_preview(preview))
         self._start_gcode_preview_loader()
@@ -311,11 +318,7 @@ class PrintingPagesMixin:
             self.reactor.unregister_timer(timer)
         session = preview.pop("model", None)
         if session is not None:
-            session.cancel()
-            worker = self.file_worker
-            # Close/reap on the worker, never wait for the helper on the reactor.
-            if worker is None or not worker.submit_write(session.close):
-                threading.Thread(target=session.close, daemon=True).start()
+            session.retire(self.file_worker)
 
     def _cancel_gcode_preview(self):
         preview = getattr(self, "_gcode_preview", None)
@@ -356,7 +359,6 @@ class PrintingPagesMixin:
             return None
         key = (path, _gcode_preview_image_rect())
         if self._setting("feather_print_model_preview", True):
-            from feather.model_preview import model_settings
             settings = model_settings(self._setting)
             if settings is not None:
                 key += (settings, bool(self._setting("feather_preview_cache", True)),
@@ -398,7 +400,6 @@ class PrintingPagesMixin:
             self._stop_gcode_preview_loader()
             self._request_print_values()
             return False
-        from feather.model_preview import ModelPreview
         path, rect, settings, use_cache, hide_pending, animation, interval, step, layer_interval = preview["key"]
         if "animation_timer" not in preview:
             preview["animation_timer"] = self.reactor.register_timer(
@@ -455,8 +456,7 @@ class PrintingPagesMixin:
         session = preview.get("model")
         if session is None:
             # A failed helper cancels its own event. The thumbnail can still run for this print.
-            session = ModelPreview(path, settings, rect[2], rect[3], threading.Event(),
-                                   use_cache=use_cache, keep_resident=True)
+            session = ModelSession()
             preview["model"] = session
         preview["recolor_pending"] = True
         if rotate_due or initial:
@@ -467,7 +467,8 @@ class PrintingPagesMixin:
         def task():
             # Includes helper startup, G-code parsing, cache I/O, rendering,
             # pipe reads and FXI1 band preparation; none runs on the reactor.
-            return session.render(
+            model = session.open(path, settings, rect[2], rect[3], use_cache=use_cache, keep_resident=True)
+            return model.render(
                 yaw, 0, printed, pending, panel, scale=settings[7],
                 layer_fraction=fraction, hide_pending=hide_pending)
 

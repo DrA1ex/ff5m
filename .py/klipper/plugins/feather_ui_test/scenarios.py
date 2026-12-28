@@ -228,8 +228,8 @@ class ScenarioCatalog:
                       "interval": interval, "shows_error": shows_error})
 
     @staticmethod
-    def _add_capture(steps, label):
-        steps.append({"kind": "capture", "label": label})
+    def _add_capture(steps, label, *, required_action=None):
+        steps.append({"kind": "capture", "label": label, "required_action": required_action})
 
     @classmethod
     def _add_render_capture(cls, steps, label, callback):
@@ -488,13 +488,11 @@ class ScenarioCatalog:
                 lambda value=kind: self._render_network_progress_snapshot(value))
         self._add_render_capture(
             steps, "ui-message-ok", self._render_single_action_message)
-        for kind in ("short", "five-lines", "six-lines", "wrapped", "long-action", "paged-first", "paged-second"):
-            self._add_render_capture(
-                steps, "ui-dialog-" + kind,
-                lambda value=kind: self._render_dialog_variant(value))
-        self._add_render_capture(
-            steps, "ui-dialog-nine-lines-second",
-            lambda: self._render_dialog_variant("nine-lines-second"))
+        for kind in ("short", "five-lines", "six-lines", "wrapped", "long-action",
+                     "paged-first", "paged-second", "nine-lines-second"):
+            label = "ui-dialog-" + kind
+            self._add_call(steps, label, lambda value=kind: self._render_dialog_variant(value))
+            self._add_capture(steps, label, required_action=dialog_ui.OK.wire_id)
         for kind in ("finished", "cancelled", "cancelled-reason", "failed",
                      "explicit-two-line-title", "explicit-three-line-title"):
             self._add_render_capture(
@@ -1223,16 +1221,12 @@ class ScenarioCatalog:
                  "RESTART KLIPPER TO APPLY THEM."),
                 "SAVE SETTINGS AND RESTART"),
         }[kind]
-        self._show(ScreenPage.MAIN_MENU)
-        renderer = self.host.renderer
-        commands = renderer.begin_page("Dialog layout")
-        commands += renderer.dialog(
-            title, lines, (("dialog.test.ok", label, "warning"),),
-            x=160, y=130, width=480, height=220, tone="info",
-            page=1 if kind in ("paged-second", "nine-lines-second") else 0,
-            page_actions=("dialog.test.prev", "dialog.test.next"))
-        if not renderer.send(commands):
-            raise RuntimeError("Unable to render dialog layout snapshot")
+        self.host._show_message(
+            "\n".join(lines), ScreenPage.MAIN_MENU,
+            actions=((dialog_ui.OK, label, "warning"),), title=title)
+        self._require_dialog_over(ScreenPage.MAIN_MENU, ScreenDialog.MESSAGE)
+        if kind in ("paged-second", "nine-lines-second"):
+            self.host._turn_dialog_page(dialog_ui.NEXT_PAGE)
 
     def _render_print_result_snapshot(self, kind):
         title, message = {

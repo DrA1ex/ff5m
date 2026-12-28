@@ -487,7 +487,7 @@ class ControllerSafetyTest(unittest.TestCase):
         self.assertFalse(controller._safety_decision(
             FEATHER.ScreenPage.FILE_CONFIRM).visible)
 
-    def test_active_process_shows_abort_on_every_live_page_except_home(self):
+    def test_active_process_shows_abort_except_on_home_and_the_file_toolbar(self):
         controller = ScenarioController.__new__(ScenarioController)
         controller.reactor = Reactor()
         controller.page = FEATHER.ScreenPage.MAIN_MENU
@@ -497,7 +497,7 @@ class ControllerSafetyTest(unittest.TestCase):
         for page in FEATHER.ScreenPage:
             decision = controller._safety_decision(page)
             self.assertEqual(decision.visible,
-                             page != FEATHER.ScreenPage.IDLE_HOME, page)
+                             page not in (FEATHER.ScreenPage.IDLE_HOME, FEATHER.ScreenPage.FILE_BROWSER), page)
 
     def test_feature_armed_policy_failure_is_fail_safe(self):
         controller = ScenarioController.__new__(ScenarioController)
@@ -1791,6 +1791,10 @@ class ControllerSafetyTest(unittest.TestCase):
 
         self.assertEqual(immediate, ["M112"])
 
+        controller.page = FEATHER.ScreenPage.FILE_BROWSER
+        controller._handle_touch_action("global.abort")
+        self.assertEqual(immediate, ["M112"])
+        controller.page = FEATHER.ScreenPage.MAIN_MENU
         lease.release()
         controller.command_depth = 0
         immediate[:] = []

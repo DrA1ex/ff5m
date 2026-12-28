@@ -5,13 +5,12 @@
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 from enum import Enum
-from functools import lru_cache
 
 from feather.quick.launcher import launcher
 from ui import ThemeColor
 from ui.bindings import bind, derived
 from ui.components import Button, Disc, Fill, Image, PathText, ProgressBar, Stroke, Text
-from ui.layout import FLEX, Column, Equal, Flex, Grid, Overlay, PageTree, Rect, Spacer, StateCase
+from ui.layout import FLEX, Column, Equal, Flex, Grid, GridCell, Overlay, PageTree, Rect, Spacer, StateCase
 
 from ..keys import AppPage
 from ..styles import UI_STYLES, UiStyle
@@ -35,6 +34,7 @@ class PrintingRef(Enum):
     STATUS = "printing.status"
     PROGRESS = "printing.progress"
     PROGRESS_VALUE = "printing.progress.value"
+    METRICS = "printing.metrics"
     ELAPSED = "printing.elapsed"
     REMAINING = "printing.remaining"
     LAYER = "printing.layer"
@@ -66,7 +66,14 @@ def _enabled(value):
     return "enabled" if value else "disabled"
 
 
-def _details(compact=False, show_quick=True):
+def _metric_cells(metrics, show_quick):
+    if show_quick:
+        quick = launcher().margin(left=5).ref("printing.quick")
+        return GridCell(quick, 0, 0), GridCell(metrics, 1, 0)
+    return (GridCell(metrics, 0, 0, column_span=2),)
+
+
+def _details(compact, show_quick):
     progress_value = bind(PrintingState.PROGRESS)
 
     information = Column(
@@ -117,15 +124,14 @@ def _details(compact=False, show_quick=True):
     )
 
     gap = 0 if compact else 2
-    metrics = (Fill(ThemeColor.BORDER).height(1), timing,
-               Fill(ThemeColor.BORDER).height(1), position)
-    if show_quick:
-        # Reserve space only inside these two rows, never for progress or preview.
-        values = Column(*metrics, gap=gap).height("content").margin(left=55)
-        metrics = (Overlay(values, launcher().margin(left=5).ref("printing.quick")).height("content"),)
+    metrics = Column(
+        Fill(ThemeColor.BORDER).height(1), timing,
+        Fill(ThemeColor.BORDER).height(1), position, gap=gap,
+    ).height("content").ref(PrintingRef.METRICS)
+    row = Grid(cells=_metric_cells(metrics, show_quick), columns=(55, FLEX)).height("content")
 
     return Overlay(Fill(ThemeColor.BACKGROUND), Column(
-        information, progress, Spacer(), *metrics, gap=gap,
+        information, progress, Spacer(), row, gap=gap,
     )).ref(PrintingRef.DETAILS)
 
 
@@ -196,7 +202,7 @@ def create_page(bounds=PAGE_BOUNDS, show_quick=True):
 
     content = Column(
         Grid(
-            matrix=((_details(compact=compact, show_quick=show_quick), _preview()),),
+            matrix=((_details(compact, show_quick), _preview()),),
             columns=(Flex(2), FLEX), rows=Equal(1), gap=(24, 0),
         ).margin(left=20, top=0, right=20, bottom=0).ref(PrintingRef.BODY),
         _buttons().height(48 if compact else 68),
@@ -212,12 +218,23 @@ def create_page(bounds=PAGE_BOUNDS, show_quick=True):
         component_templates=(METRIC_PAIR,),
     )
     page.title = "Printing"
+    page.metrics = page.node(PrintingRef.METRICS)
     return page
 
 
+def set_quick(page, enabled):
+    row = page.metrics.parent
+    has_quick = row.cells[0].child is not page.metrics
+    if has_quick == enabled:
+        return False
+    if has_quick:
+        row.cells[0].child.parent = None
+    row.cells = _metric_cells(page.metrics, enabled)
+    row._adopt(*(cell.child for cell in row.cells))
+    return True
+
+
 PAGE = create_page()
-
-
-@lru_cache(maxsize=1)
-def plain_page():
-    return create_page(show_quick=False)
+# The screen loop owns subsequent layouts. The preview stays in the same grid
+# cell, so workers only need its immutable bounds from the initial arrangement.
+PREVIEW_BOX = PAGE.rect(PrintingRef.PREVIEW_BOX)

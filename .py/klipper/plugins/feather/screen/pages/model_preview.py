@@ -23,7 +23,6 @@ from feather import previews
 from feather.previews import PreviewCancelled
 
 
-model_runtime = LazyModule("feather.model_preview")
 common_ui = LazyModule("ff5m_ui.model_preview.common")
 preview_ui = LazyModule("ff5m_ui.model_preview.page")
 print_preview_ui = LazyModule("ff5m_ui.model_preview.print_page")
@@ -41,7 +40,7 @@ SLIDER_REFS = {"model.yaw_joystick": "YAW_PAD", "model.pitch_joystick": "TILT_PA
 
 
 def _preview_rect():
-    box = printing_ui.rect(printing_ui.PrintingRef.PREVIEW_BOX)
+    box = printing_ui.PREVIEW_BOX
     pad = printing_ui.PREVIEW_IMAGE_PADDING
     # Exercise the raster size available to the actual print page.
     return (40, 118, min(512, max(16, box.width - 2 * pad)),
@@ -68,16 +67,16 @@ class ModelPreviewPagesMixin:
             else:
                 gcmd.respond_info("Preview lab: %s, FPS %.1f, GEN %.1f, render %.1f ms, "
                                   "draw %.1f ms, main %.1f%%, reactor avg/max %.1f/%.1f ms, cache=%s, error=%s" % (
-                    model_runtime.MODEL_STYLES[state["settings"][0]], state["fps"], state["gen_fps"], state["render_ms"],
+                    previews.MODEL_STYLES[state["settings"][0]], state["fps"], state["gen_fps"], state["render_ms"],
                     state["draw_ms"], state["main_cpu"], *state["lag"], state["use_cache"], state["error"]))
-                layers = state["session"].layers if state.get("session") else 0
+                layers = state["layers"]
                 gcmd.respond_info("Preview build: layers=%d/%d, active=%s, direction=%d" % (
                     state["printed"], layers, state["build"], state["build_direction"]))
                 gcmd.respond_info("Preview scale: %.2fx" % state["scale"])
             gcmd.respond_info("Preview renderer: %s; generation=%s; ready=%s; accepted=%s; layers=%s" % (
                 self.renderer.get_status(), self.renderer.generation,
                 bool(state and state["blob"]), state.get("accepted") if state else None,
-                state["session"].layers if state and state.get("session") else None))
+                state["layers"] if state else None))
             return
         if action == "open":
             filename = gcmd.get("FILE", None)
@@ -170,7 +169,7 @@ class ModelPreviewPagesMixin:
         self._start_model_preview(FileEntry(os.path.basename(path), path), mode="print")
 
     def _model_preview_settings(self, mode):
-        settings = model_runtime.model_settings(self._setting) or (4, 192, 0.0, 30.0, False, 24.0, 30, 1.0, 0)
+        settings = previews.model_settings(self._setting) or (4, 192, 0.0, 30.0, False, 24.0, 30, 1.0, 0)
         if mode != "lab":
             # Saved angles and reset must stay within the interactive rails.
             settings = settings[:2] + (
@@ -230,19 +229,16 @@ class ModelPreviewPagesMixin:
         return self._page_paint_allowed(*pages) and self._current_dialog() is None
 
     def _retire_model_preview_session(self, state):
-        session = state.get("session")
+        session = state["session"]
         if session is not None:
-            session.cancel()
-            worker = getattr(self, "file_worker", None)
-            if worker is None or not worker.submit_write(session.close):
-                session.close()
+            session.retire(self.file_worker)
             state["session"] = None
 
     def _model_preview_status_values(self, state):
         state["status_at"] = self.reactor.monotonic() + STATUS_PERIOD
         if state["mode"] != "lab":
             return {}
-        layers = state["session"].layers if state.get("session") is not None else 0
+        layers = state["layers"]
         return {common_ui.PreviewState.STATUS:
                 "YAW %.0f  PITCH %.0f  LAYERS %d/%d" % (
                     state["yaw"], state["pitch"], state["printed"], layers)}
@@ -470,20 +466,19 @@ class ModelPreviewPagesMixin:
             return
         if state.get("thumbnail") is not None and action in ("model.scale_down", "model.scale_up"):
             return
-        session = state.get("session")
-        layers = session.layers if session is not None else 0
+        layers = state["layers"]
         if action == "model.file":
             self._open_model_preview_browser()
             return
         if action.startswith("model.style."):
             style = int(action.rsplit(".", 1)[1])
-            if style not in range(len(model_runtime.MODEL_STYLES)):
+            if style not in range(len(previews.MODEL_STYLES)):
                 return
             if style != state["settings"][0] or not state["use_cache"] or state["error"]:
-                selected = model_runtime.model_settings(self._setting, model_runtime.MODEL_STYLES[style])
+                selected = previews.model_settings(self._setting, previews.MODEL_STYLES[style])
                 state["settings"] = selected[:2] + state["settings"][2:8] + selected[8:]
                 self._restart_model_preview_session(state)
-                self.params.set_value("feather_preview_type", model_runtime.MODEL_STYLES[style])
+                self.params.set_value("feather_preview_type", previews.MODEL_STYLES[style])
         elif action == "model.cache":
             state["use_cache"] = not state["use_cache"]
             self.params.set_value("feather_preview_cache", int(state["use_cache"]))
@@ -577,33 +572,31 @@ class ModelPreviewPagesMixin:
         session = state.get("session")
         image = state["places"][common_ui.PreviewRef.IMAGE][1]
         if session is None and thumbnail is None:
-            width, height = image.width, image.height
-            session = model_runtime.ModelPreview(state["path"], settings, width, height, threading.Event(),
-                                   use_cache=state["use_cache"])
-            state["session"] = session
+            session = state["session"] = previews.ModelSession()
+        layers = state["layers"]
         layer_fraction = layer_state = None
         if thumbnail is not None:
             if state["mode"] == "print":
                 layer_state = self._gcode_preview_render_spec(self.print_stats.get_status(now))[1]
         elif state["mode"] != "lab" and state["selected_layer"] is not None:
-            printed = min(session.layers or state["layers"], state["selected_layer"])
+            printed = min(layers, state["selected_layer"])
         elif state["mode"] == "print":
             layer_state = self._gcode_preview_render_spec(self.print_stats.get_status(now))[1]
             # Capture progress before dispatch; the worker learns physical layers.
             layer_fraction = layer_state[2] if layer_state else 0.0
-            printed = round(session.layers * layer_fraction)
+            printed = round(layers * layer_fraction)
         elif state["mode"] == "file":
             layer_fraction = 1.0
-            printed = session.layers
+            printed = layers
         elif state["rotation"]:
             state["yaw"] = (state["yaw"] + elapsed * settings[5] + 180) % 360 - 180
-        if state["build"] and session is not None and session.layers and state["layers"]:
+        if state["build"] and session is not None and layers:
             # Advance every second animation tick, including skipped cached frames.
             state["build_tick"] = 1 - state["build_tick"]
             if state["build_tick"] == 0:
-                step = state["build_direction"] * max(1, session.layers // 80)
-                state["printed"] = min(session.layers, max(0, state["printed"] + step))
-                if state["printed"] == session.layers:
+                step = state["build_direction"] * max(1, layers // 80)
+                state["printed"] = min(layers, max(0, state["printed"] + step))
+                if state["printed"] == layers:
                     state["build_direction"] = -1
                 elif state["printed"] == 0:
                     state["build_direction"] = 1
@@ -613,36 +606,39 @@ class ModelPreviewPagesMixin:
             if not state["layers"]:
                 # The first frame resolves the physical count in the worker.
                 layer_fraction = 1.0
-                printed = session.layers
+                printed = layers
             else:
                 printed = state["printed"]
         if thumbnail is None:
             key = (state["yaw"], state["pitch"], printed, colors, state["scale"], settings[4], state["hide_pending"])
-            session.settings = (settings[0], settings[1], settings[2], state["pitch"]) + settings[4:]
+            settings = settings[:3] + (state["pitch"],) + settings[4:]
         else:
             key = (layer_state, colors)
         if key == state["render_key"] and (state["use_cache"] or not state["build"]):
             return state["frame_at"]
         state["pending"] = True
         generation = state["generation"]
+        path, use_cache = state["path"], state["use_cache"]
 
         def task():
             mask = thumbnail
             if mask is None:
                 try:
-                    frame = session.render(key[0], key[2], *colors, scale=key[4], layer_fraction=layer_fraction,
-                                           hide_pending=key[6])
+                    model = session.open(path, settings, image.width, image.height, use_cache=use_cache)
+                    model.settings = settings
+                    frame = model.render(key[0], key[2], *colors, scale=key[4], layer_fraction=layer_fraction,
+                                         hide_pending=key[6])
                     return frame, None
                 except (PreviewCancelled, FileTaskSuperseded):
                     raise
-                except (OSError, RuntimeError) as error:
+                except (ImportError, OSError, RuntimeError) as error:
                     if state["mode"] == "lab":
                         raise
                     logging.info("[feather_screen] trying embedded thumbnail: %s", error)
                     mask = previews.load_preview(state["path"], image.width, image.height, cancel=state["cancel"])
                     if mask is None:
                         raise
-            return model_runtime.thumbnail_bands(mask, layer_state, *colors), mask
+            return previews.thumbnail_bands(mask, layer_state, *colors), mask
 
         def ready(result, error):
             if getattr(self, "model_preview", None) is not state or state["generation"] != generation:
@@ -668,11 +664,11 @@ class ModelPreviewPagesMixin:
                 if state["blob"] is None:
                     # Static previews have no later frame to publish loaded layers.
                     state["status_at"] = 0
-                state["layers"] = session.layers
+                layers = state["layers"] = session.model.layers
                 if state["mode"] != "lab" or layer_fraction is not None:
                     # Publish the actual first-frame count after the handshake.
-                    state["printed"] = (round(session.layers * layer_fraction) if layer_fraction is not None
-                                        else min(session.layers, max(0, key[2])))
+                    state["printed"] = (round(layers * layer_fraction) if layer_fraction is not None
+                                        else min(layers, max(0, key[2])))
                     state["render_key"] = (key[0], key[1], state["printed"]) + key[3:]
                     if state["mode"] == "lab":
                         state["build_direction"] = -1
@@ -680,7 +676,7 @@ class ModelPreviewPagesMixin:
                     state["render_key"] = key
                 state["blob"] = result[0]
                 state["frames"] += 1
-                state["render_ms"] = session.last_render_ms
+                state["render_ms"] = session.model.last_render_ms
             if self._model_preview_paint_allowed(*PREVIEW_PAGES):
                 state["frame_number"] += 1
                 token = "mpl:%d:%d:%d" % (state["serial"], generation, state["frame_number"])
@@ -717,7 +713,7 @@ class ModelPreviewPagesMixin:
             state["display_frames"] = 0
             state["main_cpu"] = (cpu - state["thread_cpu"]) / elapsed * 100
             session = state.get("session")
-            child = session.cpu_time() if session is not None else None
+            child = session.model.cpu_time() if session is not None and session.model is not None else None
             previous = state["cpu_sample"]
             state["child_cpu"] = ((child - previous) / elapsed * 100
                                   if child is not None and previous is not None else None)
