@@ -1,5 +1,6 @@
 """Tests for the Forge-X configuration backup and restore utility."""
 
+import configparser
 import importlib.util
 import json
 import multiprocessing
@@ -244,6 +245,63 @@ class CfgBackupTest(unittest.TestCase):
         self.assertNotIn("[remove_me]", updated)
         self.assertNotIn("[include old.cfg]", updated)
         self.assertIn("[keep]\nvalue: unchanged", updated)
+
+    def _read_config(self, path):
+        parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"))
+        parser.read(path)
+        return {name: dict(parser[name]) for name in parser.sections()}
+
+    def test_restore_removes_equivalent_formatted_sections_and_includes(self):
+        for section in ("[led chamber_light] # comment", "[led  chamber_light]", "[led chamber_light] ; comment"):
+            for include in ("[include mod/config/feather.cfg]", "[include ./mod/config/feather.cfg] # comment",
+                            "[include  ./mod/config/feather.cfg]"):
+                with self.subTest(section=section, include=include):
+                    config = self._write("printer.cfg", f"{include}\n{section}\nwhite_pin: PA8\n"
+                                         "[include local.cfg] # keep\n[led chamber_extra] # keep\nwhite_pin: PB8\n")
+                    rules = "-[led chamber_light]\n-[include ./mod/config/feather.cfg]"
+                    args = ("--config", config, "--no_data", "--params-string", rules)
+                    self.assertNotEqual(self._run_cli("--mode", "verify", *args).returncode, 0)
+                    result = self._run_cli("--mode", "restore", "--avoid_writes", *args)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(self._read_config(config),
+                                     {"include local.cfg": {}, "led chamber_extra": {"white_pin": "PB8"}})
+                    self.assertEqual(self._run_cli("--mode", "verify", *args).returncode, 0)
+                    before = config.read_bytes()
+                    self.assertEqual(self._run_cli("--mode", "restore", "--avoid_writes", *args).returncode, 0)
+                    self.assertEqual(config.read_bytes(), before)
+
+    def test_backup_restore_matches_formatted_sections_without_losing_other_values(self):
+        config = self._write("printer.cfg", "[led  chamber_light] # comment\nwhite_pin: PA8\ncycle_time: 0.002\n")
+        data = self.root / "backup.cfg"
+        args = ("--config", config, "--data", data, "--params-string", "[led chamber_light] white_pin")
+        result = self._run_cli("--mode", "backup", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._read_config(data), {"led chamber_light": {"white_pin": "PA8"}})
+        config.write_text(config.read_text().replace("white_pin: PA8", "white_pin: PA9"))
+        result = self._run_cli("--mode", "restore", "--avoid_writes", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._read_config(config),
+                         {"led  chamber_light": {"white_pin": "PA8", "cycle_time": "0.002"}})
+        self.assertEqual(self._run_cli("--mode", "verify", *args).returncode, 0)
+
+    def test_equivalent_deferred_include_is_moved_once(self):
+        config = self._write("printer.cfg", "[include late.cfg] # comment\n[alpha]\nvalue: 1\n")
+        args = ("--config", config, "--no_data", "--params-string", "[include ./late.cfg] defer")
+        result = self._run_cli("--mode", "restore", "--avoid_writes", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._read_config(config), {"alpha": {"value": "1"}, "include ./late.cfg": {}})
+        self.assertEqual(self._run_cli("--mode", "verify", *args).returncode, 0)
+        before = config.read_bytes()
+        self.assertEqual(self._run_cli("--mode", "restore", "--avoid_writes", *args).returncode, 0)
+        self.assertEqual(config.read_bytes(), before)
+
+    def test_restore_deduplicates_equivalent_managed_includes(self):
+        config = self._write("printer.cfg", "[include ./late.cfg]\n[include late.cfg]\n[alpha]\nvalue: 1\n")
+        args = ("--config", config, "--no_data", "--params-string", "[include ./late.cfg]")
+        result = self._run_cli("--mode", "restore", "--avoid_writes", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._read_config(config), {"include ./late.cfg": {}, "alpha": {"value": "1"}})
+        self.assertEqual(self._run_cli("--mode", "verify", *args).returncode, 0)
 
     def test_batch_rejects_file_and_inline_rules_together(self):
         config = self._write("printer.cfg", "[alpha]\nvalue: 1\n")
@@ -522,43 +580,47 @@ class CfgBackupTest(unittest.TestCase):
                 with self.assertRaises(Exception):
                     CFG.process(params)
 
+    def _assert_avoids_writes(self, config, *args):
+        # Creating and deleting a staging file also counts as a write. Age the
+        # directory timestamp so even a short-lived file is observable, without
+        # depending on current clock resolution, privileges or implementation logs.
+        old_time = config.stat().st_mtime_ns - 60_000_000_000
+        os.utime(self.root, ns=(old_time, old_time))
+        before_dir = self.root.stat().st_mtime_ns
+        before_file = config.stat()
+        before_content = config.read_bytes()
+
+        result = self._run_cli(*args)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(config.read_bytes(), before_content)
+        self.assertEqual(config.stat().st_mtime_ns, before_file.st_mtime_ns)
+        self.assertEqual(config.stat().st_ino, before_file.st_ino)
+        self.assertEqual(self.root.stat().st_mtime_ns, before_dir)
+
+        # The same operation must still apply a real change.
+        config.write_text("[alpha]\nvalue: 2\n")
+        result = self._run_cli(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._read_config(config), {"alpha": {"value": "1"}})
+
     def test_avoid_writes_skips_restore_when_config_is_unchanged(self):
         config = self._write("printer.cfg", "[alpha]\nvalue: 1\n")
         rules = self._write("rules.cfg", "[alpha] value\n")
         data = self._write("backup.cfg", "[alpha]\nvalue: 1\n")
-        params = CFG.ProcessingParams(
-            config_path=str(config),
-            data_path=str(data),
-            params_path=str(rules),
-            mode="restore",
-            no_data=False,
-            avoid_writes=True,
-        )
+        self._assert_avoids_writes(config, "--mode", "restore", "--avoid_writes",
+                                  "--config", config, "--data", data, "--params", rules)
 
-        with mock.patch.object(CFG, "restore") as restore:
-            CFG.process(params)
-
-        restore.assert_not_called()
-
-    def test_without_avoid_writes_restore_is_still_called(self):
-        config = self._write("printer.cfg", "[alpha]\nvalue: 1\n")
+    def test_restore_without_avoid_writes_applies_changes(self):
+        config = self._write("printer.cfg", "[alpha]\nvalue: 2\n")
         rules = self._write("rules.cfg", "[alpha] value\n")
         data = self._write("backup.cfg", "[alpha]\nvalue: 1\n")
-        params = CFG.ProcessingParams(
-            config_path=str(config),
-            data_path=str(data),
-            params_path=str(rules),
-            mode="restore",
-            no_data=False,
-            avoid_writes=False,
-        )
 
-        with mock.patch.object(CFG, "has_changes") as has_changes:
-            with mock.patch.object(CFG, "restore") as restore:
-                CFG.process(params)
+        result = self._run_cli("--mode", "restore", "--config", config,
+                               "--data", data, "--params", rules)
 
-        has_changes.assert_not_called()
-        restore.assert_called_once()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._read_config(config), {"alpha": {"value": "1"}})
 
     def test_batch_json_avoid_writes_is_honored(self):
         config = self._write("printer.cfg", "[alpha]\nvalue: 1\n")
@@ -575,11 +637,7 @@ class CfgBackupTest(unittest.TestCase):
             }]),
         )
 
-        result = self._run_cli("--batch", batch)
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Verifying config", result.stdout)
-        self.assertNotIn("Restoring config", result.stdout)
+        self._assert_avoids_writes(config, "--batch", batch)
 
     def test_cli_avoid_writes_overrides_batch_entry(self):
         config = self._write("printer.cfg", "[alpha]\nvalue: 1\n")
@@ -596,11 +654,7 @@ class CfgBackupTest(unittest.TestCase):
             }]),
         )
 
-        result = self._run_cli("--avoid_writes", "--batch", batch)
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Verifying config", result.stdout)
-        self.assertNotIn("Restoring config", result.stdout)
+        self._assert_avoids_writes(config, "--avoid_writes", "--batch", batch)
 
     def test_batch_reports_failure_but_continues_later_entries(self):
         config = self._write(

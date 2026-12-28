@@ -29,7 +29,19 @@ apply_stock_config() {
     mount_data_partition
     mount --bind /opt/config "$MOD/opt/config" || return 1
     init_chroot || return $?
-    "$CMDS"/zdisplay.sh stock --skip-reboot
+    if [ "$BOOT_MODE" = stock-hard ]; then
+        required chroot "$MOD" /bin/python3 "$PY"/cfg_backup.py \
+            --mode restore --avoid_writes \
+            --config /opt/config/printer.cfg --no_data \
+            --params /opt/config/mod/.cfg/emergency.cfg
+        required chroot "$MOD" /bin/python3 "$PY"/cfg_backup.py \
+            --mode restore --avoid_writes \
+            --config /opt/config/printer.base.cfg \
+            --data /opt/config/mod/.cfg/data.restore.base.cfg \
+            --params /opt/config/mod/.cfg/emergency.base.cfg
+    else
+        "$CMDS"/zdisplay.sh stock --skip-reboot
+    fi
 }
 
 run_stock_restore() {

@@ -355,7 +355,9 @@ extract_move_section() {
         {
             line = $0
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-            if (line ~ /^\[[^]]+\]$/) selected = (line == target)
+            header = line
+            sub(/[[:space:]]*[#;].*$/, "", header)
+            if (header ~ /^\[[^]]+\]$/) selected = (header == target)
             else if (selected && line ~ /^[[:alnum:]_]+[[:space:]]*[:=][[:space:]]*.+$/) print line
         }
     ' "$source"
@@ -368,13 +370,14 @@ prepare_init_move() {
     if ! missing=$(awk '
         FILENAME == ARGV[1] {
             section = $0
+            sub(/[#;].*/, "", section)
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", section)
             if (section ~ /^\[[^]]+\]$/) present[section] = 1
             next
         }
         {
             section = $0
-            sub(/#.*/, "", section)
+            sub(/[#;].*/, "", section)
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", section)
             if (section == "") next
             if (section !~ /^\[[[:alnum:]_]+([[:space:]]+[[:alnum:]_]+)?\]$/) {

@@ -5,6 +5,7 @@ Copyright (C) 2026, Alexander K <https://github.com/drA1ex>
 This file may be distributed under the terms of the GNU GPLv3 license.
 """
 
+import configparser
 import hashlib
 import importlib.util
 import io
@@ -2917,9 +2918,28 @@ shift
         restore_pid = run_root / "restore.pid"
         restore_ready = run_root / "restore.ready"
         config_tmp = run_root / "printer.cfg.tmp"
+        # Stop real cfg_backup after it has written the staging file and before
+        # its atomic rename. Chroot/mounts are simulated, file I/O is not.
+        config = run_root / "printer.cfg"
+        config.write_text("[old]\nvalue: 1\n[keep]\nvalue: 2\n")
+        rules = run_root / "rules.cfg"
+        rules.write_text("-[old]\n")
+        worker = run_root / "restore_worker.py"
+        worker.write_text(
+            "import os, runpy, signal, sys\n"
+            "from pathlib import Path\n"
+            "def pause_before_commit(src, dst):\n"
+            "    Path(os.environ['STOCK_TEST_READY']).write_text(src)\n"
+            "    os.kill(os.getpid(), signal.SIGSTOP)\n"
+            "os.rename = pause_before_commit\n"
+            "sys.argv = [sys.argv[1], '--mode', 'restore', '--no_data', "
+            "'--config', sys.argv[2], '--params', sys.argv[3]]\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+        )
 
         common = run_root / "common.sh"
         common.write_text(
+            "source {real_common}\n"
             "MOD={mod}\n"
             "PY=/unused\n"
             "CMDS={commands}\n"
@@ -2928,29 +2948,9 @@ shift
             "init_chroot() {{ echo init-chroot >> {calls}; }}\n"
             "dispose_chroot() {{ echo dispose-chroot >> {calls}; }}\n"
             "logged() {{ return 7; }}\n".format(
+                real_common=shlex.quote(str(ROOT / ".shell/common.sh")),
                 mod=mod, commands=commands, root=run_root, calls=calls),
             encoding="utf-8")
-
-        zdisplay = commands / "zdisplay.sh"
-        zdisplay.write_text(
-            "#!/bin/sh\n"
-            "printf '%s\\n' \"$*\" >> \"$STOCK_TEST_CALLS\"\n"
-            "case \"$1\" in\n"
-            "  stock)\n"
-            "    if [ \"$STOCK_TEST_HANGS\" = 1 ]; then\n"
-            "      touch \"$STOCK_TEST_CONFIG_TMP\"\n"
-            "      trap '' TERM\n"
-            "      sleep 30 &\n"
-            "      echo \"$$ $!\" > \"$STOCK_TEST_PID\"\n"
-            "      : > \"$STOCK_TEST_READY\"\n"
-            "      wait\n"
-            "    fi\n"
-            "    : > \"$STOCK_TEST_READY\"\n"
-            "    exit \"$STOCK_TEST_STATUS\"\n"
-            "  ;;\n"
-            "esac\n",
-            encoding="utf-8")
-        zdisplay.chmod(0o755)
 
         s55 = self._patched_script(
             self.boot_scripts["S55boot"],
@@ -2985,27 +2985,41 @@ shift
                 encoding="utf-8")
             command.chmod(0o755)
 
+        chroot = fake_bin / "chroot"
+        chroot.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\n' \"$*\" >> \"$STOCK_TEST_CALLS\"\n"
+            "if [ \"$STOCK_TEST_HANGS\" = 1 ]; then\n"
+            "  trap '' TERM\n"
+            "  \"$STOCK_TEST_PYTHON\" \"$STOCK_TEST_WORKER\" \"$STOCK_TEST_CFG_BACKUP\" "
+            "\"$STOCK_TEST_CONFIG\" \"$STOCK_TEST_RULES\" &\n"
+            "  echo \"$$ $!\" > \"$STOCK_TEST_PID\"\n"
+            "  wait\n"
+            "fi\n"
+            ": > \"$STOCK_TEST_READY\"\n"
+            "exit \"$STOCK_TEST_STATUS\"\n",
+            encoding="utf-8")
+        chroot.chmod(0o755)
         if real_display:
+            zdisplay = commands / "zdisplay.sh"
             zdisplay.write_text((ROOT / ".shell/commands/zdisplay.sh").read_text().replace(
                 "/opt/config/mod/.shell/common.sh", str(common)), encoding="utf-8")
-            chroot = fake_bin / "chroot"
-            chroot.write_text(
-                '#!/bin/sh\n'
-                'echo restore >> "$STOCK_TEST_CALLS"\n'
-                'touch "$STOCK_TEST_READY"\n'
-                'exit "$STOCK_TEST_STATUS"\n', encoding="utf-8")
-            chroot.chmod(0o755)
+            zdisplay.chmod(0o755)
 
         for path in self.boot_paths.values():
             path.unlink(missing_ok=True)
-        self.boot_paths["SKIP_MOD_HARD_F"].touch()
+        self.boot_paths["SKIP_MOD_F" if real_display else "SKIP_MOD_HARD_F"].touch()
         (self.root / "boot-reason").write_text(
             "?? Recovery exited with an error.\n", encoding="utf-8")
         environment = dict(os.environ)
         environment.update({
             "PATH": str(fake_bin) + os.pathsep + environment["PATH"],
             "STOCK_TEST_CALLS": str(calls),
-            "STOCK_TEST_CONFIG_TMP": str(config_tmp),
+            "STOCK_TEST_PYTHON": sys.executable,
+            "STOCK_TEST_WORKER": str(worker),
+            "STOCK_TEST_CFG_BACKUP": str(ROOT / ".py/cfg_backup.py"),
+            "STOCK_TEST_CONFIG": str(config),
+            "STOCK_TEST_RULES": str(rules),
             "STOCK_TEST_HANGS": "1" if hangs else "0",
             "STOCK_TEST_PID": str(restore_pid),
             "STOCK_TEST_READY": str(restore_ready),
@@ -3022,8 +3036,6 @@ shift
             self._run_hard_stock_preparation(0)
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        call_log = calls.read_text(encoding="utf-8")
-        self.assertIn("stock --skip-reboot\n", call_log)
         self.assertIn("Stock display configuration is ready",
                       skip_log.read_text(encoding="utf-8"))
         self.assertIn("Recovery exited with an error",
@@ -3036,7 +3048,6 @@ shift
             self._run_hard_stock_preparation(7)
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("stock --skip-reboot", calls.read_text(encoding="utf-8"))
         self.assertIn("Stock screen setup failed",
                       skip_log.read_text(encoding="utf-8"))
         self.assertTrue(self.boot_paths["SKIP_MOD_HARD_F"].exists())
@@ -3047,10 +3058,10 @@ shift
 
         self.assertEqual(result.returncode, 0, result.stdout)
         log = skip_log.read_text(encoding="utf-8")
-        self.assertIn("restore\n", calls.read_text(encoding="utf-8"))
+        self.assertIn("--mode restore", calls.read_text(encoding="utf-8"))
         self.assertIn("Stock screen setup failed", log)
         self.assertNotIn("Stock display configuration is ready", log)
-        self.assertTrue(self.boot_paths["SKIP_MOD_HARD_F"].exists())
+        self.assertTrue(self.boot_paths["SKIP_MOD_F"].exists())
 
     def test_killed_special_boot_handler_aborts_before_normal_initialization(self):
         scripts = self.root / "interrupted-handoff"
@@ -3110,7 +3121,24 @@ initialize
                 if time.monotonic() >= deadline:
                     self.fail("restore process is still running: {}".format(stat))
                 time.sleep(0.05)
-        self.assertFalse((restore_pid.parent / "printer.cfg.tmp").exists())
+        # A forced kill can leave a PID-specific staging file. It must not
+        # replace the live configuration or interfere with a later restore.
+        config = restore_pid.parent / "printer.cfg"
+        before = config.read_text()
+        self.assertEqual(before, "[old]\nvalue: 1\n[keep]\nvalue: 2\n")
+        stage = pathlib.Path((restore_pid.parent / "restore.ready").read_text())
+        self.assertEqual(stage.parent, config.parent)
+        self.assertNotEqual(stage, config)
+        retry = subprocess.run(
+            [sys.executable, str(ROOT / ".py/cfg_backup.py"), "--mode", "restore",
+             "--no_data", "--config", str(config), "--params",
+             str(restore_pid.parent / "rules.cfg")],
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+        parsed = configparser.ConfigParser()
+        parsed.read(config)
+        self.assertEqual(parsed.sections(), ["keep"])
+        self.assertEqual(parsed.getint("keep", "value"), 2)
         self.assertTrue(self.boot_paths["SKIP_MOD_HARD_F"].exists())
         self.assertFalse(self.boot_paths["SKIP_MOD_SOFT_F"].exists())
 
