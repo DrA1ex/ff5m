@@ -575,13 +575,38 @@ exit 0
                     self.assertNotIn('guppy start', calls)
                 self.assertEqual(self.webcam_flags(webcams), {'--camera': '0', '--screen': enabled})
 
-    def test_guppy_lifecycle_leaves_touch_alone(self):
-        for action in ('start', 'restart', 'stop'):
-            with self.subTest(action=action):
-                self.events.unlink(missing_ok=True)
-                result = self.invoke(self.commands / 'guppyscreen', [action])
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(self.calls(), [f'guppy {action}'])
+    def test_guppy_lifecycle_gates_only_start_and_leaves_touch_alone(self):
+        pid = self.root / 'guppyscreen.pid'
+        service = self.commands / 'S80guppyscreen'
+        service.unlink()
+        self.copy_script(ROOT / '.root/S80guppyscreen', service, (
+            ('/opt/config/mod/.shell/commands/zconf.sh', ROOT / '.shell/commands/zconf.sh'),
+            ('/opt/config/mod_data/variables.cfg', self.variables),
+            ('/run/guppyscreen.pid', pid),
+        ))
+        self.command('start-stop-daemon', '''case "$1" in
+    -S) echo start >> "$TEST_EVENTS" ;;
+    -K) echo stop >> "$TEST_EVENTS" ;;
+    *) exit 1 ;;
+esac
+''')
+        enabled = {'start': ['start'], 'stop': ['stop'], 'restart': ['stop', 'start']}
+        disabled = {'start': [], 'stop': ['stop'], 'restart': ['stop']}
+        for display, actions in (
+            ('GUPPY', enabled), ('FEATHER', disabled), ('STOCK', disabled),
+            ('HEADLESS', disabled), (None, disabled),
+        ):
+            settings = f"display='{display}'\n" if display else ''
+            self.variables.write_text('[Variables]\n' + settings)
+            for action, expected in actions.items():
+                with self.subTest(display=display, action=action):
+                    self.events.unlink(missing_ok=True)
+                    if action != 'start':
+                        pid.write_text('123\n')
+                    result = self.invoke(self.commands / 'guppyscreen', [action])
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(self.calls(), expected)
+                    self.assertFalse(pid.exists())
 
     def serve_webcam_api(self, *cams):
         """Serve the part of the Moonraker webcam API used by the legacy camera import."""

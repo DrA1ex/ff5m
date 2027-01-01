@@ -112,6 +112,7 @@ class UpdateManager:
                 "The deprecated 'client_repo' and 'client_path' options\n"
                 "have been removed.  See Moonraker's configuration docs\n"
                 "for details on client configuration.")
+        self.client_priorities: Dict[str, int] = {}
         client_sections = config.get_prefix_sections("update_manager ")
         for section in client_sections:
             cfg = config[section]
@@ -129,7 +130,9 @@ class UpdateManager:
                     self.server.add_warning(
                         f"Invalid type '{client_type}' for section [{section}]")
                 else:
+                    priority = cfg.getint("update_priority", 0)
                     self.updaters[name] = deployer(cfg, self.cmd_helper)
+                    self.client_priorities[name] = priority
             except Exception as e:
                 self.server.add_warning(
                     f"[update_manager]: Failed to load extension {name}: {e}",
@@ -317,7 +320,9 @@ class UpdateManager:
                     await self.updaters['system'].update()
 
                 # Update clients
-                for name, updater in self.updaters.items():
+                for name, updater in sorted(
+                    self.updaters.items(), key=lambda item: self.client_priorities.get(item[0], 0)
+                ):
                     if name in ['klipper', 'moonraker', 'system']:
                         continue
                     app_name = name

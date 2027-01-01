@@ -7,22 +7,8 @@
 ## This file may be distributed under the terms of the GNU GPLv3 license
 
 case "$1" in
-    start)
-        echo "Starting Guppy screen..."
-        /opt/config/mod/.root/S80guppyscreen start
-        echo "Guppy screen started"
-    ;;
-    
-    stop)
-        echo "Stopping Guppy screen..."
-        /opt/config/mod/.root/S80guppyscreen stop
-        echo "Guppy screen stopped"
-    ;;
-    
-    restart)
-        echo "Restarting Guppy screen..."
-        /opt/config/mod/.root/S80guppyscreen restart
-        echo "Guppy screen restarted"
+    start|stop|restart)
+        exec /opt/config/mod/.root/S80guppyscreen "$1"
     ;;
     
     *)
@@ -35,5 +21,3 @@ case "$1" in
         exit 1
     ;;
 esac
-
-exit $?

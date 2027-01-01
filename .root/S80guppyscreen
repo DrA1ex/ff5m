@@ -9,6 +9,10 @@ NICENESS=10
 
 
 start() {
+	display=$(/opt/config/mod/.shell/commands/zconf.sh \
+		/opt/config/mod_data/variables.cfg --get display FEATHER) || return 1
+	[ "$display" = "GUPPY" ] || return 0
+
 	echo "Starting guppyscreen..."
 	# GuppyScreen is multi-threaded (LVGL loop + Moonraker WebSocket client), so
 	# cap glibc malloc arenas like Moonraker. Reclaims RSS on the 128 MB box with
